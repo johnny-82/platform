@@ -2,124 +2,216 @@
 #include <conio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <dos.h>
 #include "video.h"
 
 /* Sprite structure */
 struct Sprite {
-    int x, y;       /* Position */
-    int vx, vy;     /* Velocity */
-    int w, h;       /* Width and height */
-    Color color;    /* Color */
-};
-
-/* Dirty rectangle structure */
-struct DirtyRect {
     int x, y;
+    int vx, vy;
     int w, h;
 };
 
-/* Draw sprite (filled rectangle) */
-void draw_sprite(struct Sprite *sprite) {
-    draw_filled_rect(sprite->x, sprite->y, sprite->w, sprite->h, sprite->color);
+/* Get system time string for debug */
+void print_system_time(void) {
+    struct time t;
+    struct date d;
+
+    gettime(&t);
+    getdate(&d);
+
+    printf("System time: %02d/%02d/%04d %02d:%02d:%02d\n",
+           d.da_mon, d.da_day, d.da_year,
+           t.ti_hour, t.ti_min, t.ti_sec);
 }
 
-/* Draw grid lines in a rectangular area */
-void redraw_grid_rect(int x, int y, int w, int h) {
-    int gx, gy;
-    int grid_size = 20;
-
-    /* Draw horizontal grid lines */
-    for (gy = ((y / grid_size) * grid_size); gy < y + h; gy += grid_size) {
-        if (gy >= 0 && gy < 200) {
-            draw_line(x, gy, x + w, gy, 32);
-        }
-    }
-
-    /* Draw vertical grid lines */
-    for (gx = ((x / grid_size) * grid_size); gx < x + w; gx += grid_size) {
-        if (gx >= 0 && gx < 320) {
-            draw_line(gx, y, gx, y + h, 32);
-        }
-    }
-}
-
-/* Update sprite position and bounce */
-void update_sprite(struct Sprite *sprite) {
-    sprite->x += sprite->vx;
-    sprite->y += sprite->vy;
-
-    /* Bounce off walls */
-    if (sprite->x <= 0 || sprite->x + sprite->w >= 320) {
-        sprite->vx = -sprite->vx;
-    }
-    if (sprite->y <= 0 || sprite->y + sprite->h >= 200) {
-        sprite->vy = -sprite->vy;
-    }
-
-    /* Clamp position */
-    if (sprite->x < 0) sprite->x = 0;
-    if (sprite->x + sprite->w > 320) sprite->x = 320 - sprite->w;
-    if (sprite->y < 0) sprite->y = 0;
-    if (sprite->y + sprite->h > 200) sprite->y = 200 - sprite->h;
-}
-
-/* Dirty Rectangle Animation - NO flickering! */
-void demo_animation_dirty_rect(void) {
-    struct Sprite box;
-    struct Sprite old_box;
+/* Demo with background and animated sprite */
+void demo_with_background(void) {
+    struct Bitmap *background = NULL;
+    struct Animation *player_anim = NULL;
+    struct Sprite player;
+    struct Bitmap *f0, *f1, *f2, *f3;
     int frame;
+    int old_x, old_y;
     int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
     int margin = 5;
+    int i, x, y, off, frame_idx;
 
-    /* Initialize sprite */
-    box.x = 100;
-    box.y = 50;
-    box.vx = 2;
-    box.vy = 1;
-    box.w = 40;
-    box.h = 30;
-    box.color = 200;
+    printf("Loading assets...\n");
 
-    /* Initialize old position */
-    old_box = box;
+    /* Background: Use procedural (memory-efficient) */
+    printf("Using procedural background.\n");
+    printf("✓ Ready to display.\n");
 
-    printf("Dirty Rectangle rendering. Animation running...\n");
-    printf("Press ESC or wait 5000 frames to stop.\n");
+    /* Create animation with 4 frames */
+    player_anim = create_animation(4, 5);
+    if (player_anim == NULL) {
+        printf("ERROR: Could not create animation!\n");
+        free_bitmap(background);
+        getch();
+        return;
+    }
 
-    /* Animation loop using Dirty Rectangle technique */
+    /* Load animation frames */
+    printf("Loading sprite frames...\n");
+    f0 = load_bitmap("ASSETS\\SPR1.RAW", 32, 32);
+    f1 = load_bitmap("ASSETS\\SPR2.RAW", 32, 32);
+    f2 = load_bitmap("ASSETS\\SPR3.RAW", 32, 32);
+    f3 = load_bitmap("ASSETS\\SPR4.RAW", 32, 32);
+
+    if (f0 == NULL || f1 == NULL || f2 == NULL || f3 == NULL) {
+        printf("Note: Some sprite files not found. Creating procedural sprites...\n");
+
+        /* Generate simple sprite frames procedurally */
+        for (frame_idx = 0; frame_idx < 4; frame_idx++) {
+            player_anim->frames[frame_idx].width = 32;
+            player_anim->frames[frame_idx].height = 32;
+            player_anim->frames[frame_idx].data = (unsigned char *)malloc(32 * 32);
+
+            if (player_anim->frames[frame_idx].data != NULL) {
+                for (y = 0; y < 32; y++) {
+                    for (x = 0; x < 32; x++) {
+                        off = y * 32 + x;
+                        if (y >= 4 && y < 12 && x >= 8 && x < 24) {
+                            player_anim->frames[frame_idx].data[off] = 15; /* Head */
+                        } else if (y >= 12 && y < 20 && x >= 6 && x < 26) {
+                            player_anim->frames[frame_idx].data[off] = 196; /* Body */
+                        } else if (y >= 20 && y < 28 && x >= 8 && x < 24) {
+                            player_anim->frames[frame_idx].data[off] = 1; /* Legs */
+                        } else {
+                            player_anim->frames[frame_idx].data[off] = 255; /* Transparent */
+                        }
+                    }
+                }
+            }
+        }
+        printf("✓ Procedural sprites created.\n");
+    } else {
+        player_anim->frames[0] = *f0;
+        player_anim->frames[1] = *f1;
+        player_anim->frames[2] = *f2;
+        player_anim->frames[3] = *f3;
+        free(f0);
+        free(f1);
+        free(f2);
+        free(f3);
+        printf("✓ Animation frames loaded from files.\n");
+    }
+
+    /* Initialize player */
+    player.x = 100;
+    player.y = 80;
+    player.vx = 1;
+    player.vy = 0;
+    player.w = 32;
+    player.h = 32;
+
+    old_x = player.x;
+    old_y = player.y;
+
+    printf("Drawing background...\n");
+
+    /* Draw complete background before animation starts */
+    for (i = 0; i < 200; i++) {
+        int j;
+        for (j = 0; j < 320; j++) {
+            Color pixel = (((j >> 4) + (i >> 4)) & 1) ?
+                         (32 + (i >> 3)) : (48 + (i >> 3));
+            int off = i * 320 + j;
+            if (using_buffer && buffer != NULL) {
+                buffer[off] = pixel;
+            } else if (video_mem != NULL) {
+                video_mem[off] = pixel;
+            }
+        }
+    }
+
+    /* Flip to show background */
+    if (using_buffer && buffer != NULL) {
+        flip_buffer();
+    }
+
+    printf("✓ Background ready.\n");
+    printf("Animation running. Press ESC to stop.\n");
+    getch();
+
+    /* Animation loop */
     for (frame = 0; frame < 5000; frame++) {
-        /* Update sprite position */
-        update_sprite(&box);
+        /* Update player position */
+        player.x += player.vx;
+        player.y += player.vy;
 
-        /* Calculate bounding box for dirty region (old + new position) */
-        dirty_x1 = (old_box.x < box.x) ? old_box.x : box.x;
-        dirty_y1 = (old_box.y < box.y) ? old_box.y : box.y;
-        dirty_x2 = (old_box.x + old_box.w > box.x + box.w) ?
-                   old_box.x + old_box.w : box.x + box.w;
-        dirty_y2 = (old_box.y + old_box.h > box.y + box.h) ?
-                   old_box.y + old_box.h : box.y + box.h;
+        /* Bounce off walls */
+        if (player.x <= 0 || player.x + player.w >= 320) {
+            player.vx = -player.vx;
+        }
+        if (player.y <= 0 || player.y + player.h >= 200) {
+            player.vy = -player.vy;
+        }
 
-        /* Expand slightly to cover sub-pixel artifacts */
+        /* Clamp position */
+        if (player.x < 0) player.x = 0;
+        if (player.x + player.w > 320) player.x = 320 - player.w;
+        if (player.y < 0) player.y = 0;
+        if (player.y + player.h > 200) player.y = 200 - player.h;
+
+        /* Calculate dirty region */
+        dirty_x1 = (old_x < player.x) ? old_x : player.x;
+        dirty_y1 = (old_y < player.y) ? old_y : player.y;
+        dirty_x2 = (old_x + player.w > player.x + player.w) ?
+                   old_x + player.w : player.x + player.w;
+        dirty_y2 = (old_y + player.h > player.y + player.h) ?
+                   old_y + player.h : player.y + player.h;
+
         dirty_x1 -= margin;
         dirty_y1 -= margin;
         dirty_x2 += margin;
         dirty_y2 += margin;
 
-        /* Clamp to screen */
         if (dirty_x1 < 0) dirty_x1 = 0;
         if (dirty_y1 < 0) dirty_y1 = 0;
         if (dirty_x2 > 320) dirty_x2 = 320;
         if (dirty_y2 > 200) dirty_y2 = 200;
 
-        /* Redraw grid in dirty rectangle area */
-        redraw_grid_rect(dirty_x1, dirty_y1, dirty_x2 - dirty_x1, dirty_y2 - dirty_y1);
+        /* Redraw background in dirty area */
+        for (i = dirty_y1; i < dirty_y2; i++) {
+            int j;
+            for (j = dirty_x1; j < dirty_x2; j++) {
+                Color pixel;
+                int dst_off = i * 320 + j;
 
-        /* Draw sprite with new color */
-        box.color = (frame / 10) % 256;
-        draw_sprite(&box);
+                /* Use loaded background or generate pattern */
+                if (background != NULL && background->data != NULL) {
+                    int src_off = i * 320 + j;
+                    pixel = background->data[src_off];
+                } else {
+                    /* Generate simple checkerboard pattern */
+                    pixel = (((j >> 4) + (i >> 4)) & 1) ?
+                           (32 + (i >> 3)) : (48 + (i >> 3));
+                }
 
-        /* Update old position for next frame */
-        old_box = box;
+                if (using_buffer && buffer != NULL) {
+                    buffer[dst_off] = pixel;
+                } else if (video_mem != NULL) {
+                    video_mem[dst_off] = pixel;
+                }
+            }
+        }
+
+        /* Update and draw animation */
+        update_animation(player_anim);
+        draw_bitmap_masked(player.x, player.y,
+                          &player_anim->frames[player_anim->current_frame], 255);
+
+        /* Flip buffer to screen (IMPORTANT for double buffering!) */
+        flip_buffer();
+
+        /* Frame rate limiter: 50ms = ~20 FPS */
+        delay(50);
+
+        old_x = player.x;
+        old_y = player.y;
 
         /* Exit on keypress */
         if (kbhit()) {
@@ -127,29 +219,45 @@ void demo_animation_dirty_rect(void) {
             break;
         }
     }
+
+    /* Cleanup */
+    free_bitmap(background);
+    free_animation(player_anim);
 }
 
 int main(void) {
-    printf("DOS Platformer Engine - Phase 2.1 (Dirty Rectangle)\n");
-    printf("====================================================\n");
+    printf("DOS Platformer Engine - Phase 3\n");
+    printf("================================\n");
     printf("\n");
-    printf("Animated Sprite with Dirty Rectangle Rendering\n");
-    printf("No flickering, efficient rendering!\n");
-    printf("Press any key to start animation...\n");
+    printf("Background + Animated Sprite with Dirty Rectangles\n");
+    printf("\n");
+
+    /* Debug: show system time and file info */
+    print_system_time();
+    printf("\n");
+    printf("Asset files should be in: C:\\PLATFORM\\ASSETS\\\n");
+    printf("Looking for: BG320.RAW, SPR1.RAW, SPR2.RAW, SPR3.RAW, SPR4.RAW\n");
+    printf("\n");
+    printf("Press any key to start...\n");
 
     getch();
 
     /* Enter graphics mode */
     set_mode_13h();
 
-    /* Run animation with dirty rectangle technique */
-    demo_animation_dirty_rect();
+    /* Initialize buffer (for clean rendering) */
+    init_buffer();
+
+    /* Run demo */
+    demo_with_background();
+
+    /* Cleanup */
+    release_buffer();
 
     /* Return to text mode */
     set_mode_text();
 
-    printf("Done! Animation complete.\n");
-    printf("You saw a bouncing sprite with NO ghosting or flickering!\n");
+    printf("Done!\n");
 
     return 0;
 }

@@ -1,6 +1,6 @@
 @echo off
-REM upload.bat - Copia i file dal floppy (A:) a C:\PLATFORM\
-REM Questo script va messo sul floppy e eseguito in 86Box
+REM upload.bat - Copy files from floppy A: to C:\PLATFORM\
+REM Run this from A: drive in DOS
 
 echo.
 echo ==========================================
@@ -8,29 +8,42 @@ echo PLATFORM Upload Script
 echo ==========================================
 echo.
 
-REM Crea directory se non esistono
+REM Create directories
 if not exist C:\PLATFORM mkdir C:\PLATFORM
 if not exist C:\PLATFORM\SRC mkdir C:\PLATFORM\SRC
-if not exist C:\PLATFORM\BUILD mkdir C:\PLATFORM\BUILD
 if not exist C:\PLATFORM\ASSETS mkdir C:\PLATFORM\ASSETS
 
 echo Copying source files...
-copy A:\SRC\*.C C:\PLATFORM\SRC\ /Y
-copy A:\SRC\*.H C:\PLATFORM\SRC\ /Y
+copy a:\src\*.C C:\PLATFORM\SRC /Y >nul
+copy a:\src\*.H C:\PLATFORM\SRC /Y >nul
 
 echo Copying build scripts...
-copy A:\BUILD.BAT C:\PLATFORM\ /Y
-copy A:\MAKEFILE C:\PLATFORM\ /Y
+copy a:\BUILD.BAT C:\PLATFORM /Y >nul
 
 echo Copying assets...
-if exist A:\ASSETS copy A:\ASSETS\*.* C:\PLATFORM\ASSETS\ /Y
+copy a:\assets\*.RAW C:\PLATFORM\ASSETS /Y >nul
 
 echo Copying README...
-copy A:\README.MD C:\PLATFORM\ /Y
+copy a:\README.MD C:\PLATFORM /Y >nul
 
 echo.
 echo ==========================================
 echo Upload complete!
-echo Ready to compile: CD C:\PLATFORM && BUILD.BAT
 echo ==========================================
 echo.
+echo.
+echo Compile now? (Y/N)
+choice /CYN
+
+if errorlevel 2 goto done
+if errorlevel 1 goto compile
+
+:compile
+C:
+cd \PLATFORM
+build.bat
+goto done
+
+:done
+echo.
+echo Done!

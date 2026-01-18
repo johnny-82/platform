@@ -1,6 +1,7 @@
 #include "video.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include <dos.h>
 
 /* Video memory address (segment 0xA000, offset 0) */
@@ -8,10 +9,10 @@
 #define VIDEO_OFS 0x0000
 
 /* Double buffering */
-static unsigned char *buffer = NULL;
-static unsigned char far *video_mem = NULL;
+unsigned char *buffer = NULL;
+unsigned char far *video_mem = NULL;
 static int buffer_size = SCREEN_WIDTH * SCREEN_HEIGHT;
-static int using_buffer = 0;
+int using_buffer = 0;
 
 /* Set VGA Mode 13h (320x200, 256 colors) */
 void set_mode_13h(void) {
@@ -175,5 +176,160 @@ void release_buffer(void) {
         free(buffer);
         buffer = NULL;
         using_buffer = 0;
+    }
+}
+
+/* Load bitmap from RAW file */
+struct Bitmap* load_bitmap(const char *filename, int w, int h) {
+    FILE *fp;
+    struct Bitmap *bmp;
+    int size;
+
+    fp = fopen(filename, "rb");
+    if (fp == NULL) {
+        return NULL;
+    }
+
+    bmp = (struct Bitmap *)malloc(sizeof(struct Bitmap));
+    if (bmp == NULL) {
+        fclose(fp);
+        return NULL;
+    }
+
+    size = w * h;
+    bmp->data = (unsigned char *)malloc(size);
+    if (bmp->data == NULL) {
+        free(bmp);
+        fclose(fp);
+        return NULL;
+    }
+
+    bmp->width = w;
+    bmp->height = h;
+
+    if (fread(bmp->data, 1, size, fp) != size) {
+        free(bmp->data);
+        free(bmp);
+        fclose(fp);
+        return NULL;
+    }
+
+    fclose(fp);
+    return bmp;
+}
+
+/* Draw bitmap at screen position */
+void draw_bitmap(int x, int y, struct Bitmap *bmp) {
+    int i, j;
+    int src_off, dst_off;
+
+    if (bmp == NULL || bmp->data == NULL) return;
+
+    for (j = 0; j < bmp->height; j++) {
+        if (y + j < 0 || y + j >= SCREEN_HEIGHT) continue;
+
+        for (i = 0; i < bmp->width; i++) {
+            if (x + i < 0 || x + i >= SCREEN_WIDTH) continue;
+
+            src_off = j * bmp->width + i;
+            dst_off = (y + j) * SCREEN_WIDTH + (x + i);
+
+            if (using_buffer && buffer != NULL) {
+                buffer[dst_off] = bmp->data[src_off];
+            } else if (video_mem != NULL) {
+                video_mem[dst_off] = bmp->data[src_off];
+            }
+        }
+    }
+}
+
+/* Draw bitmap with color masking (transparency) */
+void draw_bitmap_masked(int x, int y, struct Bitmap *bmp, Color mask) {
+    int i, j;
+    int src_off, dst_off;
+    Color pixel;
+
+    if (bmp == NULL || bmp->data == NULL) return;
+
+    for (j = 0; j < bmp->height; j++) {
+        if (y + j < 0 || y + j >= SCREEN_HEIGHT) continue;
+
+        for (i = 0; i < bmp->width; i++) {
+            if (x + i < 0 || x + i >= SCREEN_WIDTH) continue;
+
+            src_off = j * bmp->width + i;
+            pixel = bmp->data[src_off];
+
+            if (pixel == mask) continue;
+
+            dst_off = (y + j) * SCREEN_WIDTH + (x + i);
+
+            if (using_buffer && buffer != NULL) {
+                buffer[dst_off] = pixel;
+            } else if (video_mem != NULL) {
+                video_mem[dst_off] = pixel;
+            }
+        }
+    }
+}
+
+/* Free bitmap memory */
+void free_bitmap(struct Bitmap *bmp) {
+    if (bmp != NULL) {
+        if (bmp->data != NULL) {
+            free(bmp->data);
+        }
+        free(bmp);
+    }
+}
+
+/* Create animation structure */
+struct Animation* create_animation(int frame_count, int delay) {
+    struct Animation *anim;
+
+    if (frame_count > 8) frame_count = 8;
+
+    anim = (struct Animation *)malloc(sizeof(struct Animation));
+    if (anim == NULL) return NULL;
+
+    anim->frame_count = frame_count;
+    anim->current_frame = 0;
+    anim->frame_delay = delay;
+    anim->frame_timer = 0;
+
+    return anim;
+}
+
+/* Update animation frame */
+void update_animation(struct Animation *anim) {
+    if (anim == NULL) return;
+
+    anim->frame_timer++;
+    if (anim->frame_timer >= anim->frame_delay) {
+        anim->frame_timer = 0;
+        anim->current_frame++;
+        if (anim->current_frame >= anim->frame_count) {
+            anim->current_frame = 0;
+        }
+    }
+}
+
+/* Draw current animation frame */
+void draw_animation_frame(int x, int y, struct Animation *anim) {
+    if (anim == NULL) return;
+    if (anim->current_frame < anim->frame_count) {
+        draw_bitmap(x, y, &anim->frames[anim->current_frame]);
+    }
+}
+
+/* Free animation memory */
+void free_animation(struct Animation *anim) {
+    int i;
+
+    if (anim != NULL) {
+        for (i = 0; i < anim->frame_count; i++) {
+            free_bitmap(&anim->frames[i]);
+        }
+        free(anim);
     }
 }

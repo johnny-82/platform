@@ -8,6 +8,11 @@
 /* Color type - 8-bit value for 256-color palette */
 typedef unsigned char Color;
 
+/* Buffer variables accessible from other modules */
+extern unsigned char *buffer;
+extern unsigned char far *video_mem;
+extern int using_buffer;
+
 /* Function declarations */
 void set_mode_13h(void);
 void set_mode_text(void);
@@ -27,5 +32,32 @@ void init_buffer(void);
 void clear_buffer(Color color);
 void flip_buffer(void);
 void release_buffer(void);
+
+/* Bitmap structures and functions */
+struct Bitmap {
+    unsigned char *data;
+    int width;
+    int height;
+};
+
+struct Animation {
+    struct Bitmap frames[8];
+    int frame_count;
+    int current_frame;
+    int frame_delay;
+    int frame_timer;
+};
+
+/* Bitmap loading and drawing */
+struct Bitmap* load_bitmap(const char *filename, int w, int h);
+void draw_bitmap(int x, int y, struct Bitmap *bmp);
+void draw_bitmap_masked(int x, int y, struct Bitmap *bmp, Color mask);
+void free_bitmap(struct Bitmap *bmp);
+
+/* Animation */
+struct Animation* create_animation(int frame_count, int delay);
+void update_animation(struct Animation *anim);
+void draw_animation_frame(int x, int y, struct Animation *anim);
+void free_animation(struct Animation *anim);
 
 #endif
