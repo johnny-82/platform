@@ -1,0 +1,31 @@
+#ifndef VIDEO_H
+#define VIDEO_H
+
+/* VGA Mode 13h definitions */
+#define SCREEN_WIDTH  320
+#define SCREEN_HEIGHT 200
+
+/* Color type - 8-bit value for 256-color palette */
+typedef unsigned char Color;
+
+/* Function declarations */
+void set_mode_13h(void);
+void set_mode_text(void);
+void put_pixel(int x, int y, Color color);
+void clear_screen(Color color);
+void draw_line(int x1, int y1, int x2, int y2, Color color);
+void draw_rect(int x, int y, int w, int h, Color color);
+void draw_filled_rect(int x, int y, int w, int h, Color color);
+
+/* Palette control */
+void set_palette_entry(int index, int r, int g, int b);
+void set_palette_rgb(int index, unsigned char rgb[3]);
+void load_grayscale_palette(void);
+
+/* Double buffering */
+void init_buffer(void);
+void clear_buffer(Color color);
+void flip_buffer(void);
+void release_buffer(void);
+
+#endif
