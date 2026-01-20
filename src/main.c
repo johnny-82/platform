@@ -4,7 +4,9 @@
 #include <string.h>
 #include <time.h>
 #include <dos.h>
+#include <dir.h>
 #include "video.h"
+#include "keyboard.h"
 
 /* Sprite structure */
 struct Sprite {
@@ -13,17 +15,34 @@ struct Sprite {
     int w, h;
 };
 
-/* Get system time string for debug */
-void print_system_time(void) {
-    struct time t;
-    struct date d;
+/* Get executable file modification time */
+void print_executable_time(void) {
+    struct ffblk fileinfo;
 
-    gettime(&t);
-    getdate(&d);
+    /* Find GAME.EXE in current directory */
+    if (findfirst("GAME.EXE", &fileinfo, 0) == 0) {
+        /* Convert DOS time/date to readable format */
+        /* fileinfo.ff_ftime and fileinfo.ff_fdate contain the modification time */
 
-    printf("System time: %02d/%02d/%04d %02d:%02d:%02d\n",
-           d.da_mon, d.da_day, d.da_year,
-           t.ti_hour, t.ti_min, t.ti_sec);
+        /* Extract time components from DOS packed format */
+        int dos_time = fileinfo.ff_ftime;
+        int dos_date = fileinfo.ff_fdate;
+
+        /* Unpack time: bits 0-4=seconds/2, 5-10=minutes, 11-15=hours */
+        int seconds = ((dos_time & 0x1F) * 2);
+        int minutes = ((dos_time >> 5) & 0x3F);
+        int hours = ((dos_time >> 11) & 0x1F);
+
+        /* Unpack date: bits 0-4=day, 5-8=month, 9-15=year (from 1980) */
+        int day = (dos_date & 0x1F);
+        int month = ((dos_date >> 5) & 0x0F);
+        int year = ((dos_date >> 9) & 0x7F) + 1980;
+
+        printf("Executable built: %02d/%02d/%04d %02d:%02d:%02d\n",
+               month, day, year, hours, minutes, seconds);
+    } else {
+        printf("Could not read executable timestamp\n");
+    }
 }
 
 /* Demo with background and animated sprite */
@@ -102,7 +121,7 @@ void demo_with_background(void) {
     /* Initialize player */
     player.x = 100;
     player.y = 80;
-    player.vx = 1;
+    player.vx = 0;
     player.vy = 0;
     player.w = 32;
     player.h = 32;
@@ -134,20 +153,33 @@ void demo_with_background(void) {
 
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
+
+    /* Initialize keyboard handler */
+    init_keyboard();
+
     getch();
 
     /* Animation loop */
     for (frame = 0; frame < 5000; frame++) {
-        /* Update player position */
-        player.x += player.vx;
-        player.y += player.vy;
+        int speed = 2; /* pixels per frame */
+        int moved = 0;
 
-        /* Bounce off walls */
-        if (player.x <= 0 || player.x + player.w >= 320) {
-            player.vx = -player.vx;
+        /* Read keyboard input and move player */
+        if (is_key_pressed(KEY_UP)) {
+            player.y -= speed;
+            moved = 1;
         }
-        if (player.y <= 0 || player.y + player.h >= 200) {
-            player.vy = -player.vy;
+        if (is_key_pressed(KEY_DOWN)) {
+            player.y += speed;
+            moved = 1;
+        }
+        if (is_key_pressed(KEY_LEFT)) {
+            player.x -= speed;
+            moved = 1;
+        }
+        if (is_key_pressed(KEY_RIGHT)) {
+            player.x += speed;
+            moved = 1;
         }
 
         /* Clamp position */
@@ -199,12 +231,16 @@ void demo_with_background(void) {
             }
         }
 
-        /* Update and draw animation */
-        update_animation(player_anim);
+        /* Update animation only when moving */
+        if (moved) {
+            update_animation(player_anim);
+        }
+
+        /* Draw current animation frame */
         draw_bitmap_masked(player.x, player.y,
                           &player_anim->frames[player_anim->current_frame], 255);
 
-        /* Flip buffer to screen (IMPORTANT for double buffering!) */
+        /* Flip buffer to screen */
         flip_buffer();
 
         /* Frame rate limiter: 50ms = ~20 FPS */
@@ -213,12 +249,14 @@ void demo_with_background(void) {
         old_x = player.x;
         old_y = player.y;
 
-        /* Exit on keypress */
-        if (kbhit()) {
-            getch();
+        /* Exit on ESC */
+        if (is_key_pressed(KEY_ESC)) {
             break;
         }
     }
+
+    /* Cleanup keyboard handler */
+    cleanup_keyboard();
 
     /* Cleanup */
     free_bitmap(background);
@@ -232,8 +270,8 @@ int main(void) {
     printf("Background + Animated Sprite with Dirty Rectangles\n");
     printf("\n");
 
-    /* Debug: show system time and file info */
-    print_system_time();
+    /* Debug: show executable build time and file info */
+    print_executable_time();
     printf("\n");
     printf("Asset files should be in: C:\\PLATFORM\\ASSETS\\\n");
     printf("Looking for: BG320.RAW, SPR1.RAW, SPR2.RAW, SPR3.RAW, SPR4.RAW\n");

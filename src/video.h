@@ -30,6 +30,7 @@ void load_grayscale_palette(void);
 /* Double buffering */
 void init_buffer(void);
 void clear_buffer(Color color);
+void wait_for_vblank(void);
 void flip_buffer(void);
 void release_buffer(void);
 

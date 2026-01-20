@@ -11,12 +11,16 @@ echo Compiling video.c...
 tcc -2 -c -w -Isrc src\video.c
 if errorlevel 1 goto error
 
+echo Compiling keyboard.c...
+tcc -2 -c -w -Isrc src\keyboard.c
+if errorlevel 1 goto error
+
 echo Compiling main.c...
 tcc -2 -c -w -Isrc src\main.c
 if errorlevel 1 goto error
 
 echo Linking...
-tcc -2 -w -egame video.obj main.obj
+tcc -2 -w -egame video.obj keyboard.obj main.obj
 if errorlevel 1 goto error
 
 echo.

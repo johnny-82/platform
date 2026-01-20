@@ -163,10 +163,31 @@ void clear_buffer(Color color) {
     }
 }
 
-/* Copy buffer to screen */
+/* Wait for vertical blank (retrace) - prevents flicker/glitch */
+void wait_for_vblank(void) {
+    /* Port 0x3DA is VGA Input Status Register
+       Bit 3 = 0x08 is the vertical retrace bit (1 = in vertical retrace) */
+
+    /* Disable interrupts during vblank wait to prevent desync from INT 9 keyboard handler */
+    disable();
+
+    /* Wait for vertical retrace to START */
+    while ((inp(0x3DA) & 0x08) == 0);  /* Wait while NOT in retrace */
+    while ((inp(0x3DA) & 0x08) != 0);  /* Wait until retrace ends */
+
+    /* Re-enable interrupts */
+    enable();
+}
+
+/* Copy buffer to screen row by row to prevent mid-copy interrupts */
 void flip_buffer(void) {
+    int y;
     if (using_buffer && buffer != NULL && video_mem != NULL) {
-        memcpy(video_mem, buffer, buffer_size);
+        /* Copy screen row by row (320 bytes each) */
+        /* This ensures timer interrupts only happen between rows, not mid-row */
+        for (y = 0; y < 200; y++) {
+            memcpy(video_mem + y * 320, buffer + y * 320, 320);
+        }
     }
 }
 
