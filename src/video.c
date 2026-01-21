@@ -164,19 +164,20 @@ void clear_buffer(Color color) {
 }
 
 /* Wait for vertical blank (retrace) - prevents flicker/glitch */
+/* Added timeout to prevent infinite loop on buggy hardware */
 void wait_for_vblank(void) {
     /* Port 0x3DA is VGA Input Status Register
        Bit 3 = 0x08 is the vertical retrace bit (1 = in vertical retrace) */
 
-    /* Disable interrupts during vblank wait to prevent desync from INT 9 keyboard handler */
-    disable();
+    int timeout = 10000;  /* Prevent infinite loop */
+    int count = 0;
 
-    /* Wait for vertical retrace to START */
-    while ((inp(0x3DA) & 0x08) == 0);  /* Wait while NOT in retrace */
-    while ((inp(0x3DA) & 0x08) != 0);  /* Wait until retrace ends */
+    /* Wait for vertical retrace to START (with timeout) */
+    while ((inp(0x3DA) & 0x08) == 0 && count++ < timeout);
 
-    /* Re-enable interrupts */
-    enable();
+    count = 0;
+    /* Wait until retrace ends (with timeout) */
+    while ((inp(0x3DA) & 0x08) != 0 && count++ < timeout);
 }
 
 /* Copy buffer to screen row by row to prevent mid-copy interrupts */

@@ -55,7 +55,9 @@ void demo_with_background(void) {
     int old_x, old_y;
     int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
     int margin = 5;
-    int i, x, y, off, frame_idx;
+    int i, j, x, y, off, frame_idx;
+    char frame_str[16];
+    int speed, moved, current_x, current_y;
 
     printf("Loading assets...\n");
 
@@ -131,6 +133,9 @@ void demo_with_background(void) {
 
     printf("Drawing background...\n");
 
+    /* DEBUG: Disable buffer, draw directly to video memory */
+    using_buffer = 0;
+
     /* Draw complete background before animation starts */
     for (i = 0; i < 200; i++) {
         int j;
@@ -138,33 +143,37 @@ void demo_with_background(void) {
             Color pixel = (((j >> 4) + (i >> 4)) & 1) ?
                          (32 + (i >> 3)) : (48 + (i >> 3));
             int off = i * 320 + j;
-            if (using_buffer && buffer != NULL) {
-                buffer[off] = pixel;
-            } else if (video_mem != NULL) {
+            if (video_mem != NULL) {
                 video_mem[off] = pixel;
             }
         }
     }
 
-    /* Flip to show background */
-    if (using_buffer && buffer != NULL) {
-        flip_buffer();
-    }
-
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* Initialize keyboard handler */
+    /* Initialize keyboard handler - this works well for continuous input */
     init_keyboard();
 
     getch();
 
-    /* Animation loop */
-    for (frame = 0; frame < 5000; frame++) {
-        int speed = 2; /* pixels per frame */
-        int moved = 0;
+    /* Disable double buffer - draw directly to video memory */
+    using_buffer = 0;
 
-        /* Read keyboard input and move player */
+    printf("Using direct video memory (no buffer).\n");
+    printf("Frame counter will appear in top-left corner.\n");
+
+    /* Animation loop - draw directly to video memory */
+    for (frame = 0; frame < 5000; frame++) {
+        /* Display frame counter on console every 10 frames */
+        if (frame % 10 == 0) {
+            printf("Frame: %d\n", frame);
+        }
+
+        speed = 2; /* pixels per frame */
+        moved = 0;
+
+        /* Use INT 9 handler for continuous input (no repeat delay) */
         if (is_key_pressed(KEY_UP)) {
             player.y -= speed;
             moved = 1;
@@ -188,71 +197,46 @@ void demo_with_background(void) {
         if (player.y < 0) player.y = 0;
         if (player.y + player.h > 200) player.y = 200 - player.h;
 
-        /* Calculate dirty region */
-        dirty_x1 = (old_x < player.x) ? old_x : player.x;
-        dirty_y1 = (old_y < player.y) ? old_y : player.y;
-        dirty_x2 = (old_x + player.w > player.x + player.w) ?
-                   old_x + player.w : player.x + player.w;
-        dirty_y2 = (old_y + player.h > player.y + player.h) ?
-                   old_y + player.h : player.y + player.h;
+        /* Snapshot current position to avoid INT 9 race condition during rendering */
+        current_x = player.x;
+        current_y = player.y;
 
-        dirty_x1 -= margin;
-        dirty_y1 -= margin;
-        dirty_x2 += margin;
-        dirty_y2 += margin;
+        /* Clear screen with single color */
+        if (video_mem != NULL) {
+            _fmemset(video_mem, 32, 320 * 200);
+        }
 
-        if (dirty_x1 < 0) dirty_x1 = 0;
-        if (dirty_y1 < 0) dirty_y1 = 0;
-        if (dirty_x2 > 320) dirty_x2 = 320;
-        if (dirty_y2 > 200) dirty_y2 = 200;
-
-        /* Redraw background in dirty area */
-        for (i = dirty_y1; i < dirty_y2; i++) {
-            int j;
-            for (j = dirty_x1; j < dirty_x2; j++) {
-                Color pixel;
-                int dst_off = i * 320 + j;
-
-                /* Use loaded background or generate pattern */
-                if (background != NULL && background->data != NULL) {
-                    int src_off = i * 320 + j;
-                    pixel = background->data[src_off];
-                } else {
-                    /* Generate simple checkerboard pattern */
-                    pixel = (((j >> 4) + (i >> 4)) & 1) ?
-                           (32 + (i >> 3)) : (48 + (i >> 3));
-                }
-
-                if (using_buffer && buffer != NULL) {
-                    buffer[dst_off] = pixel;
-                } else if (video_mem != NULL) {
-                    video_mem[dst_off] = pixel;
+        /* Draw a simple 32x32 square at SNAPSHOTTED player position */
+        for (i = 0; i < 32; i++) {
+            for (j = 0; j < 32; j++) {
+                int px = current_x + j;
+                int py = current_y + i;
+                if (px >= 0 && px < 320 && py >= 0 && py < 200) {
+                    int off = py * 320 + px;
+                    if (video_mem != NULL) {
+                        video_mem[off] = 4;  /* Red color */
+                    }
                 }
             }
         }
 
-        /* Update animation only when moving */
-        if (moved) {
-            update_animation(player_anim);
+        /* Also draw a test square at fixed position (50, 50) */
+        for (i = 0; i < 16; i++) {
+            for (j = 0; j < 16; j++) {
+                int off = (50 + i) * 320 + (50 + j);
+                if (video_mem != NULL) {
+                    video_mem[off] = 2;  /* Green test square */
+                }
+            }
         }
-
-        /* Draw current animation frame */
-        draw_bitmap_masked(player.x, player.y,
-                          &player_anim->frames[player_anim->current_frame], 255);
-
-        /* Flip buffer to screen */
-        flip_buffer();
-
-        /* Frame rate limiter: 50ms = ~20 FPS */
-        delay(50);
-
-        old_x = player.x;
-        old_y = player.y;
 
         /* Exit on ESC */
         if (is_key_pressed(KEY_ESC)) {
             break;
         }
+
+        /* Frame rate limiter */
+        delay(50);
     }
 
     /* Cleanup keyboard handler */
