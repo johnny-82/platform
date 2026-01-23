@@ -19,44 +19,44 @@ void print_executable_time(void) {
     printf("(Build info disabled for Open Watcom)\n");
 }
 
-/* Draw timing as colored bars directly on video_mem (visible regardless of buffer) */
-void draw_timing_bars(unsigned long m, unsigned long d, unsigned long f) {
+/* Draw timing bars INTO buffer (before flip) */
+void draw_timing_bars(unsigned char *buf, unsigned long m, unsigned long d, unsigned long f) {
     int x, y, bar_height;
-    int bar_base = 190;  /* Bottom of bars */
-    int bar_width = 15;
-    int bar_x1 = 280, bar_x2 = 300, bar_x3 = 315;
+    int bar_base = 195;  /* Bottom of bars */
+    int bar_width = 12;
+    int bar_x1 = 274, bar_x2 = 290, bar_x3 = 306;
 
-    if (video_mem == NULL) return;
+    if (buf == NULL) return;
 
     /* Bar 1: Memset - White (255) */
-    bar_height = (m > 300) ? 30 : (m / 10);
+    bar_height = (m > 300) ? 25 : (m / 10);
     if (bar_height > 40) bar_height = 40;
     for (y = bar_base - bar_height; y < bar_base; y++) {
         for (x = bar_x1; x < bar_x1 + bar_width && x < 320; x++) {
             if (y >= 0 && y < 200) {
-                video_mem[y * 320 + x] = 255;  /* White */
+                buf[y * 320 + x] = 255;  /* White */
             }
         }
     }
 
     /* Bar 2: Draw - Red (4) */
-    bar_height = (d > 300) ? 30 : (d / 10);
+    bar_height = (d > 300) ? 25 : (d / 10);
     if (bar_height > 40) bar_height = 40;
     for (y = bar_base - bar_height; y < bar_base; y++) {
         for (x = bar_x2; x < bar_x2 + bar_width && x < 320; x++) {
             if (y >= 0 && y < 200) {
-                video_mem[y * 320 + x] = 4;  /* Red (visible on blue background) */
+                buf[y * 320 + x] = 4;  /* Red */
             }
         }
     }
 
     /* Bar 3: Flip - Yellow (14) */
-    bar_height = (f > 1500) ? 30 : (f / 50);
+    bar_height = (f > 1500) ? 25 : (f / 50);
     if (bar_height > 40) bar_height = 40;
     for (y = bar_base - bar_height; y < bar_base; y++) {
         for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
             if (y >= 0 && y < 200) {
-                video_mem[y * 320 + x] = 14;  /* Yellow */
+                buf[y * 320 + x] = 14;  /* Yellow */
             }
         }
     }
@@ -69,11 +69,7 @@ void demo_with_background(void) {
     struct Sprite player;
     struct Bitmap *f0, *f1, *f2, *f3;
     int frame;
-    int old_x, old_y;
-    int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
-    int margin = 5;
     int i, j, x, y, off, frame_idx;
-    char frame_str[16];
     int speed, moved, current_x, current_y;
 
     printf("Loading assets...\n");
@@ -145,9 +141,6 @@ void demo_with_background(void) {
     player.w = 32;
     player.h = 32;
 
-    old_x = player.x;
-    old_y = player.y;
-
     printf("Drawing background...\n");
 
     /* ENABLE buffer for smooth animation */
@@ -183,14 +176,12 @@ void demo_with_background(void) {
 
     /* INT 9 handler still active for this test */
 
-    /* Animation loop - render to buffer, flip at vblank */
+    /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
-        unsigned long t1, t2, t3, t4, t5;
+        unsigned long t1, t2, t3, t4, t5, t6;
+        unsigned long frame_time;
 
-        /* Display frame counter and timing info every 10 frames */
-        if (frame % 10 == 0) {
-            t1 = clock();
-        }
+        t1 = clock();
 
         speed = 2; /* pixels per frame */
         moved = 0;
@@ -250,26 +241,48 @@ void demo_with_background(void) {
 
         t4 = clock();
 
-        /* Flip buffer to screen - CRITICAL: Must stay within CLI/STI block */
-        flip_buffer();
+        /* Draw timing bars IN BUFFER (before flip) */
+        draw_timing_bars(buffer, (t3 - t2), (t4 - t3), 0);
 
+        /* Flip buffer to screen - CRITICAL: Must stay within CLI/STI block */
         t5 = clock();
+        flip_buffer();
+        t6 = clock();
+
+        /* Draw flip timing bars IN VIDEO MEM (after flip, visible immediately) */
+        if (video_mem != NULL) {
+            int x, y, bar_height;
+            int bar_base = 195;
+            int bar_width = 12;
+            int bar_x3 = 306;
+
+            bar_height = ((t6 - t5) > 1500) ? 25 : ((t6 - t5) / 50);
+            if (bar_height > 40) bar_height = 40;
+            for (y = bar_base - bar_height; y < bar_base; y++) {
+                for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
+                    if (y >= 0 && y < 200) {
+                        video_mem[y * 320 + x] = 14;  /* Yellow */
+                    }
+                }
+            }
+        }
 
         /* Re-enable interrupts */
         __asm {
             sti
         }
 
-        /* Draw timing bars (always, no printf) */
-        draw_timing_bars((t3 - t2), (t4 - t3), (t5 - t4));
-
         /* Exit on ESC */
         if (is_key_pressed(KEY_ESC)) {
             break;
         }
 
-        /* Frame rate limiter - 50ms per frame (20 FPS) */
-        delay(50);
+        /* Adaptive frame rate: Cap at ~60 FPS, but don't block input */
+        frame_time = clock() - t1;
+        /* Target: 16ms per frame (60 FPS) = ~438 clicks at 27MHz */
+        if (frame_time < 438) {
+            delay(1);  /* Minimal delay to allow input processing */
+        }
     }
 
     /* Cleanup keyboard handler */

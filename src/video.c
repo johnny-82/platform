@@ -185,7 +185,6 @@ void wait_for_vblank(void) {
 void flip_buffer(void) {
     unsigned char far *dst;
     unsigned char *src;
-    int y, x;
 
     if (using_buffer && buffer != NULL && video_mem != NULL) {
         /* Copy entire screen as 16-bit words (160 words per row = 320 bytes) */
