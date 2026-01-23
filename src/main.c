@@ -64,109 +64,11 @@ void draw_timing_bars(unsigned char *buf, unsigned long m, unsigned long d, unsi
 
 /* Demo with background and animated sprite */
 void demo_with_background(void) {
-    struct Bitmap *background = NULL;
-    struct Animation *player_anim = NULL;
-    struct Sprite player;
-    struct Bitmap *f0, *f1, *f2, *f3;
     int frame;
-    int i, j, x, y, off, frame_idx;
-    int speed, moved, current_x, current_y;
+    int i, current_x, current_y;
 
-    printf("Loading assets...\n");
-
-    /* Background: Use procedural (memory-efficient) */
-    printf("Using procedural background.\n");
-    printf("✓ Ready to display.\n");
-
-    /* Create animation with 4 frames */
-    player_anim = create_animation(4, 5);
-    if (player_anim == NULL) {
-        printf("ERROR: Could not create animation!\n");
-        free_bitmap(background);
-        getch();
-        return;
-    }
-
-    /* Load animation frames */
-    printf("Loading sprite frames...\n");
-    f0 = load_bitmap("ASSETS\\SPR1.RAW", 32, 32);
-    f1 = load_bitmap("ASSETS\\SPR2.RAW", 32, 32);
-    f2 = load_bitmap("ASSETS\\SPR3.RAW", 32, 32);
-    f3 = load_bitmap("ASSETS\\SPR4.RAW", 32, 32);
-
-    if (f0 == NULL || f1 == NULL || f2 == NULL || f3 == NULL) {
-        printf("Note: Some sprite files not found. Creating procedural sprites...\n");
-
-        /* Generate simple sprite frames procedurally */
-        for (frame_idx = 0; frame_idx < 4; frame_idx++) {
-            player_anim->frames[frame_idx].width = 32;
-            player_anim->frames[frame_idx].height = 32;
-            player_anim->frames[frame_idx].data = (unsigned char *)malloc(32 * 32);
-
-            if (player_anim->frames[frame_idx].data != NULL) {
-                for (y = 0; y < 32; y++) {
-                    for (x = 0; x < 32; x++) {
-                        off = y * 32 + x;
-                        if (y >= 4 && y < 12 && x >= 8 && x < 24) {
-                            player_anim->frames[frame_idx].data[off] = 15; /* Head */
-                        } else if (y >= 12 && y < 20 && x >= 6 && x < 26) {
-                            player_anim->frames[frame_idx].data[off] = 196; /* Body */
-                        } else if (y >= 20 && y < 28 && x >= 8 && x < 24) {
-                            player_anim->frames[frame_idx].data[off] = 1; /* Legs */
-                        } else {
-                            player_anim->frames[frame_idx].data[off] = 255; /* Transparent */
-                        }
-                    }
-                }
-            }
-        }
-        printf("✓ Procedural sprites created.\n");
-    } else {
-        player_anim->frames[0] = *f0;
-        player_anim->frames[1] = *f1;
-        player_anim->frames[2] = *f2;
-        player_anim->frames[3] = *f3;
-        free(f0);
-        free(f1);
-        free(f2);
-        free(f3);
-        printf("✓ Animation frames loaded from files.\n");
-    }
-
-    /* Initialize player */
-    player.x = 100;
-    player.y = 80;
-    player.vx = 0;
-    player.vy = 0;
-    player.w = 32;
-    player.h = 32;
-
-    printf("Drawing background...\n");
-
-    /* ENABLE buffer for smooth animation */
-    using_buffer = 1;
-
-    /* Draw complete background before animation starts */
-    for (i = 0; i < 200; i++) {
-        int j;
-        for (j = 0; j < 320; j++) {
-            Color pixel = (((j >> 4) + (i >> 4)) & 1) ?
-                         (32 + (i >> 3)) : (48 + (i >> 3));
-            int off = i * 320 + j;
-            if (buffer != NULL) {
-                buffer[off] = pixel;
-            }
-        }
-    }
-
-    printf("✓ Background ready.\n");
-    printf("Animation running. Press ESC to stop.\n");
-
-    /* DIAGNOSTIC TEST 8: memset ONCE, then only pixels in loop */
-    printf("DIAGNOSTIC MODE 8: MEMSET ONCE + pixels only\n");
-    printf("Clears screen once, then draws without clearing\n");
-    printf("If smooth: memset() every frame is the bottleneck\n");
-    printf("If stutters: problem is elsewhere\n");
+    printf("DIAGNOSTIC TEST 8: MEMSET ONCE + pixels only\n");
+    printf("Minimal rendering test\n");
     printf("Press any key to start...\n");
     getch();
 
@@ -178,63 +80,37 @@ void demo_with_background(void) {
     if (video_mem != NULL) {
         memset(video_mem, 32, 320 * 200);
     }
-    printf("Running (memset ONCE, pixels in loop)...\n");
+    printf("Screen cleared! Starting animation loop...\n");
+    printf("Watch for: smooth moving red pixel\n");
 
-    /* Test with memset once, then pixels only */
-
-    /* Animation loop - render to buffer, flip without artificial delay */
-    printf("Starting animation loop...\n");
+    /* Animation loop - tight and minimal */
     for (frame = 0; frame < 50000; frame++) {
-        unsigned long t1, t2, t3, t4, t5, t6;
-        unsigned long frame_time;
+        /* Move pixel in oscillating pattern */
+        current_x = 100 + (frame % 220);
+        current_y = 50 + ((frame / 220) % 168);
 
-        t1 = clock();
+        /* Clamp */
+        if (current_x < 0) current_x = 0;
+        if (current_x >= 320) current_x = 319;
+        if (current_y < 0) current_y = 0;
+        if (current_y >= 200) current_y = 199;
 
-        speed = 2; /* pixels per frame */
-        moved = 0;
-
-        /* Move sprite automatically in a pattern (no input needed) */
-        player.x = 100 + (frame % 220);  /* Oscillate between x=100 and x=320 */
-        player.y = 50 + ((frame / 220) % 168);  /* Oscillate between y=50 and y=218 */
-        moved = 1;
-
-        /* Clamp position */
-        if (player.x < 0) player.x = 0;
-        if (player.x + player.w > 320) player.x = 320 - player.w;
-        if (player.y < 0) player.y = 0;
-        if (player.y + player.h > 200) player.y = 200 - player.h;
-
-        /* Snapshot current position to avoid INT 9 race condition during rendering */
-        current_x = player.x;
-        current_y = player.y;
-
-        /* TEST: Draw pixels WITHOUT clearing screen first */
+        /* Draw ONE pixel only at moving position */
         __asm {
             cli
         }
 
-        /* Draw ONE pixel only at moving position - NO memset */
-        if (video_mem != NULL && current_x >= 0 && current_x < 320 && current_y >= 0 && current_y < 200) {
+        if (video_mem != NULL) {
             int off = current_y * 320 + current_x;
             video_mem[off] = 4;  /* Red pixel */
         }
 
-        /* Re-enable interrupts */
         __asm {
             sti
         }
-
-        /* No ESC check - keyboard handler is disabled for this diagnostic */
-        /* No delay - render as fast as possible */
-        /* If this is smooth, delay() was blocking us */
-        /* If still stutters, the problem is in rendering */
     }
 
-    /* Cleanup - keyboard handler was NOT installed, so skip cleanup */
-
-    /* Cleanup */
-    free_bitmap(background);
-    free_animation(player_anim);
+    printf("Animation loop finished!\n");
 }
 
 int main(void) {
