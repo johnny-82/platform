@@ -162,22 +162,21 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* DIAGNOSTIC TEST 6: Minimal rendering - single pixel only */
-    printf("DIAGNOSTIC MODE 6: MINIMAL RENDERING (single pixel)\n");
-    printf("Tests if rendering logic itself is the bottleneck\n");
-    printf("If smooth: problem is in complex rendering\n");
-    printf("If stutters: problem is in VRAM access or loop structure\n");
+    /* DIAGNOSTIC TEST 7: NO memset - just draw pixels on existing screen */
+    printf("DIAGNOSTIC MODE 7: NO MEMSET - only pixel drawing\n");
+    printf("If smooth: memset() is the bottleneck\n");
+    printf("If stutters: problem is elsewhere\n");
     printf("Press any key to start...\n");
     getch();
 
     /* DISABLE double buffer - render directly to video_mem */
     using_buffer = 0;
 
-    printf("Running MINIMAL rendering...\n");
-    printf("Only clearing screen and moving one pixel.\n");
+    printf("Running WITHOUT memset...\n");
+    printf("Drawing pixels on existing screen (no clear).\n");
     printf("Watch for: smoothness\n");
 
-    /* Minimal test: just clear and one pixel */
+    /* Test without memset - just pixels */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
@@ -204,17 +203,12 @@ void demo_with_background(void) {
         current_x = player.x;
         current_y = player.y;
 
-        /* MINIMAL RENDER SECTION: Only clear and one pixel */
+        /* TEST: Draw pixels WITHOUT clearing screen first */
         __asm {
             cli
         }
 
-        /* Clear screen (in VRAM) - ONLY this operation */
-        if (video_mem != NULL) {
-            memset(video_mem, 32, 320 * 200);
-        }
-
-        /* Draw ONE pixel only at moving position */
+        /* Draw ONE pixel only at moving position - NO memset */
         if (video_mem != NULL && current_x >= 0 && current_x < 320 && current_y >= 0 && current_y < 200) {
             int off = current_y * 320 + current_x;
             video_mem[off] = 4;  /* Red pixel */
