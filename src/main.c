@@ -179,7 +179,8 @@ void demo_with_background(void) {
     /* Test without memset - just pixels */
 
     /* Animation loop - render to buffer, flip without artificial delay */
-    for (frame = 0; frame < 5000; frame++) {
+    printf("Starting animation loop...\n");
+    for (frame = 0; frame < 50000; frame++) {
         unsigned long t1, t2, t3, t4, t5, t6;
         unsigned long frame_time;
 
