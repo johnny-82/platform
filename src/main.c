@@ -162,22 +162,22 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* DIAGNOSTIC TEST 4: Remove ALL delays - tight render loop */
-    printf("DIAGNOSTIC MODE 4: TIGHT RENDER LOOP (NO DELAY)\n");
-    printf("Rendering as fast as possible\n");
-    printf("If smooth: delay() is the culprit\n");
-    printf("If still stutters: problem is in rendering itself\n");
+    /* DIAGNOSTIC TEST 5: Disable ALL interrupts during render */
+    printf("DIAGNOSTIC MODE 5: ATOMIC RENDER (CLI around everything)\n");
+    printf("Disables ALL interrupts during entire render phase\n");
+    printf("If smooth: interrupts were causing stutter\n");
+    printf("If still stutters: problem is in rendering logic itself\n");
     printf("Press any key to start...\n");
     getch();
 
     /* DISABLE double buffer - render directly to video_mem */
     using_buffer = 0;
 
-    printf("Running TIGHT LOOP (no delay)...\n");
-    printf("Sprite will animate as fast as possible.\n");
-    printf("Watch for: smoothness vs stutter\n");
+    printf("Running ATOMIC RENDER (interrupts disabled)...\n");
+    printf("Sprite will animate smoothly.\n");
+    printf("Watch for: complete smoothness vs any remaining stutter\n");
 
-    /* No INT 9 handler, no double buffer, NO DELAY - absolute minimum */
+    /* No INT 9 handler, no double buffer, interrupts disabled during render */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
@@ -204,10 +204,8 @@ void demo_with_background(void) {
         current_x = player.x;
         current_y = player.y;
 
+        /* ATOMIC RENDER SECTION: Disable interrupts for entire render */
         t2 = clock();
-
-        /* DIRECT rendering to video_mem with interrupt disable */
-        /* Disable interrupts during VRAM access to avoid slowdown */
         __asm {
             cli
         }
@@ -245,7 +243,7 @@ void demo_with_background(void) {
 
         t4 = clock();
 
-        /* Draw timing bars DIRECTLY to video_mem */
+        /* Draw timing bars DIRECTLY to video_mem (still inside CLI block) */
         if (video_mem != NULL) {
             int x, y, bar_height;
             int bar_base = 195;
@@ -287,7 +285,7 @@ void demo_with_background(void) {
 
         t5 = clock();
 
-        /* Re-enable interrupts */
+        /* Re-enable interrupts - end of atomic render section */
         __asm {
             sti
         }
