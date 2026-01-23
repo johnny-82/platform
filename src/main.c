@@ -162,9 +162,10 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* DIAGNOSTIC TEST 7: NO memset - just draw pixels on existing screen */
-    printf("DIAGNOSTIC MODE 7: NO MEMSET - only pixel drawing\n");
-    printf("If smooth: memset() is the bottleneck\n");
+    /* DIAGNOSTIC TEST 8: memset ONCE, then only pixels in loop */
+    printf("DIAGNOSTIC MODE 8: MEMSET ONCE + pixels only\n");
+    printf("Clears screen once, then draws without clearing\n");
+    printf("If smooth: memset() every frame is the bottleneck\n");
     printf("If stutters: problem is elsewhere\n");
     printf("Press any key to start...\n");
     getch();
@@ -172,11 +173,14 @@ void demo_with_background(void) {
     /* DISABLE double buffer - render directly to video_mem */
     using_buffer = 0;
 
-    printf("Running WITHOUT memset...\n");
-    printf("Drawing pixels on existing screen (no clear).\n");
-    printf("Watch for: smoothness\n");
+    /* Clear screen ONCE before loop */
+    printf("Clearing screen...\n");
+    if (video_mem != NULL) {
+        memset(video_mem, 32, 320 * 200);
+    }
+    printf("Running (memset ONCE, pixels in loop)...\n");
 
-    /* Test without memset - just pixels */
+    /* Test with memset once, then pixels only */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     printf("Starting animation loop...\n");
