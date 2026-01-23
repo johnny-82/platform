@@ -162,19 +162,22 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* Initialize keyboard handler - this works well for continuous input */
-    init_keyboard();
-
+    /* DIAGNOSTIC TEST: Disable keyboard to isolate bottleneck */
+    printf("DIAGNOSTIC MODE: INT 9 handler DISABLED\n");
+    printf("Watch animation smoothness WITHOUT keyboard interrupts\n");
+    printf("Press any key to start...\n");
     getch();
 
     /* USING DOUBLE BUFFER for smooth rendering */
     using_buffer = 1;
 
-    printf("Using double buffer (RAM -> VBLANK).\n");
-    printf("TEST 1: INT 9 handler ACTIVE - sprite animato automaticamente.\n");
-    printf("Press ESC to exit.\n");
+    printf("Running WITHOUT INT 9 keyboard handler...\n");
+    printf("Sprite will animate automatically.\n");
+    printf("Any ESC press will be ignored (handler disabled).\n");
+    printf("Watch for: smoothness, stutter, jitter\n");
 
-    /* INT 9 handler still active for this test */
+    /* INT 9 handler is NOT installed for this diagnostic test */
+    /* This lets us see if keyboard interrupts are causing the lag */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
@@ -272,21 +275,17 @@ void demo_with_background(void) {
             sti
         }
 
-        /* Exit on ESC */
-        if (is_key_pressed(KEY_ESC)) {
-            break;
-        }
+        /* No ESC check - keyboard handler is disabled for this diagnostic */
 
-        /* Adaptive frame rate: Cap at ~60 FPS, but don't block input */
+        /* Adaptive frame rate: Cap at ~60 FPS */
         frame_time = clock() - t1;
         /* Target: 16ms per frame (60 FPS) = ~438 clicks at 27MHz */
         if (frame_time < 438) {
-            delay(1);  /* Minimal delay to allow input processing */
+            delay(1);  /* Minimal delay */
         }
     }
 
-    /* Cleanup keyboard handler */
-    cleanup_keyboard();
+    /* Cleanup - keyboard handler was NOT installed, so skip cleanup */
 
     /* Cleanup */
     free_bitmap(background);
