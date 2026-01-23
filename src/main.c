@@ -162,22 +162,22 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* DIAGNOSTIC TEST: Disable keyboard to isolate bottleneck */
-    printf("DIAGNOSTIC MODE: INT 9 handler DISABLED\n");
-    printf("Watch animation smoothness WITHOUT keyboard interrupts\n");
+    /* DIAGNOSTIC TEST 2: Disable double buffer - render directly to video_mem */
+    printf("DIAGNOSTIC MODE 2: DIRECT VIDEO MEMORY RENDERING\n");
+    printf("No double buffer, no INT 9 handler\n");
+    printf("If this is smooth, problem is in buffer/flip logic\n");
+    printf("If this stutters, problem is in rendering or delay\n");
     printf("Press any key to start...\n");
     getch();
 
-    /* USING DOUBLE BUFFER for smooth rendering */
-    using_buffer = 1;
+    /* DISABLE double buffer - render directly to video_mem */
+    using_buffer = 0;
 
-    printf("Running WITHOUT INT 9 keyboard handler...\n");
+    printf("Running DIRECT video memory rendering...\n");
     printf("Sprite will animate automatically.\n");
-    printf("Any ESC press will be ignored (handler disabled).\n");
-    printf("Watch for: smoothness, stutter, jitter\n");
+    printf("Watch for: smoothness, flicker, stutter\n");
 
-    /* INT 9 handler is NOT installed for this diagnostic test */
-    /* This lets us see if keyboard interrupts are causing the lag */
+    /* No INT 9 handler, no double buffer - simplest possible rendering */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
@@ -206,14 +206,10 @@ void demo_with_background(void) {
 
         t2 = clock();
 
-        /* CRITICAL SECTION: Disable interrupts during rendering */
-        __asm {
-            cli
-        }
-
-        /* Clear buffer (in RAM, fast operation) */
-        if (buffer != NULL) {
-            memset(buffer, 32, 320 * 200);
+        /* DIRECT rendering to video_mem - NO interrupts disable needed */
+        /* Clear screen (in VRAM) */
+        if (video_mem != NULL) {
+            memset(video_mem, 32, 320 * 200);
         }
 
         t3 = clock();
@@ -225,8 +221,8 @@ void demo_with_background(void) {
                 int py = current_y + i;
                 if (px >= 0 && px < 320 && py >= 0 && py < 200) {
                     int off = py * 320 + px;
-                    if (buffer != NULL) {
-                        buffer[off] = 4;  /* Red color */
+                    if (video_mem != NULL) {
+                        video_mem[off] = 4;  /* Red color */
                     }
                 }
             }
@@ -236,44 +232,55 @@ void demo_with_background(void) {
         for (i = 0; i < 16; i++) {
             for (j = 0; j < 16; j++) {
                 int off = (50 + i) * 320 + (50 + j);
-                if (buffer != NULL) {
-                    buffer[off] = 2;  /* Green test square */
+                if (video_mem != NULL) {
+                    video_mem[off] = 2;  /* Green test square */
                 }
             }
         }
 
         t4 = clock();
 
-        /* Draw timing bars IN BUFFER (before flip) */
-        draw_timing_bars(buffer, (t3 - t2), (t4 - t3), 0);
-
-        /* Flip buffer to screen - CRITICAL: Must stay within CLI/STI block */
-        t5 = clock();
-        flip_buffer();
-        t6 = clock();
-
-        /* Draw flip timing bars IN VIDEO MEM (after flip, visible immediately) */
+        /* Draw timing bars DIRECTLY to video_mem */
         if (video_mem != NULL) {
             int x, y, bar_height;
             int bar_base = 195;
             int bar_width = 12;
-            int bar_x3 = 306;
+            int bar_x1 = 274, bar_x2 = 290, bar_x3 = 306;
 
-            bar_height = ((t6 - t5) > 1500) ? 25 : ((t6 - t5) / 50);
+            /* Bar 1: memset time (white) */
+            bar_height = ((t3 - t2) > 300) ? 25 : ((t3 - t2) / 10);
             if (bar_height > 40) bar_height = 40;
+            for (y = bar_base - bar_height; y < bar_base; y++) {
+                for (x = bar_x1; x < bar_x1 + bar_width && x < 320; x++) {
+                    if (y >= 0 && y < 200) {
+                        video_mem[y * 320 + x] = 255;
+                    }
+                }
+            }
+
+            /* Bar 2: draw time (red) */
+            bar_height = ((t4 - t3) > 300) ? 25 : ((t4 - t3) / 10);
+            if (bar_height > 40) bar_height = 40;
+            for (y = bar_base - bar_height; y < bar_base; y++) {
+                for (x = bar_x2; x < bar_x2 + bar_width && x < 320; x++) {
+                    if (y >= 0 && y < 200) {
+                        video_mem[y * 320 + x] = 4;
+                    }
+                }
+            }
+
+            /* Bar 3: delay (yellow) */
+            bar_height = 5;  /* Fixed height to show if delay is happening */
             for (y = bar_base - bar_height; y < bar_base; y++) {
                 for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
                     if (y >= 0 && y < 200) {
-                        video_mem[y * 320 + x] = 14;  /* Yellow */
+                        video_mem[y * 320 + x] = 14;
                     }
                 }
             }
         }
 
-        /* Re-enable interrupts */
-        __asm {
-            sti
-        }
+        t5 = clock();
 
         /* No ESC check - keyboard handler is disabled for this diagnostic */
 
