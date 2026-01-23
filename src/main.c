@@ -162,22 +162,22 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* DIAGNOSTIC TEST 2: Disable double buffer - render directly to video_mem */
-    printf("DIAGNOSTIC MODE 2: DIRECT VIDEO MEMORY RENDERING\n");
-    printf("No double buffer, no INT 9 handler\n");
-    printf("If this is smooth, problem is in buffer/flip logic\n");
-    printf("If this stutters, problem is in rendering or delay\n");
+    /* DIAGNOSTIC TEST 4: Remove ALL delays - tight render loop */
+    printf("DIAGNOSTIC MODE 4: TIGHT RENDER LOOP (NO DELAY)\n");
+    printf("Rendering as fast as possible\n");
+    printf("If smooth: delay() is the culprit\n");
+    printf("If still stutters: problem is in rendering itself\n");
     printf("Press any key to start...\n");
     getch();
 
     /* DISABLE double buffer - render directly to video_mem */
     using_buffer = 0;
 
-    printf("Running DIRECT video memory rendering...\n");
-    printf("Sprite will animate automatically.\n");
-    printf("Watch for: smoothness, flicker, stutter\n");
+    printf("Running TIGHT LOOP (no delay)...\n");
+    printf("Sprite will animate as fast as possible.\n");
+    printf("Watch for: smoothness vs stutter\n");
 
-    /* No INT 9 handler, no double buffer - simplest possible rendering */
+    /* No INT 9 handler, no double buffer, NO DELAY - absolute minimum */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
@@ -206,7 +206,12 @@ void demo_with_background(void) {
 
         t2 = clock();
 
-        /* DIRECT rendering to video_mem - NO interrupts disable needed */
+        /* DIRECT rendering to video_mem with interrupt disable */
+        /* Disable interrupts during VRAM access to avoid slowdown */
+        __asm {
+            cli
+        }
+
         /* Clear screen (in VRAM) */
         if (video_mem != NULL) {
             memset(video_mem, 32, 320 * 200);
@@ -269,8 +274,8 @@ void demo_with_background(void) {
                 }
             }
 
-            /* Bar 3: delay (yellow) */
-            bar_height = 5;  /* Fixed height to show if delay is happening */
+            /* Bar 3: marker (yellow) - shows frame rate */
+            bar_height = 5;
             for (y = bar_base - bar_height; y < bar_base; y++) {
                 for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
                     if (y >= 0 && y < 200) {
@@ -282,14 +287,15 @@ void demo_with_background(void) {
 
         t5 = clock();
 
-        /* No ESC check - keyboard handler is disabled for this diagnostic */
-
-        /* Adaptive frame rate: Cap at ~60 FPS */
-        frame_time = clock() - t1;
-        /* Target: 16ms per frame (60 FPS) = ~438 clicks at 27MHz */
-        if (frame_time < 438) {
-            delay(1);  /* Minimal delay */
+        /* Re-enable interrupts */
+        __asm {
+            sti
         }
+
+        /* No ESC check - keyboard handler is disabled for this diagnostic */
+        /* No delay - render as fast as possible */
+        /* If this is smooth, delay() was blocking us */
+        /* If still stutters, the problem is in rendering */
     }
 
     /* Cleanup - keyboard handler was NOT installed, so skip cleanup */
