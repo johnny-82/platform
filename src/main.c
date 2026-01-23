@@ -95,6 +95,19 @@ void demo_with_background(void) {
         if (current_y < 0) current_y = 0;
         if (current_y >= 200) current_y = 199;
 
+        /* Clear screen every 10 frames to see performance */
+        if ((frame % 10) == 0) {
+            __asm {
+                cli
+            }
+            if (video_mem != NULL) {
+                memset(video_mem, 32, 320 * 200);
+            }
+            __asm {
+                sti
+            }
+        }
+
         /* Draw ONE pixel only at moving position */
         __asm {
             cli
@@ -107,6 +120,11 @@ void demo_with_background(void) {
 
         __asm {
             sti
+        }
+
+        /* Print frame counter every 1000 frames */
+        if ((frame % 1000) == 0 && frame > 0) {
+            printf("Frame %d\n", frame);
         }
     }
 
