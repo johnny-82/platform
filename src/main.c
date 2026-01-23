@@ -67,23 +67,18 @@ void demo_with_background(void) {
     int frame;
     int i, current_x, current_y;
 
-    printf("DIAGNOSTIC TEST 8: MEMSET ONCE + pixels only\n");
-    printf("Minimal rendering test\n");
+    printf("SOLUTION TEST: Double Buffer (RAM memset + REP MOVSW flip)\n");
+    printf("Rendering to buffer (RAM), then flipping to VRAM\n");
     printf("Press any key to start...\n");
     getch();
 
-    /* DISABLE double buffer - render directly to video_mem */
-    using_buffer = 0;
+    /* ENABLE double buffer - render to RAM buffer */
+    using_buffer = 1;
 
-    /* Clear screen ONCE before loop */
-    printf("Clearing screen...\n");
-    if (video_mem != NULL) {
-        memset(video_mem, 32, 320 * 200);
-    }
-    printf("Screen cleared! Starting animation loop...\n");
-    printf("Watch for: smooth moving red pixel\n");
+    printf("Starting animation loop with double buffer...\n");
+    printf("Watch for: smooth moving red pixel, frame counter\n");
 
-    /* Animation loop - tight and minimal */
+    /* Animation loop - using buffer + flip */
     for (frame = 0; frame < 50000; frame++) {
         /* Move pixel in oscillating pattern */
         current_x = 100 + (frame % 220);
@@ -95,29 +90,26 @@ void demo_with_background(void) {
         if (current_y < 0) current_y = 0;
         if (current_y >= 200) current_y = 199;
 
-        /* Clear screen every 10 frames to see performance */
-        if ((frame % 10) == 0) {
-            __asm {
-                cli
-            }
-            if (video_mem != NULL) {
-                memset(video_mem, 32, 320 * 200);
-            }
-            __asm {
-                sti
-            }
-        }
-
-        /* Draw ONE pixel only at moving position */
+        /* CRITICAL SECTION: Disable interrupts during render */
         __asm {
             cli
         }
 
-        if (video_mem != NULL) {
-            int off = current_y * 320 + current_x;
-            video_mem[off] = 4;  /* Red pixel */
+        /* Clear buffer IN RAM (fast!) */
+        if (buffer != NULL) {
+            memset(buffer, 32, 320 * 200);
         }
 
+        /* Draw ONE pixel in buffer */
+        if (buffer != NULL) {
+            int off = current_y * 320 + current_x;
+            buffer[off] = 4;  /* Red pixel */
+        }
+
+        /* Flip buffer to screen - atomic operation */
+        flip_buffer();
+
+        /* Re-enable interrupts */
         __asm {
             sti
         }
