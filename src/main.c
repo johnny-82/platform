@@ -250,16 +250,15 @@ void demo_with_background(void) {
 
         t4 = clock();
 
-        /* Flip buffer to screen */
-        /* DISABLED: wait_for_vblank() - too slow on emulators! */
+        /* Flip buffer to screen - CRITICAL: Must stay within CLI/STI block */
         flip_buffer();
+
+        t5 = clock();
 
         /* Re-enable interrupts */
         __asm {
             sti
         }
-
-        t5 = clock();
 
         /* Draw timing bars (always, no printf) */
         draw_timing_bars((t3 - t2), (t4 - t3), (t5 - t4));

@@ -180,14 +180,39 @@ void wait_for_vblank(void) {
     while ((inp(0x3DA) & 0x08) != 0 && count++ < timeout);
 }
 
-/* Copy buffer to screen row by row to prevent mid-copy interrupts */
+/* Copy buffer to screen using word (16-bit) copy for speed */
+/* Optimized with inline assembler to minimize interrupt exposure */
 void flip_buffer(void) {
-    int y;
+    unsigned char far *dst;
+    unsigned char *src;
+    int y, x;
+
     if (using_buffer && buffer != NULL && video_mem != NULL) {
-        /* Copy screen row by row (320 bytes each) */
-        /* This ensures timer interrupts only happen between rows, not mid-row */
-        for (y = 0; y < 200; y++) {
-            memcpy(video_mem + y * 320, buffer + y * 320, 320);
+        /* Copy entire screen as 16-bit words (160 words per row = 320 bytes) */
+        src = buffer;
+        dst = video_mem;
+
+        /* Copy 320*200 bytes as 160*200 words = 32000 operations */
+        /* Much faster than byte-by-byte or even row-by-row memcpy */
+        __asm {
+            push    ds
+            push    es
+
+            /* Set ES to video memory segment (0xA000) */
+            mov     ax, VIDEO_SEG
+            mov     es, ax
+            xor     di, di          /* DI = 0 (start of video memory) */
+
+            /* Set DS to buffer segment and SI to offset */
+            lds     si, dword ptr src   /* Load DS:SI from src pointer */
+
+            /* Copy 32000 words (64000 bytes) */
+            mov     cx, 32000       /* CX = word count */
+            cld                     /* Clear direction flag (copy forward) */
+            rep     movsw           /* Repeat move word: Copy ES:DI from DS:SI, increment both */
+
+            pop     es
+            pop     ds
         }
     }
 }
