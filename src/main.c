@@ -162,22 +162,22 @@ void demo_with_background(void) {
     printf("✓ Background ready.\n");
     printf("Animation running. Press ESC to stop.\n");
 
-    /* DIAGNOSTIC TEST 5: Disable ALL interrupts during render */
-    printf("DIAGNOSTIC MODE 5: ATOMIC RENDER (CLI around everything)\n");
-    printf("Disables ALL interrupts during entire render phase\n");
-    printf("If smooth: interrupts were causing stutter\n");
-    printf("If still stutters: problem is in rendering logic itself\n");
+    /* DIAGNOSTIC TEST 6: Minimal rendering - single pixel only */
+    printf("DIAGNOSTIC MODE 6: MINIMAL RENDERING (single pixel)\n");
+    printf("Tests if rendering logic itself is the bottleneck\n");
+    printf("If smooth: problem is in complex rendering\n");
+    printf("If stutters: problem is in VRAM access or loop structure\n");
     printf("Press any key to start...\n");
     getch();
 
     /* DISABLE double buffer - render directly to video_mem */
     using_buffer = 0;
 
-    printf("Running ATOMIC RENDER (interrupts disabled)...\n");
-    printf("Sprite will animate smoothly.\n");
-    printf("Watch for: complete smoothness vs any remaining stutter\n");
+    printf("Running MINIMAL rendering...\n");
+    printf("Only clearing screen and moving one pixel.\n");
+    printf("Watch for: smoothness\n");
 
-    /* No INT 9 handler, no double buffer, interrupts disabled during render */
+    /* Minimal test: just clear and one pixel */
 
     /* Animation loop - render to buffer, flip without artificial delay */
     for (frame = 0; frame < 5000; frame++) {
@@ -204,88 +204,23 @@ void demo_with_background(void) {
         current_x = player.x;
         current_y = player.y;
 
-        /* ATOMIC RENDER SECTION: Disable interrupts for entire render */
-        t2 = clock();
+        /* MINIMAL RENDER SECTION: Only clear and one pixel */
         __asm {
             cli
         }
 
-        /* Clear screen (in VRAM) */
+        /* Clear screen (in VRAM) - ONLY this operation */
         if (video_mem != NULL) {
             memset(video_mem, 32, 320 * 200);
         }
 
-        t3 = clock();
-
-        /* Draw a simple 32x32 square at SNAPSHOTTED player position */
-        for (i = 0; i < 32; i++) {
-            for (j = 0; j < 32; j++) {
-                int px = current_x + j;
-                int py = current_y + i;
-                if (px >= 0 && px < 320 && py >= 0 && py < 200) {
-                    int off = py * 320 + px;
-                    if (video_mem != NULL) {
-                        video_mem[off] = 4;  /* Red color */
-                    }
-                }
-            }
+        /* Draw ONE pixel only at moving position */
+        if (video_mem != NULL && current_x >= 0 && current_x < 320 && current_y >= 0 && current_y < 200) {
+            int off = current_y * 320 + current_x;
+            video_mem[off] = 4;  /* Red pixel */
         }
 
-        /* Also draw a test square at fixed position (50, 50) */
-        for (i = 0; i < 16; i++) {
-            for (j = 0; j < 16; j++) {
-                int off = (50 + i) * 320 + (50 + j);
-                if (video_mem != NULL) {
-                    video_mem[off] = 2;  /* Green test square */
-                }
-            }
-        }
-
-        t4 = clock();
-
-        /* Draw timing bars DIRECTLY to video_mem (still inside CLI block) */
-        if (video_mem != NULL) {
-            int x, y, bar_height;
-            int bar_base = 195;
-            int bar_width = 12;
-            int bar_x1 = 274, bar_x2 = 290, bar_x3 = 306;
-
-            /* Bar 1: memset time (white) */
-            bar_height = ((t3 - t2) > 300) ? 25 : ((t3 - t2) / 10);
-            if (bar_height > 40) bar_height = 40;
-            for (y = bar_base - bar_height; y < bar_base; y++) {
-                for (x = bar_x1; x < bar_x1 + bar_width && x < 320; x++) {
-                    if (y >= 0 && y < 200) {
-                        video_mem[y * 320 + x] = 255;
-                    }
-                }
-            }
-
-            /* Bar 2: draw time (red) */
-            bar_height = ((t4 - t3) > 300) ? 25 : ((t4 - t3) / 10);
-            if (bar_height > 40) bar_height = 40;
-            for (y = bar_base - bar_height; y < bar_base; y++) {
-                for (x = bar_x2; x < bar_x2 + bar_width && x < 320; x++) {
-                    if (y >= 0 && y < 200) {
-                        video_mem[y * 320 + x] = 4;
-                    }
-                }
-            }
-
-            /* Bar 3: marker (yellow) - shows frame rate */
-            bar_height = 5;
-            for (y = bar_base - bar_height; y < bar_base; y++) {
-                for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
-                    if (y >= 0 && y < 200) {
-                        video_mem[y * 320 + x] = 14;
-                    }
-                }
-            }
-        }
-
-        t5 = clock();
-
-        /* Re-enable interrupts - end of atomic render section */
+        /* Re-enable interrupts */
         __asm {
             sti
         }
