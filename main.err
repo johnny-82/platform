@@ -1,0 +1,6 @@
+src/main.c(73): Warning! W202: Symbol 'dirty_y1' has been defined, but not referenced
+src/main.c(73): Warning! W202: Symbol 'dirty_y2' has been defined, but not referenced
+src/main.c(73): Warning! W202: Symbol 'dirty_x1' has been defined, but not referenced
+src/main.c(73): Warning! W202: Symbol 'dirty_x2' has been defined, but not referenced
+src/main.c(76): Warning! W202: Symbol 'frame_str' has been defined, but not referenced
+src/main.c(74): Warning! W202: Symbol 'margin' has been defined, but not referenced

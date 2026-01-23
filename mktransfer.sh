@@ -25,11 +25,12 @@ sleep 1
 
 # Copy files
 echo "✓ Copying files..."
-sudo cp build.bat /tmp/floppy_mount/
-sudo cp upload.bat /tmp/floppy_mount/
-sudo cp -r src /tmp/floppy_mount/
-sudo cp -r assets /tmp/floppy_mount/
-sudo cp README.MD /tmp/floppy_mount/
+#sudo cp build.bat /tmp/floppy_mount/
+#sudo cp upload.bat /tmp/floppy_mount/
+#sudo cp -r src /tmp/floppy_mount/
+#sudo cp -r assets /tmp/floppy_mount/
+#sudo cp README.MD /tmp/floppy_mount/
+sudo cp build/game.exe /tmp/floppy_mount/
 
 echo "✓ Files copied"
 echo

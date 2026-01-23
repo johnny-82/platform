@@ -4,7 +4,6 @@
 #include <string.h>
 #include <time.h>
 #include <dos.h>
-#include <dir.h>
 #include "video.h"
 #include "keyboard.h"
 
@@ -15,33 +14,51 @@ struct Sprite {
     int w, h;
 };
 
-/* Get executable file modification time */
+/* Get executable file modification time - DISABLED for Open Watcom compatibility */
 void print_executable_time(void) {
-    struct ffblk fileinfo;
+    printf("(Build info disabled for Open Watcom)\n");
+}
 
-    /* Find GAME.EXE in current directory */
-    if (findfirst("GAME.EXE", &fileinfo, 0) == 0) {
-        /* Convert DOS time/date to readable format */
-        /* fileinfo.ff_ftime and fileinfo.ff_fdate contain the modification time */
+/* Draw timing as colored bars directly on video_mem (visible regardless of buffer) */
+void draw_timing_bars(unsigned long m, unsigned long d, unsigned long f) {
+    int x, y, bar_height;
+    int bar_base = 190;  /* Bottom of bars */
+    int bar_width = 15;
+    int bar_x1 = 280, bar_x2 = 300, bar_x3 = 315;
 
-        /* Extract time components from DOS packed format */
-        int dos_time = fileinfo.ff_ftime;
-        int dos_date = fileinfo.ff_fdate;
+    if (video_mem == NULL) return;
 
-        /* Unpack time: bits 0-4=seconds/2, 5-10=minutes, 11-15=hours */
-        int seconds = ((dos_time & 0x1F) * 2);
-        int minutes = ((dos_time >> 5) & 0x3F);
-        int hours = ((dos_time >> 11) & 0x1F);
+    /* Bar 1: Memset - White (255) */
+    bar_height = (m > 300) ? 30 : (m / 10);
+    if (bar_height > 40) bar_height = 40;
+    for (y = bar_base - bar_height; y < bar_base; y++) {
+        for (x = bar_x1; x < bar_x1 + bar_width && x < 320; x++) {
+            if (y >= 0 && y < 200) {
+                video_mem[y * 320 + x] = 255;  /* White */
+            }
+        }
+    }
 
-        /* Unpack date: bits 0-4=day, 5-8=month, 9-15=year (from 1980) */
-        int day = (dos_date & 0x1F);
-        int month = ((dos_date >> 5) & 0x0F);
-        int year = ((dos_date >> 9) & 0x7F) + 1980;
+    /* Bar 2: Draw - Red (4) */
+    bar_height = (d > 300) ? 30 : (d / 10);
+    if (bar_height > 40) bar_height = 40;
+    for (y = bar_base - bar_height; y < bar_base; y++) {
+        for (x = bar_x2; x < bar_x2 + bar_width && x < 320; x++) {
+            if (y >= 0 && y < 200) {
+                video_mem[y * 320 + x] = 4;  /* Red (visible on blue background) */
+            }
+        }
+    }
 
-        printf("Executable built: %02d/%02d/%04d %02d:%02d:%02d\n",
-               month, day, year, hours, minutes, seconds);
-    } else {
-        printf("Could not read executable timestamp\n");
+    /* Bar 3: Flip - Yellow (14) */
+    bar_height = (f > 1500) ? 30 : (f / 50);
+    if (bar_height > 40) bar_height = 40;
+    for (y = bar_base - bar_height; y < bar_base; y++) {
+        for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
+            if (y >= 0 && y < 200) {
+                video_mem[y * 320 + x] = 14;  /* Yellow */
+            }
+        }
     }
 }
 
@@ -133,8 +150,8 @@ void demo_with_background(void) {
 
     printf("Drawing background...\n");
 
-    /* DEBUG: Disable buffer, draw directly to video memory */
-    using_buffer = 0;
+    /* ENABLE buffer for smooth animation */
+    using_buffer = 1;
 
     /* Draw complete background before animation starts */
     for (i = 0; i < 200; i++) {
@@ -143,8 +160,8 @@ void demo_with_background(void) {
             Color pixel = (((j >> 4) + (i >> 4)) & 1) ?
                          (32 + (i >> 3)) : (48 + (i >> 3));
             int off = i * 320 + j;
-            if (video_mem != NULL) {
-                video_mem[off] = pixel;
+            if (buffer != NULL) {
+                buffer[off] = pixel;
             }
         }
     }
@@ -157,39 +174,31 @@ void demo_with_background(void) {
 
     getch();
 
-    /* Disable double buffer - draw directly to video memory */
-    using_buffer = 0;
+    /* USING DOUBLE BUFFER for smooth rendering */
+    using_buffer = 1;
 
-    printf("Using direct video memory (no buffer).\n");
-    printf("Frame counter will appear in top-left corner.\n");
+    printf("Using double buffer (RAM -> VBLANK).\n");
+    printf("TEST 1: INT 9 handler ACTIVE - sprite animato automaticamente.\n");
+    printf("Press ESC to exit.\n");
 
-    /* Animation loop - draw directly to video memory */
+    /* INT 9 handler still active for this test */
+
+    /* Animation loop - render to buffer, flip at vblank */
     for (frame = 0; frame < 5000; frame++) {
-        /* Display frame counter on console every 10 frames */
+        unsigned long t1, t2, t3, t4, t5;
+
+        /* Display frame counter and timing info every 10 frames */
         if (frame % 10 == 0) {
-            printf("Frame: %d\n", frame);
+            t1 = clock();
         }
 
         speed = 2; /* pixels per frame */
         moved = 0;
 
-        /* Use INT 9 handler for continuous input (no repeat delay) */
-        if (is_key_pressed(KEY_UP)) {
-            player.y -= speed;
-            moved = 1;
-        }
-        if (is_key_pressed(KEY_DOWN)) {
-            player.y += speed;
-            moved = 1;
-        }
-        if (is_key_pressed(KEY_LEFT)) {
-            player.x -= speed;
-            moved = 1;
-        }
-        if (is_key_pressed(KEY_RIGHT)) {
-            player.x += speed;
-            moved = 1;
-        }
+        /* Move sprite automatically in a pattern (no input needed) */
+        player.x = 100 + (frame % 220);  /* Oscillate between x=100 and x=320 */
+        player.y = 50 + ((frame / 220) % 168);  /* Oscillate between y=50 and y=218 */
+        moved = 1;
 
         /* Clamp position */
         if (player.x < 0) player.x = 0;
@@ -201,10 +210,19 @@ void demo_with_background(void) {
         current_x = player.x;
         current_y = player.y;
 
-        /* Clear screen with single color */
-        if (video_mem != NULL) {
-            _fmemset(video_mem, 32, 320 * 200);
+        t2 = clock();
+
+        /* CRITICAL SECTION: Disable interrupts during rendering */
+        __asm {
+            cli
         }
+
+        /* Clear buffer (in RAM, fast operation) */
+        if (buffer != NULL) {
+            memset(buffer, 32, 320 * 200);
+        }
+
+        t3 = clock();
 
         /* Draw a simple 32x32 square at SNAPSHOTTED player position */
         for (i = 0; i < 32; i++) {
@@ -213,8 +231,8 @@ void demo_with_background(void) {
                 int py = current_y + i;
                 if (px >= 0 && px < 320 && py >= 0 && py < 200) {
                     int off = py * 320 + px;
-                    if (video_mem != NULL) {
-                        video_mem[off] = 4;  /* Red color */
+                    if (buffer != NULL) {
+                        buffer[off] = 4;  /* Red color */
                     }
                 }
             }
@@ -224,18 +242,34 @@ void demo_with_background(void) {
         for (i = 0; i < 16; i++) {
             for (j = 0; j < 16; j++) {
                 int off = (50 + i) * 320 + (50 + j);
-                if (video_mem != NULL) {
-                    video_mem[off] = 2;  /* Green test square */
+                if (buffer != NULL) {
+                    buffer[off] = 2;  /* Green test square */
                 }
             }
         }
+
+        t4 = clock();
+
+        /* Flip buffer to screen */
+        /* DISABLED: wait_for_vblank() - too slow on emulators! */
+        flip_buffer();
+
+        /* Re-enable interrupts */
+        __asm {
+            sti
+        }
+
+        t5 = clock();
+
+        /* Draw timing bars (always, no printf) */
+        draw_timing_bars((t3 - t2), (t4 - t3), (t5 - t4));
 
         /* Exit on ESC */
         if (is_key_pressed(KEY_ESC)) {
             break;
         }
 
-        /* Frame rate limiter */
+        /* Frame rate limiter - 50ms per frame (20 FPS) */
         delay(50);
     }
 

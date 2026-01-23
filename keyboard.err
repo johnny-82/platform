@@ -1,0 +1,6 @@
+src/keyboard.c(16): Warning! W131: No prototype found for function 'inp'
+src/keyboard.c(28): Warning! W131: No prototype found for function 'outp'
+src/keyboard.c(16): Warning! W308: The function 'inp' without prototyped parameters called
+src/keyboard.c(16): Note! I2002: 'inp' defined in: src/keyboard.c(16)
+src/keyboard.c(28): Warning! W308: The function 'outp' without prototyped parameters called
+src/keyboard.c(28): Note! I2002: 'outp' defined in: src/keyboard.c(28)
