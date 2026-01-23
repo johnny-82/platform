@@ -67,18 +67,18 @@ void demo_with_background(void) {
     int frame;
     int i, current_x, current_y;
 
-    printf("TEST 10: NO FLIP - Render directly to video_mem without flip_buffer()\n");
-    printf("Using buffer for rendering but copying to VRAM with memcpy() not REP MOVSW\n");
+    printf("TEST 11: Double Buffer + flip_buffer() PROTECTED by CLI/STI\n");
+    printf("Render to RAM buffer, flip to VRAM with interrupts DISABLED\n");
     printf("Press any key to start...\n");
     getch();
 
-    /* DISABLE double buffer - render directly to video_mem */
-    using_buffer = 0;
+    /* ENABLE double buffer - render to RAM buffer */
+    using_buffer = 1;
 
-    printf("Starting animation loop (direct VRAM, no flip_buffer)...\n");
+    printf("Starting animation loop (buffer + protected flip)...\n");
     printf("Watch for: smooth moving red pixel, frame counter\n");
 
-    /* Animation loop - direct rendering with memset every N frames */
+    /* Animation loop - buffer + flip with full interrupt protection */
     for (frame = 0; frame < 50000; frame++) {
         /* Move pixel in oscillating pattern */
         current_x = 100 + (frame % 220);
@@ -90,19 +90,28 @@ void demo_with_background(void) {
         if (current_y < 0) current_y = 0;
         if (current_y >= 200) current_y = 199;
 
-        /* Clear screen every 10 frames using memcpy from buffer filled with color */
-        if ((frame % 10) == 0) {
-            /* Create a pre-filled buffer with color and copy it */
-            if (buffer != NULL && video_mem != NULL) {
-                memset(buffer, 32, 320 * 200);
-                memcpy(video_mem, buffer, 320 * 200);
-            }
+        /* CRITICAL SECTION: Disable interrupts for ENTIRE render+flip */
+        __asm {
+            cli
         }
 
-        /* Draw ONE pixel directly to video_mem */
-        if (video_mem != NULL) {
+        /* Clear buffer IN RAM (fast!) */
+        if (buffer != NULL) {
+            memset(buffer, 32, 320 * 200);
+        }
+
+        /* Draw ONE pixel in buffer */
+        if (buffer != NULL) {
             int off = current_y * 320 + current_x;
-            video_mem[off] = 4;  /* Red pixel */
+            buffer[off] = 4;  /* Red pixel */
+        }
+
+        /* Flip buffer to screen - REP MOVSW - STILL PROTECTED */
+        flip_buffer();
+
+        /* Re-enable interrupts AFTER flip completes */
+        __asm {
+            sti
         }
 
         /* Print frame counter every 1000 frames */
