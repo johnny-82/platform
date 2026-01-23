@@ -66,11 +66,18 @@ void draw_timing_bars(unsigned char *buf, unsigned long m, unsigned long d, unsi
 void demo_with_background(void) {
     int frame;
     int i, current_x, current_y;
+    unsigned char old_pic_mask;
 
-    printf("TEST 11: Double Buffer + flip_buffer() PROTECTED by CLI/STI\n");
-    printf("Render to RAM buffer, flip to VRAM with interrupts DISABLED\n");
+    printf("TEST 12: Disable INT 9 from PIC to stop keyboard interrupts\n");
+    printf("Rendering WITHOUT keyboard interrupt interference\n");
     printf("Press any key to start...\n");
     getch();
+
+    /* Disable INT 9 (keyboard) from PIC (Programmable Interrupt Controller) */
+    printf("Disabling keyboard interrupt from PIC...\n");
+    old_pic_mask = inp(0x21);  /* Read current PIC mask */
+    outp(0x21, old_pic_mask | 0x02);  /* Set bit 1 (IRQ1/INT 9) to disable */
+    printf("Keyboard interrupts DISABLED!\n");
 
     /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
@@ -121,6 +128,11 @@ void demo_with_background(void) {
     }
 
     printf("Animation loop finished!\n");
+
+    /* Restore keyboard interrupt */
+    printf("Restoring keyboard interrupt...\n");
+    outp(0x21, old_pic_mask);
+    printf("Keyboard interrupts RESTORED!\n");
 }
 
 int main(void) {
