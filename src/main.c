@@ -68,16 +68,16 @@ void demo_with_background(void) {
     int i, current_x, current_y;
     unsigned char old_pic_mask;
 
-    printf("TEST 12: Disable INT 9 from PIC to stop keyboard interrupts\n");
-    printf("Rendering WITHOUT keyboard interrupt interference\n");
+    printf("FINAL SOLUTION: FAST INT 9 handler WITHOUT BIOS chaining\n");
+    printf("Rendering with optimized keyboard interrupt handler\n");
+    printf("Handler reads scancode + updates state ONLY (no BIOS overhead)\n");
     printf("Press any key to start...\n");
     getch();
 
-    /* Disable INT 9 (keyboard) from PIC (Programmable Interrupt Controller) */
-    printf("Disabling keyboard interrupt from PIC...\n");
-    old_pic_mask = inp(0x21);  /* Read current PIC mask */
-    outp(0x21, old_pic_mask | 0x02);  /* Set bit 1 (IRQ1/INT 9) to disable */
-    printf("Keyboard interrupts DISABLED!\n");
+    /* Install FAST keyboard handler (no BIOS chaining) */
+    printf("Installing fast INT 9 handler...\n");
+    init_keyboard();
+    printf("Keyboard handler INSTALLED! (fast, no BIOS chaining)\n");
 
     /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
@@ -129,10 +129,10 @@ void demo_with_background(void) {
 
     printf("Animation loop finished!\n");
 
-    /* Restore keyboard interrupt */
-    printf("Restoring keyboard interrupt...\n");
-    outp(0x21, old_pic_mask);
-    printf("Keyboard interrupts RESTORED!\n");
+    /* Cleanup keyboard handler */
+    printf("Cleaning up keyboard handler...\n");
+    cleanup_keyboard();
+    printf("Keyboard handler restored!\n");
 }
 
 int main(void) {

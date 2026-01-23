@@ -7,8 +7,9 @@ static unsigned char key_state[128];
 /* Pointer to the original INT 9 handler */
 static void (interrupt far *old_keyboard_handler)(void);
 
-/* Minimal INT 9 keyboard interrupt handler */
+/* FAST INT 9 keyboard interrupt handler */
 /* Does ONLY what's necessary: read scancode, update state, send EOI */
+/* CRITICAL: NO chaining to BIOS handler - BIOS handler is slow! */
 void interrupt far new_keyboard_handler(void) {
     unsigned char scancode;
 
@@ -27,8 +28,9 @@ void interrupt far new_keyboard_handler(void) {
     /* Send End-Of-Interrupt signal to PIC */
     outp(0x20, 0x20);
 
-    /* Chain to original handler */
-    _chain_intr(old_keyboard_handler);
+    /* IMPORTANT: Do NOT chain to BIOS handler (_chain_intr) */
+    /* The BIOS handler is SLOW and causes rendering lag during key repeat */
+    /* We handle all we need, so skip it entirely */
 }
 
 /* Initialize the keyboard interrupt handler */
