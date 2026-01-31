@@ -1,0 +1,26 @@
+#!/bin/bash
+# Build DOS Platformer Engine
+# Target: 8086 CPU (DOS real mode compatible)
+# Compiler: Open Watcom C
+
+echo "Building DOS Platformer Engine..."
+echo "=================================="
+echo ""
+echo "Compiler: Open Watcom C"
+echo "Target CPU: 8086 (real mode DOS)"
+echo "Memory Model: Large (-ml)"
+echo "Optimization: Size (-os)"
+echo ""
+
+bash -i -c "wcl -I/home/giovanni/watcom/h -ml -0 -os -s src/keyboard.c src/main.c src/video.c"
+
+if [ $? -eq 0 ]; then
+    echo ""
+    echo "✓ Build successful!"
+    echo "✓ Output: keyboard.exe"
+    ls -lh keyboard.exe
+else
+    echo ""
+    echo "✗ Build failed!"
+    exit 1
+fi
