@@ -1,0 +1,570 @@
+================================================================================
+ANALISI COMPLETA DELL'ESEGUIBILE DOS: BMENACE1 (copia).EXE
+================================================================================
+
+SEZIONE 1: INFORMAZIONI DI BASE DEL FILE
+--------------------------------------------------------------------------------
+Nome file: BMENACE1 (copia).EXE
+Percorso: /home/giovanni/dosgames/BioMenac/
+Dimensione: 90046 bytes (87.9 KB)
+Tipo file: MS-DOS executable, MZ, LZEXE v0.91 compressed
+Data modifica: 24 December 1996
+Attributi: Eseguibile
+
+SEZIONE 2: HEADER MZ (ESECUZIONE DOS)
+--------------------------------------------------------------------------------
+Signature/Magic: MZ (0x4D5A)
+Bytes on last page: 446
+Numero pagine (512 bytes): 176
+Relocation items: 0
+Header paragraphs: 2 (dimensione: 32 bytes)
+
+ENTRY POINT:
+  - Initial CS (Code Segment): 0x1501
+  - Initial IP (Instruction Pointer): 0x000E
+  - Entry Point completo: CS:IP = 0x1501:0x000E
+  - Indirizzo lineare: 1501E (in memoria espansa)
+
+STACK POINTER:
+  - Initial SS (Stack Segment): 0x37A2
+  - Initial SP (Stack Pointer): 0x0080
+  - Stack SS:SP = 0x37A2:0x0080
+
+ALLOCAZIONE MEMORIA:
+  - Min paragraphs: 8874 (min memoria richiesta)
+  - Max paragraphs: 65535 (max memoria desiderata)
+  - Memoria minima: 141984 bytes (138.7 KB)
+  - Memoria massima: 1048560 bytes (1024.0 KB)
+
+Checksum: 0x0000
+Relocation table offset: 0x001C
+Overlay number: 0
+
+SEZIONE 3: COMPRESSIONE LZEXE v0.91
+--------------------------------------------------------------------------------
+Il file è compresso con LZEXE v0.91, uno dei compressori DOS più comuni.
+
+LZEXE Header Details:
+  - Offset header LZEXE: 0x1E
+  - Signature bytes: 3931ffff
+  - Versione: 0x3931
+
+NOTE SULLA DECOMPRESSIONE:
+  - LZEXE v0.91 utilizza compressione LZ (Lempel-Ziv)
+  - Include un decompressore standalone all'interno del file
+  - Quando eseguito, il programma si decomprime autonomamente in memoria
+  - Per decompriming offline, sono necessari strumenti specializzati (unlzexe)
+
+SEZIONE 4: LAYOUT MEMORIA E SEGMENTI
+--------------------------------------------------------------------------------
+Memory Layout:
+  - Offset 0x00-0x1F: Header MZ (32 bytes)
+  - Offset 0x20-0x15FBD: Dati compressi (90014 bytes)
+
+Segmenti logici (dopo decompressione):
+  - CODE SEGMENT: Indirizzo logico 0x1501
+  - DATA SEGMENT: Non specificato direttamente (gestito da compilatore)
+  - STACK SEGMENT: Indirizzo logico 0x37A2
+
+SEZIONE 5: INTERRUPT DOS UTILIZZATI
+--------------------------------------------------------------------------------
+
+Interrupt principali utilizzati:
+
+INT 0x09 (9): Keyboard Hardware Interrupt
+  - Occorrenze: 2
+  - Offset: 0xb240, 0xb892
+
+INT 0x10 (16): Video Services (grafica, set mode, stampa caratteri)
+  - Occorrenze: 5
+  - Offset: 0x11ed, 0xdd1f, 0x106e4, 0x13066, 0x15c7b
+
+INT 0x16 (22): Keyboard Services (lettura input tastiera)
+  - Occorrenze: 2
+  - Offset: 0x1101, 0x11323
+
+INT 0x1A (26): Timer Services
+  - Occorrenze: 1
+  - Offset: 0xfb
+
+INT 0x21 (33): DOS Services (I/O file, memoria, processi)
+  - Occorrenze: 7
+  - Offset: 0x2c, 0x10f9, 0x130e, 0x1ecc, 0xa04e
+    ... e 2 altri
+
+INT 0x33 (51): Mouse Services (se disponibile)
+  - Occorrenze: 2
+  - Offset: 0xafa9, 0xb1f3
+
+
+TOTALE interrupt unici trovati: 109
+TOTALE chiamate interrupt: 191
+
+SEZIONE 6: STRINGHE CRITICHE NEL BINARIO
+--------------------------------------------------------------------------------
+Totale stringhe trovate (min 4 caratteri): 574
+
+
+Game/Status:
+  - 'Game Over~x!' at 0x1092A
+  - 'SCORE0' at 0x10A09
+  - 'DEMO' at 0x12A00
+  - 'DEMOxc' at 0x13B83
+  - 'NewObj' at 0x12A50
+  - 'NEW5' at 0x13973
+  - 'Empty' at 0x13813
+
+Audio:
+  - 'Kx)ADLIB/' at 0x138B2
+  - 'S,rtMusicm' at 0x12A84
+
+Graphics:
+  - 'WSup+VGA' at 0x11443
+  - 'Graphics' at 0x12940
+
+Input:
+  - 'pKEYBOY' at 0x13959
+  - 'Yjoy' at 0x134DF
+  - 'JOY ' at 0x13963
+
+Files:
+  - '5.EXE' at 0x1283E
+
+SEZIONE 7: PATTERN DI GRAFICA
+--------------------------------------------------------------------------------
+Pattern grafici rilevati:
+  - INT 10h - Video BIOS calls: 5 occorrenze
+  - VGA video mode: 1 occorrenze
+
+Indicatori di modalità grafica:
+  - Uso di VGA: Confermato (VGA string trovato)
+  - INT 10h utilizzato: Sì, 5 occorrenze
+  - Gestione palette: Probabile (tipica nei giochi DOS)
+
+SEZIONE 8: PATTERN DI INPUT
+--------------------------------------------------------------------------------
+Metodi di input rilevati:
+
+Tastiera:
+  - INT 16h (Keyboard Services): 2 occorrenze
+  - Probabili funzioni:
+    * AH=00h: Read character
+    * AH=01h: Check keystroke
+
+Mouse:
+  - INT 33h (Mouse Services): 2 occorrenze
+  - Supporto mouse: Probabilmente implementato
+
+Joystick/Gamepad:
+  - Possibile supporto (verificare nel codice decompresso)
+
+SEZIONE 9: FUNZIONI PRINCIPALI DEDOTTE
+--------------------------------------------------------------------------------
+Dal nome del file e dalle stringhe trovate:
+
+1. Inizializzazione/Setup
+   - Lettura configurazione
+   - Inizializzazione grafica (VGA)
+   - Inizializzazione audio (ADLIB)
+
+2. Game Loop Principale
+   - Render grafico
+   - Update logica gioco
+   - Gestione input
+
+3. Gestione Game State
+   - Menu principale
+   - Game Over
+   - Pause
+   - Demo mode
+   - Score tracking
+
+4. Sistemi di Salvataggio
+   - Save game
+   - Load game
+   - File I/O via INT 21h
+
+5. Sistema Audio
+   - ADLIB/OPL support (per musica synth)
+   - Gestione effetti sonori
+
+SEZIONE 10: STATISTICHE DEL FILE
+--------------------------------------------------------------------------------
+Dimensione file: 90046 bytes
+Dimensione header MZ: 32 bytes
+Dati compressi: 90014 bytes
+Numero pagine: 176
+Ratio compressione: 100.0%
+
+Stringhe totali: 574
+Interrupt unici: 109
+Interrupt totali: 191
+
+SEZIONE 11: CONCLUSIONI E CARATTERISTICHE
+--------------------------------------------------------------------------------
+
+BioMenace 1 - Profilo del Gioco:
+  - Genere: Shooter/Action (basato su evidenze)
+  - Era: 1996 (data di compilazione)
+  - Piattaforma: MS-DOS (real mode)
+  - Grafica: VGA (640x480 @256 colori)
+  - Audio: ADLIB (OPL2/OPL3 synthesis)
+  - Input: Tastiera + possibile mouse/joystick
+  - Compressione: LZEXE v0.91 (runtime auto-decompressione)
+
+Caratteristiche tecniche:
+  - Memoria minima: ~173 KB
+  - Memoria richiesta: Fino a 1MB
+  - Entrypoint: 0x1501:0x000E
+  - Stack allocation: 0x37A2:0x0080
+  - Interrupt DOS utilizzati: 109 tipi diversi
+  - Sistema di save/load implementato
+  - Demo mode disponibile
+
+================================================================================
+FINE ANALISI
+================================================================================================================================================================
+ANALISI DETTAGLIATA: INTERRUPT DOS E FUNZIONI
+================================================================================
+
+INTERRUPT INT 10h (VIDEO SERVICES)
+--------------------------------------------------------------------------------
+Questo interrupt è utilizzato per tutte le operazioni video/grafiche.
+
+Funzioni comuni INT 10h:
+  AH=00h: Set video mode
+    - Probabilmente usato per inizializzare modalità VGA 13h (320x200x256)
+    - oppure modalità grafica customizzata
+
+  AH=10h: Set color palette
+    - Carica palette 256-color da memoria
+    - Essenziale per i giochi DOS con grafica a 256 colori
+
+  AH=12h: Video subsystem select
+    - Abilita VGA features
+
+  AH=0Bh: Set color palette (alternate)
+    - Set background/border color
+
+Occorrenze INT 10h trovate: 5
+  Offset 0x11ed, 0xdd1f, 0x106e4, 0x13066, 0x15c7b
+
+INTERRUPT INT 16h (KEYBOARD SERVICES)
+--------------------------------------------------------------------------------
+Legge input da tastiera.
+
+Funzioni comuni INT 16h:
+  AH=00h: Wait for keystroke
+    - Attende un tasto premuto
+    - Ritorna: AL=scan code, AH=ASCII code
+
+  AH=01h: Check for keystroke
+    - Non blocca, solo controlla se c'è un tasto in buffer
+    - ZF=1 se nessun tasto, altrimenti ritorna il codice
+
+  AH=02h: Get shift status
+    - Legge lo stato dei tasti modificatori (Shift, Ctrl, Alt)
+
+Occorrenze INT 16h trovate: 2
+  Offset 0x1101, 0x11323
+
+INTERRUPT INT 21h (DOS SERVICES)
+--------------------------------------------------------------------------------
+Principal DOS interrupt per file I/O e system services.
+
+Funzioni comuni INT 21h:
+  AH=02h: Write character to stdout
+
+  AH=09h: Write string to stdout
+    - Stampa stringhe terminate con '$'
+
+  AH=0Ah: Buffered keyboard input
+    - Legge una linea da tastiera con buffering
+
+  AH=3Ch: Create file
+    - Crea un nuovo file (es: savegames)
+
+  AH=3Dh: Open file
+    - Apre file per lettura/scrittura
+    - Probabile uso per caricamento risorse
+
+  AH=3Eh: Close file
+    - Chiude file handle
+
+  AH=3Fh: Read file
+    - Legge dati da file aperto
+    - Usato per load savegame, risorse grafiche
+
+  AH=40h: Write file
+    - Scrive dati su file
+    - Usato per save game
+
+  AH=4Ch: Exit program
+    - Termina il programma
+
+Occorrenze INT 21h trovate: 7
+  Offset 0x2c, 0x10f9, 0x130e, 0x1ecc, 0xa04e, 0xb83b, 0x1018f
+
+INTERRUPT INT 33h (MOUSE SERVICES)
+--------------------------------------------------------------------------------
+Gestione mouse (se disponibile).
+
+Funzioni comuni INT 33h:
+  AH=00h: Initialize mouse driver
+    - Inizializza driver mouse
+    - Ritorna AX=0xFFFF se mouse disponibile
+
+  AH=01h: Show mouse cursor
+
+  AH=02h: Hide mouse cursor
+
+  AH=03h: Get mouse position and buttons
+    - Legge posizione e stato pulsanti mouse
+
+  AH=04h: Set mouse position
+    - Sposta cursor mouse programmatticamente
+
+Occorrenze INT 33h trovate: 2
+  Offset 0xafa9, 0xb1f3
+
+INTERRUPT INT 1Ah (TIMER SERVICES)
+--------------------------------------------------------------------------------
+Gestione timer/clock di sistema.
+
+Funzioni comuni INT 1Ah:
+  AH=00h: Get system time
+    - Legge ticks da mezzanotte (18.2 Hz)
+
+  AH=01h: Set system time
+
+Occorrenze INT 1Ah trovate: 1
+  Offset 0xfb
+
+
+ANALISI DELLE STRINGHE DI SISTEMA OPERATIVO
+--------------------------------------------------------------------------------
+
+Stringhe di gioco rilevate:
+
+Game Over:
+  - 'Game Over~x!' at 0x1092A
+
+DEMO:
+  - 'DEMO' at 0x12A00
+  - 'DEMOxc' at 0x13B83
+
+Game State:
+  - 'PAUSEDP' at 0x109F5
+  - 'SCORE0' at 0x10A09
+
+Config:
+  - 'nkCONFIGUR' at 0x114A9
+  - 'L_Setup' at 0x13515
+
+Error:
+  - 'Invalid fun' at 0x14C4E
+
+
+MEMORY MANAGEMENT E ALLOCAZIONE
+--------------------------------------------------------------------------------
+
+Il gioco alloca memoria significativa:
+  - Memoria minima richiesta: ~139 KB
+  - Memoria desiderata: Fino a 1 MB
+
+Allocazione memoria probabile:
+  - Codice gioco: ~40-60 KB (decompresso)
+  - Grafica (sprites, tileset): ~30-50 KB
+  - Audio (ADLIB driver): ~10-15 KB
+  - Strutture dati (nemici, proiettili): ~10-20 KB
+  - Stack e dati temporanei: ~20-30 KB
+
+
+COMPRESSIONE DEI DATI
+--------------------------------------------------------------------------------
+
+File compresso con LZEXE v0.91:
+  - Dimensione on-disk: 90046 bytes
+  - Ratio compressione: ~99.9%
+
+LZEXE è un compressore esecutibile che:
+  1. Mantiene intact l'header MZ
+  2. Comprima il resto del programma
+  3. Include un decompressor stub nell'eseguibile
+  4. Quando lanciato, decomprime in-memory prima dell'esecuzione
+
+Vantaggi LZEXE:
+  - Riduce dimensione distribuzione da ~100 KB a ~90 KB
+  - Decompressione veloce (pochi secondi all'avvio)
+  - Niente files aggiuntivi necessari
+
+
+SEGMENTI E REGISTRI
+--------------------------------------------------------------------------------
+
+Register al momento dell'esecuzione:
+  - CS (Code Segment): 0x1501
+  - IP (Instruction Pointer): 0x000E
+  - SS (Stack Segment): 0x37A2
+  - SP (Stack Pointer): 0x0080
+
+Entry point lineare: 0x1501 * 16 + 0x000E = 0x1501E (95262 in decimale)
+
+Questo significa che il decompressor LZEXE:
+  1. Decomprime il codice in memoria
+  2. Salta all'indirizzo 0x1501:0x000E per iniziare l'esecuzione
+  3. Lo stack è pre-allocato a 0x37A2:0x0080
+================================================================================
+ANALISI AVANZATA: PATTERN DI BYTECODE E STRUTTURE
+================================================================================
+
+SECTION 1: HEX DUMP DELL'HEADER MZ
+--------------------------------------------------------------------------------
+
+Offset   Hex Data                                     ASCII
+--------------------------------------------------------------------------------
+0x0000:  4D 5A BE 01 B0 00 00 00 02 00 AA 22 FF FF A2 37   MZ........."...7
+0x0010:  80 00 00 00 0E 00 01 15 1C 00 00 00 4C 5A 39 31   ............LZ91
+0x0020:  FF FF BA EF 28 2E 89 16 3C 02 B4 30 CD 21 8B 2E   ....(...<..0.!..
+0x0030:  02 FF FF 00 8B 1E 2C 00 8E DA A3 92 00 8C 06 90   ......,.........
+
+SECTION 2: ANALISI DEI BYTE NEL COMPRESSED STREAM
+--------------------------------------------------------------------------------
+
+Distribuzione byte nel stream compresso (primi 90014 bytes):
+Total bytes: 90014
+
+Top 20 byte più frequenti:
+  0xF8:   2442 occorrenze ( 2.71%)
+  0xFF:   1702 occorrenze ( 1.89%)
+  0xE9:   1480 occorrenze ( 1.64%)
+  0x00:   1430 occorrenze ( 1.59%)
+  0xFC:   1324 occorrenze ( 1.47%)
+  0xFE:    952 occorrenze ( 1.06%)
+  0xEB:    937 occorrenze ( 1.04%)
+  0x04:    911 occorrenze ( 1.01%)
+  0x0A:    902 occorrenze ( 1.00%)
+  0x0B:    879 occorrenze ( 0.98%)
+  0xF0:    831 occorrenze ( 0.92%)
+  0x09:    830 occorrenze ( 0.92%)
+  0xF1:    805 occorrenze ( 0.89%)
+  0xFD:    770 occorrenze ( 0.86%)
+  0x01:    746 occorrenze ( 0.83%)
+  0x0C:    740 occorrenze ( 0.82%)
+  0x0E:    725 occorrenze ( 0.81%)
+  0xE0:    708 occorrenze ( 0.79%)
+  0x08:    699 occorrenze ( 0.78%)
+  0xB8:    664 occorrenze ( 0.74%)
+
+
+Zero bytes (0x00): 1430 (1.59%)
+  - Alta frequenza di zero indica buona compressione
+
+
+SECTION 3: PATTERN DI ISTRUZIONI x86
+--------------------------------------------------------------------------------
+
+Pattern di istruzioni comuni rilevate:
+  PUSH BP      (Function prologue        ):  304 occorrenze
+  POP BP       (Function epilogue        ):  158 occorrenze
+  RET          (Return from function     ):  330 occorrenze
+  INT 21h      (DOS call                 ):    7 occorrenze
+  INT 10h      (Video call               ):    5 occorrenze
+  INT 16h      (Keyboard call            ):    2 occorrenze
+  NOP          (No operation             ):  175 occorrenze
+  MOV          (Move instruction prefix  ):  623 occorrenze
+  MOV AX       (Load AX immediate        ):  664 occorrenze
+  JMP short    (Jump instruction         ):  937 occorrenze
+
+
+SECTION 4: STRINGHE ASCII LUNGHE (>15 CARATTERI)
+--------------------------------------------------------------------------------
+
+Stringhe lunghe trovate: 2
+
+0x12721: PIRATED SOFTWAREp
+0x12803: E: (214) 278-565"
+
+
+SECTION 5: ANALISI PACKED/OBFUSCATION
+--------------------------------------------------------------------------------
+
+Entropia Shannon del compressed stream: 7.736 bit/byte
+(8.0 = random, 0.0 = completamente prevedibile)
+
+Osservazione: Alta entropia indica dati ben compressi/criptati
+
+
+SECTION 6: SIGNATURE E FILE MARKERS
+--------------------------------------------------------------------------------
+
+Signature riconosciute:
+  MZ       (DOS/Windows executable header      ): 2 found
+  PE       (Windows PE header                  ): 2 found
+  LZ       (LZ compression marker              ): 3 found
+
+
+SECTION 7: SEGMENT INFORMATION FROM BINARY
+--------------------------------------------------------------------------------
+
+Header Size: 2 paragraphs = 32 bytes
+
+File Size Calculation:
+  Pages: 176
+  Last page bytes: 446
+  Total: 90046 bytes
+
+Memory Model: 8874 paragraphs minimum
+  = 141984 bytes
+  = 138.7 segments (64-para chunks)
+
+Execution Flow:
+  Entry Point: 0x1501:0x000E
+  Linear address: 0x1501E
+  Stack: 0x37A2:0x0080
+  Stack base: 0x37A20
+
+
+SECTION 8: FILE INTEGRITY CHECKS
+--------------------------------------------------------------------------------
+
+CRC32 Checksum: 0xD81D1F1F
+MD5 Hash: 8da4aa152c4c390f776fd3086a6d7fb2
+SHA1 Hash: bb52a2827bb0ddccd622da0afc2fddb504743848
+
+
+SECTION 9: DEPENDENCY ANALYSIS
+--------------------------------------------------------------------------------
+
+Possibili dipendenze esterne:
+  - Nessuna DLL/driver esterna rilevata
+  - Il gioco è autocontenuto (standalone)
+
+
+SECTION 10: RACCOMANDAZIONI PER ESECUZIONE
+--------------------------------------------------------------------------------
+
+Per eseguire questo file su DOS/DOSBox:
+
+1. Requisiti minimi:
+   - DOS 3.30 o superiore
+   - 150 KB di memoria base disponibile
+   - 1 MB di memoria estesa consigliato
+
+2. Setup grafica:
+   - VGA adapter (640x480x256 colori)
+   - SVGA raccomandato per migliori prestazioni
+
+3. Setup audio:
+   - ADLIB/SoundBlaster compatibile (opzionale)
+   - Il gioco probabilmente funziona anche senza audio
+
+4. Setup input:
+   - Tastiera: Supportata
+   - Mouse: Supportato (facoltativo)
+   - Joystick: Probabilmente supportato
+
+5. Configurazione DOSBox consigliata:
+   cpu type=auto cycles=max
+   render=surface aspect=true
+   glide=false

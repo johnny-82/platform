@@ -65,12 +65,18 @@ void draw_timing_bars(unsigned char *buf, unsigned long m, unsigned long d, unsi
 /* Demo with background and animated sprite */
 void demo_with_background(void) {
     int frame;
-    int i, current_x, current_y;
-    unsigned char old_pic_mask;
+    int box_size, box_spacing, box_start_x, box_start_y;
+    int up_x, down_x, left_x, right_x;
+    int up_y, down_y, left_y, right_y;
+    int timeout_bar_x = 10;
+    int timeout_bar_y = 180;
+    int timeout_bar_h = 10;
 
     printf("FINAL SOLUTION: FAST INT 9 handler WITHOUT BIOS chaining\n");
     printf("Rendering with optimized keyboard interrupt handler\n");
     printf("Handler reads scancode + updates state ONLY (no BIOS overhead)\n");
+    printf("Red box (280,10) = Timeout released a stuck key\n");
+    printf("Timeout counter bar (bottom-left) = timeout_call_count value\n");
     printf("Press any key to start...\n");
     getch();
 
@@ -82,35 +88,84 @@ void demo_with_background(void) {
     /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
 
-    printf("Starting animation loop (buffer + protected flip)...\n");
-    printf("Watch for: smooth moving red pixel, frame counter\n");
+    /* Keyboard state indicator boxes - top left corner */
+    box_size = 30;
+    box_spacing = 35;
+    box_start_x = 10;
+    box_start_y = 10;
+    up_x = box_start_x + box_spacing;           /* Center of UP box */
+    down_x = box_start_x + box_spacing;         /* Center of DOWN box */
+    left_x = box_start_x;                        /* Left box */
+    right_x = box_start_x + box_spacing * 2;   /* Right box */
+    up_y = box_start_y;                          /* UP box */
+    down_y = box_start_y + box_spacing;         /* DOWN box */
+    left_y = box_start_y + box_spacing;         /* Left and right boxes */
+    right_y = box_start_y + box_spacing;
 
-    /* Animation loop - buffer + flip with full interrupt protection */
+    /* Main game loop - just draw keyboard state indicators */
     for (frame = 0; frame < 50000; frame++) {
-        /* Move pixel in oscillating pattern */
-        current_x = 100 + (frame % 220);
-        current_y = 50 + ((frame / 220) % 168);
-
-        /* Clamp */
-        if (current_x < 0) current_x = 0;
-        if (current_x >= 320) current_x = 319;
-        if (current_y < 0) current_y = 0;
-        if (current_y >= 200) current_y = 199;
+        /* ESC key exits loop */
+        if (is_key_pressed(KEY_ESC)) {
+            printf("ESC pressed - exiting...\n");
+            break;
+        }
 
         /* CRITICAL SECTION: Disable interrupts for ENTIRE render+flip */
         __asm {
             cli
         }
 
-        /* Clear buffer IN RAM (fast!) */
+        /* Clear buffer IN RAM */
         if (buffer != NULL) {
             memset(buffer, 32, 320 * 200);
         }
 
-        /* Draw ONE pixel in buffer */
-        if (buffer != NULL) {
-            int off = current_y * 320 + current_x;
-            buffer[off] = 4;  /* Red pixel */
+
+        /* Draw 4 keyboard indicator boxes */
+        /* UP box - center top */
+        if (is_key_pressed(KEY_UP)) {
+            draw_filled_rect(up_x - box_size/2, up_y, box_size, box_size, 10);  /* Green */
+        } else {
+            draw_filled_rect(up_x - box_size/2, up_y, box_size, box_size, 8);   /* Gray */
+        }
+
+        /* DOWN box - center bottom */
+        if (is_key_pressed(KEY_DOWN)) {
+            draw_filled_rect(down_x - box_size/2, down_y, box_size, box_size, 10);  /* Green */
+        } else {
+            draw_filled_rect(down_x - box_size/2, down_y, box_size, box_size, 8);   /* Gray */
+        }
+
+        /* LEFT box - left */
+        if (is_key_pressed(KEY_LEFT)) {
+            draw_filled_rect(left_x, left_y, box_size, box_size, 10);  /* Green */
+        } else {
+            draw_filled_rect(left_x, left_y, box_size, box_size, 8);   /* Gray */
+        }
+
+        /* RIGHT box - right */
+        if (is_key_pressed(KEY_RIGHT)) {
+            draw_filled_rect(right_x, right_y, box_size, box_size, 10);  /* Green */
+        } else {
+            draw_filled_rect(right_x, right_y, box_size, box_size, 8);   /* Gray */
+        }
+
+        /* CRITICAL: Draw red box BEFORE flip_buffer to ensure visibility */
+        /* This indicator shows when the timeout mechanism released a stuck key */
+        if (last_timeout_release >= 0) {
+            draw_filled_rect(280, 10, 10, 10, 4);  /* Red box = timeout activated */
+            last_timeout_release = -1;  /* Reset for next check */
+        }
+
+        /* Draw timeout counter status bar (shows how many times update_keyboard_timeouts was called) */
+        /* Bar grows from left as timeout_call_count increases (shows /100 for visibility) */
+        {
+            int bar_width = (timeout_call_count / 100) % 305;  /* Mod 305 to keep onscreen */
+            if (bar_width > 0) {
+                draw_filled_rect(timeout_bar_x, timeout_bar_y, bar_width, timeout_bar_h, 14);  /* Yellow = timeout counter */
+            }
+            /* Draw border around the bar */
+            draw_rect(timeout_bar_x, timeout_bar_y, 305, timeout_bar_h, 7);  /* White border */
         }
 
         /* Flip buffer to screen - REP MOVSW - STILL PROTECTED */
@@ -121,18 +176,12 @@ void demo_with_background(void) {
             sti
         }
 
-        /* Print frame counter every 1000 frames */
-        if ((frame % 1000) == 0 && frame > 0) {
-            printf("Frame %d\n", frame);
-        }
+        /* Update keyboard timeouts - auto-release stuck keys that didn't get release events */
+        update_keyboard_timeouts();
     }
 
-    printf("Animation loop finished!\n");
-
     /* Cleanup keyboard handler */
-    printf("Cleaning up keyboard handler...\n");
     cleanup_keyboard();
-    printf("Keyboard handler restored!\n");
 }
 
 int main(void) {

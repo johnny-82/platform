@@ -1,0 +1,154 @@
+================================================================================
+ANALISI AVANZATA: PATTERN DI BYTECODE E STRUTTURE
+================================================================================
+
+SECTION 1: HEX DUMP DELL'HEADER MZ
+--------------------------------------------------------------------------------
+
+Offset   Hex Data                                     ASCII
+--------------------------------------------------------------------------------
+0x0000:  4D 5A BE 01 B0 00 00 00 02 00 AA 22 FF FF A2 37   MZ........."...7
+0x0010:  80 00 00 00 0E 00 01 15 1C 00 00 00 4C 5A 39 31   ............LZ91
+0x0020:  FF FF BA EF 28 2E 89 16 3C 02 B4 30 CD 21 8B 2E   ....(...<..0.!..
+0x0030:  02 FF FF 00 8B 1E 2C 00 8E DA A3 92 00 8C 06 90   ......,.........
+
+SECTION 2: ANALISI DEI BYTE NEL COMPRESSED STREAM
+--------------------------------------------------------------------------------
+
+Distribuzione byte nel stream compresso (primi 90014 bytes):
+Total bytes: 90014
+
+Top 20 byte più frequenti:
+  0xF8:   2442 occorrenze ( 2.71%)
+  0xFF:   1702 occorrenze ( 1.89%)
+  0xE9:   1480 occorrenze ( 1.64%)
+  0x00:   1430 occorrenze ( 1.59%)
+  0xFC:   1324 occorrenze ( 1.47%)
+  0xFE:    952 occorrenze ( 1.06%)
+  0xEB:    937 occorrenze ( 1.04%)
+  0x04:    911 occorrenze ( 1.01%)
+  0x0A:    902 occorrenze ( 1.00%)
+  0x0B:    879 occorrenze ( 0.98%)
+  0xF0:    831 occorrenze ( 0.92%)
+  0x09:    830 occorrenze ( 0.92%)
+  0xF1:    805 occorrenze ( 0.89%)
+  0xFD:    770 occorrenze ( 0.86%)
+  0x01:    746 occorrenze ( 0.83%)
+  0x0C:    740 occorrenze ( 0.82%)
+  0x0E:    725 occorrenze ( 0.81%)
+  0xE0:    708 occorrenze ( 0.79%)
+  0x08:    699 occorrenze ( 0.78%)
+  0xB8:    664 occorrenze ( 0.74%)
+
+
+Zero bytes (0x00): 1430 (1.59%)
+  - Alta frequenza di zero indica buona compressione
+
+
+SECTION 3: PATTERN DI ISTRUZIONI x86
+--------------------------------------------------------------------------------
+
+Pattern di istruzioni comuni rilevate:
+  PUSH BP      (Function prologue        ):  304 occorrenze
+  POP BP       (Function epilogue        ):  158 occorrenze
+  RET          (Return from function     ):  330 occorrenze
+  INT 21h      (DOS call                 ):    7 occorrenze
+  INT 10h      (Video call               ):    5 occorrenze
+  INT 16h      (Keyboard call            ):    2 occorrenze
+  NOP          (No operation             ):  175 occorrenze
+  MOV          (Move instruction prefix  ):  623 occorrenze
+  MOV AX       (Load AX immediate        ):  664 occorrenze
+  JMP short    (Jump instruction         ):  937 occorrenze
+
+
+SECTION 4: STRINGHE ASCII LUNGHE (>15 CARATTERI)
+--------------------------------------------------------------------------------
+
+Stringhe lunghe trovate: 2
+
+0x12721: PIRATED SOFTWAREp
+0x12803: E: (214) 278-565"
+
+
+SECTION 5: ANALISI PACKED/OBFUSCATION
+--------------------------------------------------------------------------------
+
+Entropia Shannon del compressed stream: 7.736 bit/byte
+(8.0 = random, 0.0 = completamente prevedibile)
+
+Osservazione: Alta entropia indica dati ben compressi/criptati
+
+
+SECTION 6: SIGNATURE E FILE MARKERS
+--------------------------------------------------------------------------------
+
+Signature riconosciute:
+  MZ       (DOS/Windows executable header      ): 2 found
+  PE       (Windows PE header                  ): 2 found
+  LZ       (LZ compression marker              ): 3 found
+
+
+SECTION 7: SEGMENT INFORMATION FROM BINARY
+--------------------------------------------------------------------------------
+
+Header Size: 2 paragraphs = 32 bytes
+
+File Size Calculation:
+  Pages: 176
+  Last page bytes: 446
+  Total: 90046 bytes
+
+Memory Model: 8874 paragraphs minimum
+  = 141984 bytes
+  = 138.7 segments (64-para chunks)
+
+Execution Flow:
+  Entry Point: 0x1501:0x000E
+  Linear address: 0x1501E
+  Stack: 0x37A2:0x0080
+  Stack base: 0x37A20
+
+
+SECTION 8: FILE INTEGRITY CHECKS
+--------------------------------------------------------------------------------
+
+CRC32 Checksum: 0xD81D1F1F
+MD5 Hash: 8da4aa152c4c390f776fd3086a6d7fb2
+SHA1 Hash: bb52a2827bb0ddccd622da0afc2fddb504743848
+
+
+SECTION 9: DEPENDENCY ANALYSIS
+--------------------------------------------------------------------------------
+
+Possibili dipendenze esterne:
+  - Nessuna DLL/driver esterna rilevata
+  - Il gioco è autocontenuto (standalone)
+
+
+SECTION 10: RACCOMANDAZIONI PER ESECUZIONE
+--------------------------------------------------------------------------------
+
+Per eseguire questo file su DOS/DOSBox:
+
+1. Requisiti minimi:
+   - DOS 3.30 o superiore
+   - 150 KB di memoria base disponibile
+   - 1 MB di memoria estesa consigliato
+
+2. Setup grafica:
+   - VGA adapter (640x480x256 colori)
+   - SVGA raccomandato per migliori prestazioni
+
+3. Setup audio:
+   - ADLIB/SoundBlaster compatibile (opzionale)
+   - Il gioco probabilmente funziona anche senza audio
+
+4. Setup input:
+   - Tastiera: Supportata
+   - Mouse: Supportato (facoltativo)
+   - Joystick: Probabilmente supportato
+
+5. Configurazione DOSBox consigliata:
+   cpu type=auto cycles=max
+   render=surface aspect=true
+   glide=false

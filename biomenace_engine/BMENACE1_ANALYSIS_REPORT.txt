@@ -1,0 +1,226 @@
+================================================================================
+ANALISI COMPLETA DELL'ESEGUIBILE DOS: BMENACE1 (copia).EXE
+================================================================================
+
+SEZIONE 1: INFORMAZIONI DI BASE DEL FILE
+--------------------------------------------------------------------------------
+Nome file: BMENACE1 (copia).EXE
+Percorso: /home/giovanni/dosgames/BioMenac/
+Dimensione: 90046 bytes (87.9 KB)
+Tipo file: MS-DOS executable, MZ, LZEXE v0.91 compressed
+Data modifica: 24 December 1996
+Attributi: Eseguibile
+
+SEZIONE 2: HEADER MZ (ESECUZIONE DOS)
+--------------------------------------------------------------------------------
+Signature/Magic: MZ (0x4D5A)
+Bytes on last page: 446
+Numero pagine (512 bytes): 176
+Relocation items: 0
+Header paragraphs: 2 (dimensione: 32 bytes)
+
+ENTRY POINT:
+  - Initial CS (Code Segment): 0x1501
+  - Initial IP (Instruction Pointer): 0x000E
+  - Entry Point completo: CS:IP = 0x1501:0x000E
+  - Indirizzo lineare: 1501E (in memoria espansa)
+
+STACK POINTER:
+  - Initial SS (Stack Segment): 0x37A2
+  - Initial SP (Stack Pointer): 0x0080
+  - Stack SS:SP = 0x37A2:0x0080
+
+ALLOCAZIONE MEMORIA:
+  - Min paragraphs: 8874 (min memoria richiesta)
+  - Max paragraphs: 65535 (max memoria desiderata)
+  - Memoria minima: 141984 bytes (138.7 KB)
+  - Memoria massima: 1048560 bytes (1024.0 KB)
+
+Checksum: 0x0000
+Relocation table offset: 0x001C
+Overlay number: 0
+
+SEZIONE 3: COMPRESSIONE LZEXE v0.91
+--------------------------------------------------------------------------------
+Il file è compresso con LZEXE v0.91, uno dei compressori DOS più comuni.
+
+LZEXE Header Details:
+  - Offset header LZEXE: 0x1E
+  - Signature bytes: 3931ffff
+  - Versione: 0x3931
+
+NOTE SULLA DECOMPRESSIONE:
+  - LZEXE v0.91 utilizza compressione LZ (Lempel-Ziv)
+  - Include un decompressore standalone all'interno del file
+  - Quando eseguito, il programma si decomprime autonomamente in memoria
+  - Per decompriming offline, sono necessari strumenti specializzati (unlzexe)
+
+SEZIONE 4: LAYOUT MEMORIA E SEGMENTI
+--------------------------------------------------------------------------------
+Memory Layout:
+  - Offset 0x00-0x1F: Header MZ (32 bytes)
+  - Offset 0x20-0x15FBD: Dati compressi (90014 bytes)
+
+Segmenti logici (dopo decompressione):
+  - CODE SEGMENT: Indirizzo logico 0x1501
+  - DATA SEGMENT: Non specificato direttamente (gestito da compilatore)
+  - STACK SEGMENT: Indirizzo logico 0x37A2
+
+SEZIONE 5: INTERRUPT DOS UTILIZZATI
+--------------------------------------------------------------------------------
+
+Interrupt principali utilizzati:
+
+INT 0x09 (9): Keyboard Hardware Interrupt
+  - Occorrenze: 2
+  - Offset: 0xb240, 0xb892
+
+INT 0x10 (16): Video Services (grafica, set mode, stampa caratteri)
+  - Occorrenze: 5
+  - Offset: 0x11ed, 0xdd1f, 0x106e4, 0x13066, 0x15c7b
+
+INT 0x16 (22): Keyboard Services (lettura input tastiera)
+  - Occorrenze: 2
+  - Offset: 0x1101, 0x11323
+
+INT 0x1A (26): Timer Services
+  - Occorrenze: 1
+  - Offset: 0xfb
+
+INT 0x21 (33): DOS Services (I/O file, memoria, processi)
+  - Occorrenze: 7
+  - Offset: 0x2c, 0x10f9, 0x130e, 0x1ecc, 0xa04e
+    ... e 2 altri
+
+INT 0x33 (51): Mouse Services (se disponibile)
+  - Occorrenze: 2
+  - Offset: 0xafa9, 0xb1f3
+
+
+TOTALE interrupt unici trovati: 109
+TOTALE chiamate interrupt: 191
+
+SEZIONE 6: STRINGHE CRITICHE NEL BINARIO
+--------------------------------------------------------------------------------
+Totale stringhe trovate (min 4 caratteri): 574
+
+
+Game/Status:
+  - 'Game Over~x!' at 0x1092A
+  - 'SCORE0' at 0x10A09
+  - 'DEMO' at 0x12A00
+  - 'DEMOxc' at 0x13B83
+  - 'NewObj' at 0x12A50
+  - 'NEW5' at 0x13973
+  - 'Empty' at 0x13813
+
+Audio:
+  - 'Kx)ADLIB/' at 0x138B2
+  - 'S,rtMusicm' at 0x12A84
+
+Graphics:
+  - 'WSup+VGA' at 0x11443
+  - 'Graphics' at 0x12940
+
+Input:
+  - 'pKEYBOY' at 0x13959
+  - 'Yjoy' at 0x134DF
+  - 'JOY ' at 0x13963
+
+Files:
+  - '5.EXE' at 0x1283E
+
+SEZIONE 7: PATTERN DI GRAFICA
+--------------------------------------------------------------------------------
+Pattern grafici rilevati:
+  - INT 10h - Video BIOS calls: 5 occorrenze
+  - VGA video mode: 1 occorrenze
+
+Indicatori di modalità grafica:
+  - Uso di VGA: Confermato (VGA string trovato)
+  - INT 10h utilizzato: Sì, 5 occorrenze
+  - Gestione palette: Probabile (tipica nei giochi DOS)
+
+SEZIONE 8: PATTERN DI INPUT
+--------------------------------------------------------------------------------
+Metodi di input rilevati:
+
+Tastiera:
+  - INT 16h (Keyboard Services): 2 occorrenze
+  - Probabili funzioni:
+    * AH=00h: Read character
+    * AH=01h: Check keystroke
+
+Mouse:
+  - INT 33h (Mouse Services): 2 occorrenze
+  - Supporto mouse: Probabilmente implementato
+
+Joystick/Gamepad:
+  - Possibile supporto (verificare nel codice decompresso)
+
+SEZIONE 9: FUNZIONI PRINCIPALI DEDOTTE
+--------------------------------------------------------------------------------
+Dal nome del file e dalle stringhe trovate:
+
+1. Inizializzazione/Setup
+   - Lettura configurazione
+   - Inizializzazione grafica (VGA)
+   - Inizializzazione audio (ADLIB)
+
+2. Game Loop Principale
+   - Render grafico
+   - Update logica gioco
+   - Gestione input
+
+3. Gestione Game State
+   - Menu principale
+   - Game Over
+   - Pause
+   - Demo mode
+   - Score tracking
+
+4. Sistemi di Salvataggio
+   - Save game
+   - Load game
+   - File I/O via INT 21h
+
+5. Sistema Audio
+   - ADLIB/OPL support (per musica synth)
+   - Gestione effetti sonori
+
+SEZIONE 10: STATISTICHE DEL FILE
+--------------------------------------------------------------------------------
+Dimensione file: 90046 bytes
+Dimensione header MZ: 32 bytes
+Dati compressi: 90014 bytes
+Numero pagine: 176
+Ratio compressione: 100.0%
+
+Stringhe totali: 574
+Interrupt unici: 109
+Interrupt totali: 191
+
+SEZIONE 11: CONCLUSIONI E CARATTERISTICHE
+--------------------------------------------------------------------------------
+
+BioMenace 1 - Profilo del Gioco:
+  - Genere: Shooter/Action (basato su evidenze)
+  - Era: 1996 (data di compilazione)
+  - Piattaforma: MS-DOS (real mode)
+  - Grafica: VGA (640x480 @256 colori)
+  - Audio: ADLIB (OPL2/OPL3 synthesis)
+  - Input: Tastiera + possibile mouse/joystick
+  - Compressione: LZEXE v0.91 (runtime auto-decompressione)
+
+Caratteristiche tecniche:
+  - Memoria minima: ~173 KB
+  - Memoria richiesta: Fino a 1MB
+  - Entrypoint: 0x1501:0x000E
+  - Stack allocation: 0x37A2:0x0080
+  - Interrupt DOS utilizzati: 109 tipi diversi
+  - Sistema di save/load implementato
+  - Demo mode disponibile
+
+================================================================================
+FINE ANALISI
+================================================================================

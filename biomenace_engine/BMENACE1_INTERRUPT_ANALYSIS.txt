@@ -1,0 +1,191 @@
+================================================================================
+ANALISI DETTAGLIATA: INTERRUPT DOS E FUNZIONI
+================================================================================
+
+INTERRUPT INT 10h (VIDEO SERVICES)
+--------------------------------------------------------------------------------
+Questo interrupt è utilizzato per tutte le operazioni video/grafiche.
+
+Funzioni comuni INT 10h:
+  AH=00h: Set video mode
+    - Probabilmente usato per inizializzare modalità VGA 13h (320x200x256)
+    - oppure modalità grafica customizzata
+
+  AH=10h: Set color palette
+    - Carica palette 256-color da memoria
+    - Essenziale per i giochi DOS con grafica a 256 colori
+
+  AH=12h: Video subsystem select
+    - Abilita VGA features
+
+  AH=0Bh: Set color palette (alternate)
+    - Set background/border color
+
+Occorrenze INT 10h trovate: 5
+  Offset 0x11ed, 0xdd1f, 0x106e4, 0x13066, 0x15c7b
+
+INTERRUPT INT 16h (KEYBOARD SERVICES)
+--------------------------------------------------------------------------------
+Legge input da tastiera.
+
+Funzioni comuni INT 16h:
+  AH=00h: Wait for keystroke
+    - Attende un tasto premuto
+    - Ritorna: AL=scan code, AH=ASCII code
+
+  AH=01h: Check for keystroke
+    - Non blocca, solo controlla se c'è un tasto in buffer
+    - ZF=1 se nessun tasto, altrimenti ritorna il codice
+
+  AH=02h: Get shift status
+    - Legge lo stato dei tasti modificatori (Shift, Ctrl, Alt)
+
+Occorrenze INT 16h trovate: 2
+  Offset 0x1101, 0x11323
+
+INTERRUPT INT 21h (DOS SERVICES)
+--------------------------------------------------------------------------------
+Principal DOS interrupt per file I/O e system services.
+
+Funzioni comuni INT 21h:
+  AH=02h: Write character to stdout
+
+  AH=09h: Write string to stdout
+    - Stampa stringhe terminate con '$'
+
+  AH=0Ah: Buffered keyboard input
+    - Legge una linea da tastiera con buffering
+
+  AH=3Ch: Create file
+    - Crea un nuovo file (es: savegames)
+
+  AH=3Dh: Open file
+    - Apre file per lettura/scrittura
+    - Probabile uso per caricamento risorse
+
+  AH=3Eh: Close file
+    - Chiude file handle
+
+  AH=3Fh: Read file
+    - Legge dati da file aperto
+    - Usato per load savegame, risorse grafiche
+
+  AH=40h: Write file
+    - Scrive dati su file
+    - Usato per save game
+
+  AH=4Ch: Exit program
+    - Termina il programma
+
+Occorrenze INT 21h trovate: 7
+  Offset 0x2c, 0x10f9, 0x130e, 0x1ecc, 0xa04e, 0xb83b, 0x1018f
+
+INTERRUPT INT 33h (MOUSE SERVICES)
+--------------------------------------------------------------------------------
+Gestione mouse (se disponibile).
+
+Funzioni comuni INT 33h:
+  AH=00h: Initialize mouse driver
+    - Inizializza driver mouse
+    - Ritorna AX=0xFFFF se mouse disponibile
+
+  AH=01h: Show mouse cursor
+
+  AH=02h: Hide mouse cursor
+
+  AH=03h: Get mouse position and buttons
+    - Legge posizione e stato pulsanti mouse
+
+  AH=04h: Set mouse position
+    - Sposta cursor mouse programmatticamente
+
+Occorrenze INT 33h trovate: 2
+  Offset 0xafa9, 0xb1f3
+
+INTERRUPT INT 1Ah (TIMER SERVICES)
+--------------------------------------------------------------------------------
+Gestione timer/clock di sistema.
+
+Funzioni comuni INT 1Ah:
+  AH=00h: Get system time
+    - Legge ticks da mezzanotte (18.2 Hz)
+
+  AH=01h: Set system time
+
+Occorrenze INT 1Ah trovate: 1
+  Offset 0xfb
+
+
+ANALISI DELLE STRINGHE DI SISTEMA OPERATIVO
+--------------------------------------------------------------------------------
+
+Stringhe di gioco rilevate:
+
+Game Over:
+  - 'Game Over~x!' at 0x1092A
+
+DEMO:
+  - 'DEMO' at 0x12A00
+  - 'DEMOxc' at 0x13B83
+
+Game State:
+  - 'PAUSEDP' at 0x109F5
+  - 'SCORE0' at 0x10A09
+
+Config:
+  - 'nkCONFIGUR' at 0x114A9
+  - 'L_Setup' at 0x13515
+
+Error:
+  - 'Invalid fun' at 0x14C4E
+
+
+MEMORY MANAGEMENT E ALLOCAZIONE
+--------------------------------------------------------------------------------
+
+Il gioco alloca memoria significativa:
+  - Memoria minima richiesta: ~139 KB
+  - Memoria desiderata: Fino a 1 MB
+
+Allocazione memoria probabile:
+  - Codice gioco: ~40-60 KB (decompresso)
+  - Grafica (sprites, tileset): ~30-50 KB
+  - Audio (ADLIB driver): ~10-15 KB
+  - Strutture dati (nemici, proiettili): ~10-20 KB
+  - Stack e dati temporanei: ~20-30 KB
+
+
+COMPRESSIONE DEI DATI
+--------------------------------------------------------------------------------
+
+File compresso con LZEXE v0.91:
+  - Dimensione on-disk: 90046 bytes
+  - Ratio compressione: ~99.9%
+
+LZEXE è un compressore esecutibile che:
+  1. Mantiene intact l'header MZ
+  2. Comprima il resto del programma
+  3. Include un decompressor stub nell'eseguibile
+  4. Quando lanciato, decomprime in-memory prima dell'esecuzione
+
+Vantaggi LZEXE:
+  - Riduce dimensione distribuzione da ~100 KB a ~90 KB
+  - Decompressione veloce (pochi secondi all'avvio)
+  - Niente files aggiuntivi necessari
+
+
+SEGMENTI E REGISTRI
+--------------------------------------------------------------------------------
+
+Register al momento dell'esecuzione:
+  - CS (Code Segment): 0x1501
+  - IP (Instruction Pointer): 0x000E
+  - SS (Stack Segment): 0x37A2
+  - SP (Stack Pointer): 0x0080
+
+Entry point lineare: 0x1501 * 16 + 0x000E = 0x1501E (95262 in decimale)
+
+Questo significa che il decompressor LZEXE:
+  1. Decomprime il codice in memoria
+  2. Salta all'indirizzo 0x1501:0x000E per iniziare l'esecuzione
+  3. Lo stack è pre-allocato a 0x37A2:0x0080

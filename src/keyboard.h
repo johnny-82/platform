@@ -12,5 +12,10 @@
 void init_keyboard(void);
 void cleanup_keyboard(void);
 int is_key_pressed(int scancode);
+void update_keyboard_timeouts(void);  /* Call once per frame to auto-release stuck keys */
+
+/* Debug: last scancode released by timeout */
+extern int last_timeout_release;
+extern int timeout_call_count;
 
 #endif

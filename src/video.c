@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <conio.h>
 #include <dos.h>
 
 /* Video memory address (segment 0xA000, offset 0) */
@@ -122,7 +123,7 @@ void set_palette_entry(int index, int r, int g, int b) {
     memset(&regs, 0, sizeof(regs));
     regs.h.ah = 0x10;  /* Palette function */
     regs.h.al = 0x10;  /* Set palette entry */
-    regs.x.bx = index;
+    regs.w.bx = index;
     regs.h.dh = r & 0x3F;
     regs.h.ch = g & 0x3F;
     regs.h.cl = b & 0x3F;

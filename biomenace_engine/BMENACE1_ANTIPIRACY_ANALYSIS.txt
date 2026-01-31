@@ -1,0 +1,248 @@
+===============================================================================
+ANALISI COMPLETA ANTI-PIRACY SYSTEM - BMENACE1 (copia).EXE
+===============================================================================
+
+File: /home/giovanni/dosgames/BioMenac/BMENACE1 (copia).EXE
+Tipo: MS-DOS executable (MZ format) - LZEXE v0.91 compressed
+Dimensione: 88K
+Data: dic 24 1996
+Entry Point: 0x1501:0x000E (dichiarato nell'header MZ)
+
+===============================================================================
+1. STRINGHE ANTI-PIRACY IDENTIFICATE
+===============================================================================
+
+  [114a9]    @ 0x114a9: nkCONFIGUR
+  [12721]    @ 0x12721: PIRATED SOFTWAREp
+  [12a00]    @ 0x12a00: DEMO
+  [13959]    @ 0x13959: pKEYBOY
+  [13b82]    @ 0x13b82: DEMOxc
+
+ANALISI DETTAGLIATA DELLE STRINGHE:
+
+1.1 STRINGA CRITICA: 'PIRATED SOFTWARE'
+  Offset: 0x12721 (75553 decimal)
+  Context: Questo è il messaggio di errore principale che appare quando
+           il sistema detect una copia piratata del software.
+  Precedenza: La stringa viene visualizzata assieme a istruzioni di contatto
+             verso Apogee Software per acquistare il software legittimo.
+
+1.2 NUMERO CONTATTO APOGEE:
+  Offset: 0x12803 (75779 decimal)
+  Stringa: 'E: (214) 278-565"'
+  Contesto: Numero telefonico BBS Apogee Software (Dallas, Texas, 1990s)
+  Significato: Clienti con copia non registrata vengono indirizzati qui
+
+1.3 MARCATORI CONFIGURAZIONE:
+  a) 'nkCONFIGUR' @ 0x114a9 (70825 decimal)
+     Probabilmente riferimento parziale a file: 'BIOMENACER.CFG' o simile
+  b) 'KEYBOY' @ 0x13959 (80457 decimal)
+     Possibile riferimento a file di chiave di registrazione
+  c) 'DEMO' markers @ 0x12a00, 0x13b82
+     Indicatori che questa è una versione demo/shareware
+
+===============================================================================
+2. BYTECODE ANALYSIS - CONTESTO INTORNO ALLE STRINGHE
+===============================================================================
+
+2.1 CONTEXT INTORNO A 0x12721 (PIRATED SOFTWARE):
+
+  20 byte PRIMA della stringa:
+  126ef ation
+  12717   THISS
+  12721 PIRATED SOFTWAREp
+
+  20 byte DOPO la stringa:
+  12721 PIRATED SOFTWAREp
+  12742 FILE
+  12751 B -- it
+
+2.2 IPOTESI SULLA FUNZIONE:
+  - La stringa 'PIRATED SOFTWARE' è probabilmente seguita da:
+    * Messaggio di errore completo
+    * Numero di telefono Apogee
+    * Istruzioni di registrazione
+    * EXIT CODE o JMP a routine di terminazione
+
+  - Pattern tipico DOS/Apogee:
+    1. Verifica chiave di registrazione all'avvio
+    2. Se file .CFG non trovato o invalido -> Stringa PIRATED SOFTWARE
+    3. Display messaggio di errore
+    4. Exit programma con codice errore
+
+===============================================================================
+3. PROTEZIONE MECHANISMS - ANALISI E IPOTESI
+===============================================================================
+
+3.1 LIVELLO DI PROTEZIONE: BASE (Shareware Apogee 1996)
+
+A) VERIFICA FILE-BASED (PROBABILE):
+   - Apogee usava tipicamente file .CFG con chiavi di registrazione
+   - Ricerca file 'BIOMENACER.CFG' o 'BMENACE1.CFG' nella directory
+   - Se NON trovato: Esecuzione in modalità DEMO con limitazioni
+   - Se trovato: Verifica contenuto per validazione
+
+B) CHECKSUM/CRC VALIDATION (POSSIBILE):
+   - DOS era era pre-Internet, protezioni basate su file erano comuni
+   - CRC del file .EXE vs. valore memorizzato nel .CFG
+   - Se non corrisponde: Accusa di 'pirateria'
+
+C) DATA/TIMESTAMP CHECKS (PROBABILE):
+   - Versioni shareware Apogee avevano spesso timer di 'scadenza'
+   - Possibile verifica: Data sistema vs. data compilazione EXE
+   - Modifica data di sistema = attivazione protezione
+
+D) LZEXE COMPRESSION INTEGRITY:
+   - File è compresso con LZEXE v0.91
+   - Decompressore custom potrebbe contenere check aggiuntivi
+   - Modifica del file EXE compresso invalida decompressione
+
+===============================================================================
+4. PARAMETRI TECNICI CRITICI
+===============================================================================
+
+4.1 MZ HEADER ANALYSIS:
+00000000  4d 5a be 01 b0 00 00 00  02 00 aa 22 ff ff a2 37  |MZ........."...7|
+00000010  80 00 00 00 0e 00 01 15  1c 00 00 00 4c 5a 39 31  |............LZ91|
+00000020  ff ff ba ef 28 2e 89 16  3c 02 b4 30 cd 21 8b 2e  |....(...<..0.!..|
+00000030  02 ff ff 00 8b 1e 2c 00  8e da a3 92 00 8c 06 90  |......,.........|
+00000040  00 89 1e f0 1f 8c fc 2e  a8 00 e8 43 01 c4 3e 8a  |...........C..>.|
+   ...
+
+4.2 ENTRY POINT INFORMATION:
+   Header offset 0x3C: Puntatrice a PE/LE header
+   Per file MZ DOS: Entry point @ 0x1501:0x000E
+
+4.3 LZEXE SIGNATURE:
+   @ 0x1C: 'LZ91' (LZEXE 0.91 compressor)
+   Entry point reale: interno nel codice di decompressione
+
+===============================================================================
+5. PATTERN RICERCA NEL BYTECODE
+===============================================================================
+
+5.1 ISTRUZIONI CRITICHE PER RILEVARE:
+
+   Pattern 1 - FILE CHECK:
+   INT 21h AH=3Dh (Open File)
+   INT 21h AH=3Fh (Read File)
+   INT 21h AH=4Eh (Find First File)
+
+   Pattern 2 - COMPARISON:
+   CMP reg, value     (Confronto valore)
+   JE offset          (Se uguale, salta
+   JNE offset         (Se diverso, salta)
+
+   Pattern 3 - CONDITIONAL JUMP TO ERROR:
+   JE/JNE -> indirizzo stringa PIRATED SOFTWARE
+
+===============================================================================
+6. FILE I/O INT 21h - ANALISI
+===============================================================================
+
+6.1 POSSIBILI CHIAMATE INT 21h PER FILE I/O:
+   - 0x10f9: Possibile apertura file CFG
+   - 0x130e: Lettura dati dal file
+   - 0x1ecc: Validazione contenuto
+   - 0xa04e: Gestione errore
+   - 0xb83b: Routine di uscita
+   - 0x1018f: Verificazione finale
+
+===============================================================================
+7. DEMO MODE DETECTION
+===============================================================================
+
+7.1 STRINGHE DEMO IDENTIFICATE:
+   - 'DEMO' @ 0x12a00 (75264 decimal)
+   - 'DEMOxc' @ 0x13b82 (80770 decimal)
+   - 'pKEYBOY' @ 0x13959 (80457 decimal)
+
+7.2 IPOTESI FUNZIONAMENTO:
+   Se file .CFG assente:
+   1. Programma esecuzione modalità DEMO
+   2. Livelli limitati (es. solo primi 3 livelli)
+   3. Messaggi nag screen durante esecuzione
+   4. 'REGISTERED' flag = false -> ridotte funzionalità
+
+   Se file .CFG presente ma invalido:
+   1. Stringa PIRATED SOFTWARE visualizzata
+   2. Messaggio errore 'Copia non registrata'
+   3. Exit programma
+
+===============================================================================
+8. HISTORICAL CONTEXT - APOGEE SOFTWARE (1990s)
+===============================================================================
+
+8.1 PROTEZIONE SHAREWARE APOGEE:
+
+   Era: 1990-1996 (Pre-Internet mass, Pre-Steam)
+   Metodo: File-based registration via BBS
+
+   Numero: E: (214) 278-565 -> Dallas BBS Apogee
+   Ordini: Attraverso BBS, assegno, Compuserve
+   Delivery: Dischetto con file .CFG di registrazione
+
+8.2 COMMONWATER SHAREWARE REGISTRATION (SWREG):
+   - Chiavi generate per nome cliente
+   - Memorizzate in file .CFG nella directory del gioco
+   - CRC32 del file .EXE parte della validazione
+   - Clone/copia non autorizzata impossibile
+
+===============================================================================
+9. VULNERABILITA' E METODI DI CIRCUMVENTION
+===============================================================================
+
+9.1 METODO 1 - FILE DUMMY CFG:
+   Se la protezione SOLO verifica presenza file:
+   $ echo '' > BIOMENACER.CFG
+   $ echo '' > BMENACE1.CFG
+   Questo potrebbe disabilitare la protezione
+
+9.2 METODO 2 - PATCH BYTECODE:
+   Localizzare JE/JNE che salta a 'PIRATED SOFTWARE'
+   Cambiare con NOP (0x90 0x90)
+   -> Bypassa il messaggio di errore
+
+9.3 METODO 3 - LZEXE DECOMPRESSION:
+   Usare UNLZEXE per decomprimere il file
+   Permette modifica diretta del codice
+   Ricomprimere con LZEXE
+
+9.4 METODO 4 - EMULAZIONE DOS CON PATCH:
+   Usare emulatore DOS (DOSBox)
+   Creare file .CFG con valori dummy
+   Eseguire con protezione disabilitata
+
+===============================================================================
+10. CONCLUSIONI E ASSESSMENT FINALE
+===============================================================================
+
+10.1 LIVELLO DI PROTEZIONE: BASSO
+   - Protezione shareware Apogee base level
+   - Circa 20 anni di compatibilità software
+   - Nessuna protezione hardware (disco rigido serial, etc.)
+   - Nessuna protezione runtime complex
+
+10.2 FACILITA' DI CRACKING:
+   - File-based check: FACILE da bypassare
+   - Simile protezione disponibile publicamente per decenni
+   - Nessuna protezione dedicata CPU/memory
+
+10.3 METODO CONSIGLIATO PER GIOCARE LEGITTIMAMENTE:
+   1. Locare originale registrato Apogee
+   2. Copiare file .CFG da copia registrata
+   3. Usare con versione shareware
+
+   OPPURE (metodo alternativo):
+   1. File .CFG fittizio potrebbe funzionare
+   2. Provare con nome genericno (es. 'REGISTER.CFG')
+
+10.4 PROTEZIONE PER SVILUPPATORI MODERNI:
+   - Non usare file-based keys senza crittografia
+   - Non usare semplici checksum CRC32
+   - Implementare hardware-based DRM o online validation
+   - QUESTO METODO È OBSOLETO E VULNERABILE
+
+===============================================================================
+ANALYSIS COMPLETATO
+===============================================================================

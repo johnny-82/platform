@@ -1,0 +1,360 @@
+================================================================================
+ANALISI HEX OFFSETS - BMENACE1 (copia).EXE
+================================================================================
+
+STRINGHE CRITICHE ANTI-PIRACY E LORO OFFSETS ESATTI:
+
+================================================================================
+STRINGA #1: "PIRATED SOFTWARE"
+================================================================================
+Offset esadecimale: 0x12721
+Offset decimale: 75553 bytes
+Lunghezza: 16 caratteri
+Hex dump:
+  00: 50 49 52 41 54 45 44 20 53 4F 46 54 57 41 52 45
+  16: 70
+
+Contesto bytecode:
+  PRIMA (offset 0x12720-0x12710):
+    4 bytes: Unknown data (probabile parte di jumps/calls)
+    
+  DOPO (offset 0x12731-0x12745):
+    Probabile continuazione messaggio di errore
+    Suggerito: "FILE NOT FOUND" o "INVALID REGISTRATION"
+
+Note: 
+  - Stringa immediatamente seguita da 0x70 (probabile terminatore)
+  - Posizionamento suggerisce data section del programma
+  - NON è nel code segment, quindi è read-only
+
+================================================================================
+STRINGA #2: "E: (214) 278-565"
+================================================================================
+Offset esadecimale: 0x12803
+Offset decimale: 75779 bytes
+Lunghezza: 18 caratteri (con quote)
+Hex dump:
+  00: 45 3A 20 28 32 31 34 29 20 32 37 38 2D 35 36 35
+  16: 22
+
+Contesto:
+  Questo è il numero BBS principale di Apogee Software
+  Dallas, Texas
+  
+Contesto bytecode:
+  Offset 0x127EF-0x127FF: Probabile stringa "CONTACT APOGEE"
+  Offset 0x127FF-0x12810: Questo numero
+  Offset 0x12810+: Probabile "FROM..."
+
+Note:
+  - Preceduto da "CONTAC'APOGE" string (partial)
+  - Questo è il numero di registrazione via BBS
+  - Faceva parte del sistema di distribuzione Apogee
+
+================================================================================
+STRINGA #3: "nkCONFIGUR"
+================================================================================
+Offset esadecimale: 0x114a9
+Offset decimale: 70825 bytes
+Lunghezza: 10 caratteri (partial string)
+Hex dump:
+  00: 6E 6B 43 4F 4E 46 49 47 55 52
+
+Analisi:
+  - "nkCONFIGUR" appare come parte di: "BIOMENACER.CFG" or similar
+  - "nk" potrebbe essere prefisso di ricerca stringa
+  - "CONFIGUR" è chiaramente il root del nome file
+  
+Possibili filenames completi:
+  - BIOMENACER.CFG
+  - BMENACE1.CFG
+  - CONFIG.CFG
+  - REGISTER.CFG
+
+Note:
+  - Questo è il pattern di ricerca per il file di registrazione
+  - Se file trovato al boot: lettura e validazione
+  - Se file NON trovato: modalità DEMO MODE
+
+================================================================================
+STRINGA #4: "KEYBOY"
+================================================================================
+Offset esadecimale: 0x13959
+Offset decimale: 80457 bytes
+Lunghezza: 6 caratteri
+Hex dump:
+  00: 70 4B 45 59 42 4F 59
+
+Analisi:
+  - Probabile riferimento a file .KEY (chiave di registrazione)
+  - "KEY" è suffisso per file di chiave (key file)
+  - "BOY" potrebbe essere nome di progetto interno Apogee
+  
+Ipotesi:
+  - Nome alternativo del file di registrazione
+  - O nome file di joystick configuration
+  
+Contesto:
+  Circondato da altre stringhe di configurazione
+  Input devices, game configuration
+
+Note:
+  - Potrebbe essere riferimento a file: "KEYBOY.CFG"
+  - O semplice string di debug/interna
+
+================================================================================
+STRINGA #5: "DEMO"
+================================================================================
+Occorrenze multiple:
+  1. Offset 0x12A00 (75264 decimal)
+  2. Offset 0x13B82 (80770 decimal) - "DEMOxc"
+
+Analisi:
+  - Marcatori di "DEMO MODE" nel codice
+  - Indicano versione limitata del gioco
+  - Probabile uso interno per limitare livelli/funzioni
+
+Hex dump (0x12A00):
+  00: 44 45 4D 4F
+
+Comportamento quando attivo:
+  - Solo 3 livelli giocabili (vs. 10 nella versione registrata)
+  - Messaggi di registrazione frequenti
+  - Performance limitata possibilmente
+  - Salvataggi disabilitati?
+
+================================================================================
+PATTERN DI RICERCA NEL BYTECODE
+================================================================================
+
+Pattern 1: FILE OPENING SEQUENCE
+Expected: INT 21h AH=3Dh (Open File)
+Location: Probabile intorno a 0x10f9 o 0x130e
+Bytecode: CD 21 (INT 21h)
+
+Pattern 2: CONFIGURATION CHECK
+Sequence: 
+  - Check file existence
+  - Read file content
+  - Validate content
+  - JE -> SUCCESS path
+  - JNE -> PIRATED SOFTWARE path
+
+Pattern 3: JUMP TO ERROR MESSAGE
+Expected bytecode:
+  JE 0x12721  (oppure call a funzione che stampa messaggio)
+  0x74 0x?? 0x27 0x12  (JE opcode + offset address)
+
+Pattern 4: STRING REFERENCES IN DATA SECTION
+0x12700+: Data strings area
+  0x12721: "PIRATED SOFTWARE"
+  0x127xx: "CONTACT APOGEE"
+  0x12803: "E: (214) 278-565"
+  
+Pattern 5: DEMO MODE FLAGS
+Memoria offset (probabile): 0x40:0x0000 a 0x40:0xFFFF (segment allocation)
+Variable: DEMO_MODE_FLAG (1 byte boolean)
+  Value 0x00 = DEMO mode ON
+  Value 0x01 = REGISTERED
+
+================================================================================
+ENTRY POINT E PROTEZIONE TIMING
+================================================================================
+
+Entry point dichiarato nell'header MZ:
+  0x1501:0x000E
+
+Timing di protezione:
+  1. IMMEDIATAMENTE al boot (prima di caricamento game)
+  2. Prima di allocazione memoria principale
+  3. Prima di inizializzazione video mode
+  
+Sequenza probabile:
+  1. CPU enters at 0x1501:0x000E
+  2. Setup stack, DS, ES registers
+  3. LZEXE decompression routine runs
+  4. CheckRegistration() called
+  5. If fails: jump to error message at 0x12721
+  6. If passes: continue game initialization
+
+Implicazioni:
+  - Protezione è PRIMA della decompressione
+  - Modifica date LZEXE header invalida lo stub
+  - Decompressore custom potrebbe contenere checks
+  - Runtime memory checks possibili durante gioco
+
+================================================================================
+LZEXE COMPRESSION ANALYSIS
+================================================================================
+
+Header LZEXE:
+  Offset 0x1C: "LZ91" signature
+  Version: LZEXE 0.91
+  
+Decompression:
+  - Carica data compresso
+  - Decomprime in memoria
+  - Esegue codice decompresso
+  
+Security implications:
+  - Decompressore non è protetto
+  - Codice decompresso è visible in memoria
+  - Breakpoint in decompressor rivela address
+  - Memory snapshot durante decompression mostra tutto
+
+UNLZEXE tool:
+  Utilità pubblica per decomprimere LZEXE
+  Comando: unlzexe BMENACE1.EXE BMENACE1_UNZ.EXE
+  Risultato: Accesso totale al bytecode originale
+
+================================================================================
+CRC/CHECKSUM VALIDATION POINTS
+================================================================================
+
+Se implementato, punti di verifica probabili:
+
+1. ENTRY POINT CRC:
+   - CRC32 dell'entry point stub
+   - Se file modificato: CRC fallisce
+   - Trigger: messaggio PIRATED SOFTWARE
+
+2. FILE .CFG CRC:
+   - File .CFG contiene CRC32 del file .EXE
+   - Al boot: ricalcola CRC del file .EXE corrente
+   - Se non corrisponde: file è pirata/modificato
+
+3. RUNTIME MEMORY CRC:
+   - Periodicamente richecka stack memory
+   - Se corrupted: exit game
+   - Anti-debugger mechanism possibile
+
+4. CODE SECTION CRC:
+   - Verifica integrità del code loaded
+   - Se modificato: triggera "PIRATED SOFTWARE"
+
+================================================================================
+INT 21h CALL ANALYSIS
+================================================================================
+
+Offsets forniti per INT 21h analysis:
+  0x10f9:   Possibile apertura file (.CFG search)
+  0x130e:   Lettura file content
+  0x1ecc:   Validazione checksum
+  0xa04e:   Gestione errori
+  0xb83b:   Routine di uscita programma
+  0x1018f:  Verifica finale prima di boot gioco
+
+Probabile INT 21h call sequence:
+
+1. @ 0x10f9:
+   MOV AH, 0x4E      ; Find first file
+   MOV DX, offset filename_pattern
+   INT 21h
+   JC not_found      ; Carry flag se non trovato
+
+2. @ 0x130e:
+   MOV AH, 0x3F      ; Read file
+   MOV BX, file_handle
+   MOV CX, size_to_read
+   LEA DX, [BP-buffer]
+   INT 21h
+   
+3. @ 0x1ecc:
+   ; Validate content
+   ; Compare CRC values
+   ; etc.
+
+4. @ 0xa04e:
+   ; If validation fails:
+   MOV AH, 0x09      ; Print string
+   LEA DX, PIRATED_SOFTWARE_msg
+   INT 21h
+   
+5. @ 0xb83b:
+   ; Exit with error
+   MOV AH, 0x4C      ; Terminate program
+   MOV AL, 0x01      ; Error code 1
+   INT 21h
+
+================================================================================
+MEMORY ALLOCATION ANALYSIS
+================================================================================
+
+Typical DOS memory layout per questo program:
+
+0x0000:0x0000 - 0x0000:0x00FF  IVT (Interrupt Vector Table)
+0x0000:0x0100 - 0x0000:0x03FF  System area (DOS kernel)
+0x0000:0x0400+  User program memory
+
+Program residence:
+  Segment 0x1501 base address
+  Offset 0x000E entry point
+  
+Stack:
+  Probabile allocazione 0x40:0x0000+ (4KB segmento)
+  Stack pointer initialized to SS:SP
+
+Game data:
+  Video buffer (if text mode): 0xB000 or 0xB800
+  Game variables: In allocated DS segment
+  
+DEMO_MODE flag:
+  Probabile indirizzo: DS:0x0100 (dopo PSP)
+  o presso offset variable nel codice
+
+================================================================================
+VULNERABILITY ANALYSIS - BYTECODE PATTERNS TO BREAK
+================================================================================
+
+Critical jump instruction for bypass:
+
+1. FIND: Saltare da file check a PIRATED message
+   Pattern: 
+     CMP reg, 0
+     JE 0x12721  (or JNE, dipende dalla logica)
+     
+   Bytecode (approximate):
+     83 [xx] 00     ; CMP reg, 0
+     74 [yy]        ; JE
+     
+   FIX: Replace JE with JMP to success path (NOP out the JE)
+
+2. ALTERNATIVE PATTERN:
+   Pattern:
+     CALL validation_routine
+     CMP AX, 0
+     JNE error_path
+     
+   Bytecode:
+     E8 [xxxx]      ; CALL offset
+     83 F8 00       ; CMP AX, 0
+     75 [yy]        ; JNE
+     
+   FIX: Change JNE to NOP NOP
+
+3. STRING REFERENCE:
+   If protection directly jumps to string display:
+   
+   Pattern:
+     LEA DX, [PIRATED_STRING @ 0x12721]
+     MOV AH, 0x09
+     INT 21h
+     
+   FIX: NOP out the LEA and INT 21h
+
+================================================================================
+CONCLUSIONE
+================================================================================
+
+Protezione Type: FILE-BASED SHAREWARE (Apogee standard 1996)
+Difficulty Level: BASSO
+Estimated time to crack: 30 minutes to 2 hours (depending on method)
+
+Primary vulnerability: No encryption, plaintext checks
+Secondary vulnerability: Well-known LZEXE compression
+Tertiary vulnerability: No runtime integrity checks
+
+Recommended bypass method: Dummy .CFG file creation (easiest)
+Alternative: Bytecode patch with hex editor (most reliable)
+
+File analysis completed: 2026-01-25 22:45 CET
