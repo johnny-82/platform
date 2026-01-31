@@ -96,11 +96,14 @@ void init_keyboard(void) {
     /* Disable keyboard repeat to avoid stuck key issues */
     disable_keyboard_repeat();
 
+    /* DISABLED: INT 9 handler causes hang in 86Box */
     /* Save the old INT 9 handler */
-    old_keyboard_handler = _dos_getvect(0x09);
+    /* old_keyboard_handler = _dos_getvect(0x09); */
 
     /* Install the new INT 9 handler */
-    _dos_setvect(0x09, new_keyboard_handler);
+    /* _dos_setvect(0x09, new_keyboard_handler); */
+
+    printf("[DEBUG] INT 9 handler DISABLED - using INT 16h polling instead\n");
 }
 
 /* Exposed for debugging */
@@ -180,8 +183,36 @@ void cleanup_keyboard(void) {
     print_keyboard_debug_log();
 }
 
+/* Poll keyboard using INT 16h AH=11h (check extended keystroke) */
+/* Simple and stable BIOS polling without interrupt handling */
+void poll_keyboard_int16h(void) {
+    union REGS regs;
+    unsigned char scancode;
+    int i;
+
+    /* Clear all key states first */
+    for (i = 0; i < 128; i++) {
+        key_state[i] = 0;
+    }
+
+    /* INT 16h AH=11h: Check for extended keystroke (CTRL-ALT-etc) */
+    /* Returns: ZF=1 if no keystroke, ZF=0 if keystroke available */
+    /* AH=scancode, AL=ASCII char */
+    regs.h.ah = 0x11;
+    int86(0x16, &regs, &regs);
+
+    /* In Watcom, we can't easily check ZF, so we check if AH is non-zero (scancode present) */
+    if (regs.h.ah != 0) {
+        scancode = regs.h.ah;
+        if (scancode > 0 && scancode < 128) {
+            key_state[scancode] = 1;  /* Mark key as pressed */
+        }
+    }
+}
+
 /* Check if a key is currently pressed */
 int is_key_pressed(int scancode) {
+    poll_keyboard_int16h();  /* Poll every time we check */
     if (scancode < 0 || scancode >= 128) {
         return 0;
     }

@@ -30,7 +30,8 @@ echo "✓ Copying files..."
 #sudo cp -r src /tmp/floppy_mount/
 #sudo cp -r assets /tmp/floppy_mount/
 #sudo cp README.MD /tmp/floppy_mount/
-sudo cp build/game.exe /tmp/floppy_mount/
+# Use keyboard.exe (latest build) instead of old build/game.exe
+sudo cp keyboard.exe /tmp/floppy_mount/GAME.EXE
 
 echo "✓ Files copied"
 echo

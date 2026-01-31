@@ -64,7 +64,7 @@ void draw_timing_bars(unsigned char *buf, unsigned long m, unsigned long d, unsi
 
 /* Demo with background and animated sprite */
 void demo_with_background(void) {
-    int frame;
+    unsigned int frame;  /* FIXED: Use unsigned int for frame counter (frame goes up to 50000) */
     int box_size, box_spacing, box_start_x, box_start_y;
     int up_x, down_x, left_x, right_x;
     int up_y, down_y, left_y, right_y;
@@ -72,23 +72,38 @@ void demo_with_background(void) {
     int timeout_bar_y = 180;
     int timeout_bar_h = 10;
 
+    printf("[1] Starting demo_with_background\n");
     printf("FINAL SOLUTION: FAST INT 9 handler WITHOUT BIOS chaining\n");
     printf("Rendering with optimized keyboard interrupt handler\n");
     printf("Handler reads scancode + updates state ONLY (no BIOS overhead)\n");
     printf("Red box (280,10) = Timeout released a stuck key\n");
     printf("Timeout counter bar (bottom-left) = timeout_call_count value\n");
+    printf("[2] About to call getch()...\n");
     printf("Press any key to start...\n");
     getch();
+    printf("[3] After getch(), about to install keyboard\n");
 
     /* Install FAST keyboard handler (no BIOS chaining) */
     printf("Installing fast INT 9 handler...\n");
-    init_keyboard();
-    printf("Keyboard handler INSTALLED! (fast, no BIOS chaining)\n");
+    printf("[DISABLED] Skipping init_keyboard() to test if it's the culprit\n");
+    /* init_keyboard();  /* TEMPORARILY DISABLED FOR TESTING */
+    printf("Keyboard handler SKIPPED! Testing without INT 9 override\n");
 
     /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
+    printf("[4] Buffer enabled\n");
+
+    /* DEBUG: Draw a test line to verify buffer rendering works */
+    /* DISABLED: draw_line() might have infinite loop bug */
+    /*
+    if (buffer != NULL) {
+        draw_line(0, 0, 319, 199, 255);  // White diagonal line corner-to-corner
+        draw_line(0, 199, 319, 0, 14);   // Yellow diagonal line other direction
+    }
+    */
 
     /* Keyboard state indicator boxes - top left corner */
+    printf("[5] Setting up box variables\n");
     box_size = 30;
     box_spacing = 35;
     box_start_x = 10;
@@ -101,84 +116,33 @@ void demo_with_background(void) {
     down_y = box_start_y + box_spacing;         /* DOWN box */
     left_y = box_start_y + box_spacing;         /* Left and right boxes */
     right_y = box_start_y + box_spacing;
+    printf("[6] About to enter main game loop\n");
 
     /* Main game loop - just draw keyboard state indicators */
-    for (frame = 0; frame < 50000; frame++) {
-        /* ESC key exits loop */
-        if (is_key_pressed(KEY_ESC)) {
-            printf("ESC pressed - exiting...\n");
-            break;
-        }
-
-        /* CRITICAL SECTION: Disable interrupts for ENTIRE render+flip */
-        __asm {
-            cli
-        }
-
-        /* Clear buffer IN RAM */
+    /* DISABLED: printf() in graphics mode causes hang */
+    /* printf("Entering main loop...\n"); */
+    for (frame = 0; frame < 10; frame++) {
+        /* TEST 1: Try memset only */
         if (buffer != NULL) {
             memset(buffer, 32, 320 * 200);
         }
-
-
-        /* Draw 4 keyboard indicator boxes */
-        /* UP box - center top */
-        if (is_key_pressed(KEY_UP)) {
-            draw_filled_rect(up_x - box_size/2, up_y, box_size, box_size, 10);  /* Green */
-        } else {
-            draw_filled_rect(up_x - box_size/2, up_y, box_size, box_size, 8);   /* Gray */
-        }
-
-        /* DOWN box - center bottom */
-        if (is_key_pressed(KEY_DOWN)) {
-            draw_filled_rect(down_x - box_size/2, down_y, box_size, box_size, 10);  /* Green */
-        } else {
-            draw_filled_rect(down_x - box_size/2, down_y, box_size, box_size, 8);   /* Gray */
-        }
-
-        /* LEFT box - left */
-        if (is_key_pressed(KEY_LEFT)) {
-            draw_filled_rect(left_x, left_y, box_size, box_size, 10);  /* Green */
-        } else {
-            draw_filled_rect(left_x, left_y, box_size, box_size, 8);   /* Gray */
-        }
-
-        /* RIGHT box - right */
-        if (is_key_pressed(KEY_RIGHT)) {
-            draw_filled_rect(right_x, right_y, box_size, box_size, 10);  /* Green */
-        } else {
-            draw_filled_rect(right_x, right_y, box_size, box_size, 8);   /* Gray */
-        }
-
-        /* CRITICAL: Draw red box BEFORE flip_buffer to ensure visibility */
-        /* This indicator shows when the timeout mechanism released a stuck key */
-        if (last_timeout_release >= 0) {
-            draw_filled_rect(280, 10, 10, 10, 4);  /* Red box = timeout activated */
-            last_timeout_release = -1;  /* Reset for next check */
-        }
-
-        /* Draw timeout counter status bar (shows how many times update_keyboard_timeouts was called) */
-        /* Bar grows from left as timeout_call_count increases (shows /100 for visibility) */
-        {
-            int bar_width = (timeout_call_count / 100) % 305;  /* Mod 305 to keep onscreen */
-            if (bar_width > 0) {
-                draw_filled_rect(timeout_bar_x, timeout_bar_y, bar_width, timeout_bar_h, 14);  /* Yellow = timeout counter */
-            }
-            /* Draw border around the bar */
-            draw_rect(timeout_bar_x, timeout_bar_y, 305, timeout_bar_h, 7);  /* White border */
-        }
-
-        /* Flip buffer to screen - REP MOVSW - STILL PROTECTED */
-        flip_buffer();
-
-        /* Re-enable interrupts AFTER flip completes */
-        __asm {
-            sti
-        }
-
-        /* Update keyboard timeouts - auto-release stuck keys that didn't get release events */
-        update_keyboard_timeouts();
     }
+
+    /* Pause before exit - draw "Press any key" message to screen */
+    if (buffer != NULL) {
+        memset(buffer, 32, 320 * 200);  /* Clear buffer */
+        /* We can't use printf() in graphics mode, so just wait */
+    }
+
+    /* Wait 3 seconds before exiting (simple delay loop) */
+    {
+        unsigned int delay_count;
+        for (delay_count = 0; delay_count < 3000000; delay_count++) {
+            /* Just burn CPU cycles */
+        }
+    }
+
+    printf("[7] Loop completed successfully - exiting\n");
 
     /* Cleanup keyboard handler */
     cleanup_keyboard();
@@ -197,17 +161,25 @@ int main(void) {
     printf("Asset files should be in: C:\\PLATFORM\\ASSETS\\\n");
     printf("Looking for: BG320.RAW, SPR1.RAW, SPR2.RAW, SPR3.RAW, SPR4.RAW\n");
     printf("\n");
+    printf("About to enter Mode 13h graphics...\n");
+    printf("If screen goes black, try ESC to exit\n");
+    printf("\n");
     printf("Press any key to start...\n");
 
     getch();
 
     /* Enter graphics mode */
+    printf("Setting video mode 13h...\n");
     set_mode_13h();
+    printf("Mode 13h set.\n");
 
     /* Initialize buffer (for clean rendering) */
+    printf("Initializing buffer...\n");
     init_buffer();
+    printf("Buffer initialized.\n");
 
     /* Run demo */
+    printf("Starting demo...\n");
     demo_with_background();
 
     /* Cleanup */
