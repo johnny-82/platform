@@ -92,60 +92,37 @@ void demo_with_background(void) {
     /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
     printf("[4] Buffer enabled\n");
-
-    /* DEBUG: Draw a test line to verify buffer rendering works */
-    /* DISABLED: draw_line() might have infinite loop bug */
-    /*
-    if (buffer != NULL) {
-        draw_line(0, 0, 319, 199, 255);  // White diagonal line corner-to-corner
-        draw_line(0, 199, 319, 0, 14);   // Yellow diagonal line other direction
-    }
-    */
-
-    /* Keyboard state indicator boxes - top left corner */
-    printf("[5] Setting up box variables\n");
-    box_size = 30;
-    box_spacing = 35;
-    box_start_x = 10;
-    box_start_y = 10;
-    up_x = box_start_x + box_spacing;           /* Center of UP box */
-    down_x = box_start_x + box_spacing;         /* Center of DOWN box */
-    left_x = box_start_x;                        /* Left box */
-    right_x = box_start_x + box_spacing * 2;   /* Right box */
-    up_y = box_start_y;                          /* UP box */
-    down_y = box_start_y + box_spacing;         /* DOWN box */
-    left_y = box_start_y + box_spacing;         /* Left and right boxes */
-    right_y = box_start_y + box_spacing;
-    printf("[6] About to enter main game loop\n");
+    /* DISABLED: fflush might cause hang */
+    /* fflush(stdout); */
 
     /* Main game loop - just draw keyboard state indicators */
-    /* DISABLED: printf() in graphics mode causes hang */
-    /* printf("Entering main loop...\n"); */
     for (frame = 0; frame < 10; frame++) {
-        /* TEST 1: Try memset only */
+        /* Clear buffer */
+        if (buffer != NULL) {
+            memset(buffer, 32, 320 * 200);
+        }
+
+        /* Draw 4 boxes with HARDCODED positions */
+        draw_filled_rect(45 - 15, 10, 30, 30, 10);      /* Green UP box */
+        draw_filled_rect(45 - 15, 45, 30, 30, 8);       /* Gray DOWN box */
+        draw_filled_rect(10, 45, 30, 30, 10);           /* Green LEFT box */
+        draw_filled_rect(80, 45, 30, 30, 8);            /* Gray RIGHT box */
+
+        /* Copy buffer to screen */
+        flip_buffer();
+    }
+
+    printf("[7] Loop completed successfully - exiting\n");
+
+    /* Pause AFTER message so user can see it */
+    for (frame = 0; frame < 1000; frame++) {
         if (buffer != NULL) {
             memset(buffer, 32, 320 * 200);
         }
     }
 
-    /* Pause before exit - draw "Press any key" message to screen */
-    if (buffer != NULL) {
-        memset(buffer, 32, 320 * 200);  /* Clear buffer */
-        /* We can't use printf() in graphics mode, so just wait */
-    }
-
-    /* Wait 3 seconds before exiting (simple delay loop) */
-    {
-        unsigned int delay_count;
-        for (delay_count = 0; delay_count < 3000000; delay_count++) {
-            /* Just burn CPU cycles */
-        }
-    }
-
-    printf("[7] Loop completed successfully - exiting\n");
-
-    /* Cleanup keyboard handler */
-    cleanup_keyboard();
+    /* DISABLED: cleanup_keyboard() causes keyboard to break - skip it for now */
+    /* cleanup_keyboard(); */
 }
 
 int main(void) {
