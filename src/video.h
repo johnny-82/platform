@@ -32,6 +32,7 @@ void init_buffer(void);
 void clear_buffer(Color color);
 void wait_for_vblank(void);
 void flip_buffer(void);
+void flip_buffer_dirty(int x1, int y1, int x2, int y2);
 void release_buffer(void);
 
 /* Bitmap structures and functions */

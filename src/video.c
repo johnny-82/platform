@@ -217,6 +217,32 @@ void flip_buffer(void) {
     }
 }
 
+/* Copy only dirty rectangle from buffer to video memory (for optimization) */
+void flip_buffer_dirty(int x1, int y1, int x2, int y2) {
+    unsigned char *src;
+    unsigned char far *dst;
+    int y, row_bytes;
+
+    if (using_buffer && buffer != NULL && video_mem != NULL) {
+        /* Clamp rectangle to screen bounds */
+        if (x1 < 0) x1 = 0;
+        if (y1 < 0) y1 = 0;
+        if (x2 > SCREEN_WIDTH) x2 = SCREEN_WIDTH;
+        if (y2 > SCREEN_HEIGHT) y2 = SCREEN_HEIGHT;
+
+        if (x1 >= x2 || y1 >= y2) return;  /* Empty rectangle */
+
+        row_bytes = x2 - x1;
+
+        /* Copy each row of the dirty rectangle */
+        for (y = y1; y < y2; y++) {
+            src = buffer + (y * SCREEN_WIDTH + x1);
+            dst = video_mem + (y * SCREEN_WIDTH + x1);
+            memcpy(dst, src, row_bytes);
+        }
+    }
+}
+
 /* Release double buffer memory */
 void release_buffer(void) {
     if (buffer != NULL) {

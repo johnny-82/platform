@@ -25,13 +25,10 @@ sleep 1
 
 # Copy files
 echo "✓ Copying files..."
-#sudo cp build.bat /tmp/floppy_mount/
-#sudo cp upload.bat /tmp/floppy_mount/
-#sudo cp -r src /tmp/floppy_mount/
-#sudo cp -r assets /tmp/floppy_mount/
-#sudo cp README.MD /tmp/floppy_mount/
-# Use keyboard.exe (latest build) instead of old build/game.exe
+# Copy executable
 sudo cp keyboard.exe /tmp/floppy_mount/GAME.EXE
+# Copy asset files (background and sprite frames)
+sudo cp -r assets /tmp/floppy_mount/
 
 echo "✓ Files copied"
 echo

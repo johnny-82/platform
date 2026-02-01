@@ -14,6 +14,75 @@ struct Sprite {
     int w, h;
 };
 
+/* Tile system for dirty rectangle tracking */
+#define TILE_WIDTH 16
+#define TILE_HEIGHT 16
+#define TILES_X (320 / TILE_WIDTH)      /* 20 tiles wide */
+#define TILES_Y ((200 + TILE_HEIGHT - 1) / TILE_HEIGHT)  /* 13 tiles tall */
+
+unsigned char dirty_tiles[TILES_X * TILES_Y];  /* Dirty tile flags */
+
+/* Mark a tile as dirty (needs redraw) */
+void invalidate_tile(int tx, int ty) {
+    if (tx >= 0 && tx < TILES_X && ty >= 0 && ty < TILES_Y) {
+        dirty_tiles[ty * TILES_X + tx] = 1;
+    }
+}
+
+/* Mark all tiles covering a rectangle as dirty */
+void invalidate_rect(int x, int y, int w, int h) {
+    int tx1 = x / TILE_WIDTH;
+    int ty1 = y / TILE_HEIGHT;
+    int tx2 = (x + w + TILE_WIDTH - 1) / TILE_WIDTH;
+    int ty2 = (y + h + TILE_HEIGHT - 1) / TILE_HEIGHT;
+    int tx, ty;
+
+    for (ty = ty1; ty < ty2 && ty < TILES_Y; ty++) {
+        for (tx = tx1; tx < tx2 && tx < TILES_X; tx++) {
+            invalidate_tile(tx, ty);
+        }
+    }
+}
+
+/* Redraw only dirty tiles from background (with camera offset for scrolling) */
+void redraw_dirty_tiles(unsigned char *buf, unsigned char *bg, int cam_x, int cam_y) {
+    int tx, ty, x, y, w, h, src_idx, dst_idx, row;
+    int bg_width = 1024;  /* Background width (scrollable) */
+
+    if (buf == NULL || bg == NULL) return;
+
+    for (ty = 0; ty < TILES_Y; ty++) {
+        for (tx = 0; tx < TILES_X; tx++) {
+            if (dirty_tiles[ty * TILES_X + tx]) {
+                x = tx * TILE_WIDTH;
+                y = ty * TILE_HEIGHT;
+                w = (x + TILE_WIDTH < 320) ? TILE_WIDTH : 320 - x;
+                h = (y + TILE_HEIGHT < 200) ? TILE_HEIGHT : 200 - y;
+
+                /* Copy tile from background to buffer, accounting for camera position */
+                for (row = 0; row < h; row++) {
+                    src_idx = (cam_y + y + row) * bg_width + (cam_x + x);  /* Source in large background */
+                    dst_idx = (y + row) * 320 + x;  /* Destination in screen buffer */
+                    memcpy(&buf[dst_idx], &bg[src_idx], w);
+                }
+
+                dirty_tiles[ty * TILES_X + tx] = 0;  /* Clear dirty flag */
+            }
+        }
+    }
+}
+
+/* Get BIOS system timer ticks (18.2 Hz) for FPS measurement */
+unsigned long get_timer_ticks(void) {
+    union REGS regs;
+    unsigned long ticks;
+
+    regs.h.ah = 0x00;  /* Read system clock */
+    int86(0x1a, &regs, &regs);
+    ticks = ((unsigned long)regs.w.cx << 16) | regs.w.dx;
+    return ticks;
+}
+
 /* Get executable file modification time - DISABLED for Open Watcom compatibility */
 void print_executable_time(void) {
     printf("(Build info disabled for Open Watcom)\n");
@@ -71,6 +140,75 @@ void demo_with_background(void) {
     int timeout_bar_x = 10;
     int timeout_bar_y = 180;
     int timeout_bar_h = 10;
+    int up_color, down_color, left_color, right_color;
+    union REGS regs;
+    int up_timer = 0, down_timer = 0, left_timer = 0, right_timer = 0;
+    int key_display_duration = 5;  /* 5 frames = ~100ms visual feedback after key release */
+    struct Sprite player;
+    int player_speed = 2;  /* pixels per frame */
+    unsigned long start_ticks, end_ticks;
+    double elapsed_seconds, fps;
+    unsigned char *background;
+    unsigned char *sprite_frames[4];
+    int sprite_width = 32, sprite_height = 32;
+    int current_frame = 0;
+    int animation_counter = 0;
+    int last_player_x = 0, last_player_y = 0;
+    int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
+    int camera_x = 0, camera_y = 0;  /* Camera position (top-left corner visible) */
+    FILE *fp;
+    int i;
+
+    /* Load background from file (1024x200 for scrolling) */
+    background = malloc(1024 * 200);
+    if (background != NULL) {
+        fp = fopen("assets/bg.raw", "rb");
+        if (fp != NULL) {
+            int bytes_read = fread(background, 1, 1024 * 200, fp);
+            fclose(fp);
+            printf("[ASSET] Background loaded - %d bytes (expected 204800)\n", bytes_read);
+        } else {
+            printf("[ERROR] Could not load assets/bg.raw - trying assets/bg320.raw as fallback\n");
+            fp = fopen("assets/bg320.raw", "rb");
+            if (fp != NULL) {
+                fread(background, 1, 320 * 200, fp);
+                fclose(fp);
+                printf("[ASSET] Loaded fallback bg320.raw\n");
+            } else {
+                printf("[ERROR] No background file found!\n");
+                free(background);
+                background = NULL;
+            }
+        }
+    }
+
+    /* Load sprite frames from files */
+    for (i = 0; i < 4; i++) {
+        sprite_frames[i] = malloc(1024);  /* 32x32 = 1024 bytes */
+        if (sprite_frames[i] != NULL) {
+            char filename[32];
+            sprintf(filename, "assets/spr%d.raw", i + 1);
+            fp = fopen(filename, "rb");
+            if (fp != NULL) {
+                fread(sprite_frames[i], 1, 1024, fp);
+                fclose(fp);
+            } else {
+                printf("[ERROR] Could not load sprite frame %d\n", i + 1);
+                free(sprite_frames[i]);
+                sprite_frames[i] = NULL;
+            }
+        }
+    }
+
+    /* Initialize player sprite - centered on screen */
+    player.x = 160 - 16;    /* Center X (320/2 - half width) */
+    player.y = 100 - 16;    /* Center Y (200/2 - half height) */
+    player.w = 32;          /* Width (sprite is 32x32) */
+    player.h = 32;          /* Height */
+    player.vx = 0;
+    player.vy = 0;
+    last_player_x = player.x;
+    last_player_y = player.y;
 
     printf("[1] Starting demo_with_background\n");
     printf("FINAL SOLUTION: FAST INT 9 handler WITHOUT BIOS chaining\n");
@@ -83,36 +221,150 @@ void demo_with_background(void) {
     getch();
     printf("[3] After getch(), about to install keyboard\n");
 
-    /* Install FAST keyboard handler (no BIOS chaining) */
+    /* Install FAST keyboard handler (no BIOS chaining, just direct EOI) */
     printf("Installing fast INT 9 handler...\n");
-    printf("[DISABLED] Skipping init_keyboard() to test if it's the culprit\n");
-    /* init_keyboard();  /* TEMPORARILY DISABLED FOR TESTING */
-    printf("Keyboard handler SKIPPED! Testing without INT 9 override\n");
+    init_keyboard();
+    printf("Keyboard handler installed!\n");
 
     /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
-    printf("[4] Buffer enabled\n");
-    /* DISABLED: fflush might cause hang */
-    /* fflush(stdout); */
+    printf("[4] Buffer enabled - testing keyboard input\n");
 
-    /* Main game loop - just draw keyboard state indicators */
-    for (frame = 0; frame < 10; frame++) {
-        /* Clear buffer */
-        if (buffer != NULL) {
-            memset(buffer, 32, 320 * 200);
+    /* Start timer for FPS measurement */
+    start_ticks = get_timer_ticks();
+
+    /* Main game loop - render with keyboard input */
+    for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
+        /* Initialize dirty rectangle */
+        dirty_x1 = 320;
+        dirty_y1 = 200;
+        dirty_x2 = 0;
+        dirty_y2 = 0;
+
+        /* Check for ESC key to exit demo early */
+        if (is_key_pressed(KEY_ESC)) break;
+
+        /* Check keyboard state (updated by INT 9 handler) */
+        /* Set timers if keys are pressed */
+        if (is_key_pressed(KEY_UP)) up_timer = key_display_duration;
+        if (is_key_pressed(KEY_DOWN)) down_timer = key_display_duration;
+        if (is_key_pressed(KEY_LEFT)) left_timer = key_display_duration;
+        if (is_key_pressed(KEY_RIGHT)) right_timer = key_display_duration;
+
+        /* Store old position to detect movement */
+        last_player_x = player.x;
+        last_player_y = player.y;
+
+        /* Move player sprite based on current key state (now on 1024-wide background) */
+        if (is_key_pressed(KEY_UP) && player.y > 0) player.y -= player_speed;
+        if (is_key_pressed(KEY_DOWN) && player.y + player.h < 200) player.y += player_speed;
+        if (is_key_pressed(KEY_LEFT) && player.x > 0) player.x -= player_speed;
+        if (is_key_pressed(KEY_RIGHT) && player.x + player.w < 1024) player.x += player_speed;  /* 1024-wide map */
+
+        /* Update dirty rectangle to include old and new player positions */
+        if (last_player_x < dirty_x1) dirty_x1 = last_player_x;
+        if (last_player_y < dirty_y1) dirty_y1 = last_player_y;
+        if (last_player_x + player.w > dirty_x2) dirty_x2 = last_player_x + player.w;
+        if (last_player_y + player.h > dirty_y2) dirty_y2 = last_player_y + player.h;
+
+        if (player.x < dirty_x1) dirty_x1 = player.x;
+        if (player.y < dirty_y1) dirty_y1 = player.y;
+        if (player.x + player.w > dirty_x2) dirty_x2 = player.x + player.w;
+        if (player.y + player.h > dirty_y2) dirty_y2 = player.y + player.h;
+
+        /* Update camera to follow player (keep player centered on screen) */
+        camera_x = player.x - 160 + player.w / 2;  /* Center X */
+        camera_y = player.y - 100 + player.h / 2;  /* Center Y */
+
+        /* Clamp camera to background bounds */
+        if (camera_x < 0) camera_x = 0;
+        if (camera_x > 1024 - 320) camera_x = 1024 - 320;  /* Don't scroll past right edge */
+        if (camera_y < 0) camera_y = 0;
+        if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
+
+        /* Invalidate tiles that need redraw (old and new player positions) */
+        invalidate_rect(last_player_x, last_player_y, player.w, player.h);  /* Old position */
+        invalidate_rect(player.x, player.y, player.w, player.h);  /* New position */
+
+        /* Redraw only dirty tiles from background (with camera offset) */
+        redraw_dirty_tiles(buffer, background, camera_x, camera_y);
+
+        /* Animate sprite only if moving */
+        if (player.x != last_player_x || player.y != last_player_y) {
+            animation_counter++;
+            if (animation_counter >= 5) {  /* Change frame every 5 cycles */
+                animation_counter = 0;
+                current_frame = (current_frame + 1) % 4;  /* Cycle through 4 frames */
+            }
+        } else {
+            /* Standing still - reset to frame 0 */
+            current_frame = 0;
+            animation_counter = 0;
         }
 
-        /* Draw 4 boxes with HARDCODED positions */
-        draw_filled_rect(45 - 15, 10, 30, 30, 10);      /* Green UP box */
-        draw_filled_rect(45 - 15, 45, 30, 30, 8);       /* Gray DOWN box */
-        draw_filled_rect(10, 45, 30, 30, 10);           /* Green LEFT box */
-        draw_filled_rect(80, 45, 30, 30, 8);            /* Gray RIGHT box */
+        /* Decrement timers */
+        if (up_timer > 0) up_timer--;
+        if (down_timer > 0) down_timer--;
+        if (left_timer > 0) left_timer--;
+        if (right_timer > 0) right_timer--;
 
-        /* Copy buffer to screen */
-        flip_buffer();
+        /* Determine colors based on timers */
+        /* RED (4) = key pressed, GRAY (8) = key released */
+        /* RED is much more contrastable than green for color-blind users */
+        up_color = (up_timer > 0) ? 4 : 8;           /* Red if timer active, Gray otherwise */
+        down_color = (down_timer > 0) ? 4 : 8;
+        left_color = (left_timer > 0) ? 4 : 8;
+        right_color = (right_timer > 0) ? 4 : 8;
+
+        /* Draw animated sprite to buffer (with transparency - skip magenta pixels) */
+        /* Sprite is drawn at screen-relative coordinates (accounting for camera) */
+        if (sprite_frames[current_frame] != NULL && buffer != NULL) {
+            int sx, sy, bx, by, screen_x, screen_y;
+            unsigned char pixel;
+
+            /* Convert player world position to screen position (relative to camera) */
+            screen_x = player.x - camera_x;
+            screen_y = player.y - camera_y;
+
+            for (sy = 0; sy < sprite_height && screen_y + sy < 200; sy++) {
+                for (sx = 0; sx < sprite_width && screen_x + sx < 320; sx++) {
+                    if (screen_y + sy >= 0 && screen_x + sx >= 0) {
+                        bx = screen_x + sx;
+                        by = screen_y + sy;
+                        pixel = sprite_frames[current_frame][sy * sprite_width + sx];
+                        if (pixel != 255) {  /* Skip magenta (255) for transparency */
+                            buffer[by * 320 + bx] = pixel;
+                        }
+                    }
+                }
+            }
+        }
+
+        /* Draw 4 boxes - color shows key state */
+        draw_filled_rect(45 - 15, 10, 30, 30, up_color);      /* UP box */
+        draw_filled_rect(45 - 15, 45, 30, 30, down_color);    /* DOWN box */
+        draw_filled_rect(10, 45, 30, 30, left_color);         /* LEFT box */
+        draw_filled_rect(80, 45, 30, 30, right_color);        /* RIGHT box */
+
+        /* Copy only dirty rectangle to screen (player area only) */
+        /* Boxes are redrawn by tile manager, don't include them in dirty rect */
+        flip_buffer_dirty(dirty_x1, dirty_y1, dirty_x2, dirty_y2);
     }
 
-    printf("[7] Loop completed successfully - exiting\n");
+    /* End timer and calculate FPS */
+    end_ticks = get_timer_ticks();
+
+    /* Convert BIOS ticks (18.2 Hz) to seconds */
+    /* Each tick = 1/18.2 seconds */
+    elapsed_seconds = (double)(end_ticks - start_ticks) / 18.2;
+
+    /* Calculate FPS based on actual frames rendered */
+    fps = (elapsed_seconds > 0) ? (double)frame / elapsed_seconds : 0;
+
+    printf("[7] Loop completed successfully\n");
+    printf("Frames rendered: %u\n", frame);
+    printf("Elapsed time: %.2f seconds\n", elapsed_seconds);
+    printf("Average FPS: %.1f\n", fps);
 
     /* Pause AFTER message so user can see it */
     for (frame = 0; frame < 1000; frame++) {
@@ -121,8 +373,18 @@ void demo_with_background(void) {
         }
     }
 
-    /* DISABLED: cleanup_keyboard() causes keyboard to break - skip it for now */
-    /* cleanup_keyboard(); */
+    /* Cleanup: Free allocated memory */
+    if (background != NULL) {
+        free(background);
+    }
+    for (i = 0; i < 4; i++) {
+        if (sprite_frames[i] != NULL) {
+            free(sprite_frames[i]);
+        }
+    }
+
+    /* Restore keyboard handler */
+    cleanup_keyboard();
 }
 
 int main(void) {

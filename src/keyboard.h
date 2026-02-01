@@ -13,6 +13,7 @@ void init_keyboard(void);
 void cleanup_keyboard(void);
 int is_key_pressed(int scancode);
 void update_keyboard_timeouts(void);  /* Call once per frame to auto-release stuck keys */
+void poll_keyboard_hardware(void);    /* Poll keyboard via direct hardware port reading */
 
 /* Debug: last scancode released by timeout */
 extern int last_timeout_release;

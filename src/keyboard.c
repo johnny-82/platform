@@ -21,10 +21,10 @@ static unsigned int debug_log_index = 0;
 static unsigned int key_timeout[128];
 #define KEY_REPEAT_TIMEOUT 1  /* 1 frame (20ms) - aggressively release if no press events */
 
-/* FAST INT 9 keyboard interrupt handler */
+/* FAST INT 9 keyboard interrupt handler - NO BIOS CHAINING */
 /* Read ALL scancodes from buffer and update key state */
+/* Send EOI ourselves to avoid BIOS overhead */
 /* PS/2 keyboards send extended keys as [0xE0, scancode] pairs */
-/* NO chaining to BIOS - we handle everything ourselves for speed */
 void interrupt far new_keyboard_handler(void) {
     unsigned char scancode;
     unsigned char actual_scancode;
@@ -58,18 +58,19 @@ void interrupt far new_keyboard_handler(void) {
             key_state[actual_scancode] = 0;
         } else {
             /* Key pressed - set it every time (even if repeat) */
-            /* Filtering repeats was causing BIOS to miss release events */
             key_state[actual_scancode] = 1;
             /* Reset timeout counter on every PRESS (including repeat) */
             key_timeout[actual_scancode] = 0;
         }
     }
 
-    /* Chain to BIOS handler - let IT send the EOI */
-    /* CRITICAL: The BIOS handler MUST send the EOI, not us */
-    /* If we send EOI before chaining, the controller gets confused and loses release events */
-    /* The BIOS handler will properly manage the keyboard controller and send EOI */
-    _chain_intr(old_keyboard_handler);
+    /* Send EOI (End Of Interrupt) to PIC controller */
+    /* This acknowledges the interrupt so it can receive more keyboard interrupts */
+    /* Port 0x20 = PIC master, 0x20 = EOI command */
+    outp(0x20, 0x20);
+
+    /* NO BIOS chaining - we handle everything ourselves */
+    /* This eliminates the BIOS overhead that caused 10-second lag */
 }
 
 /* Disable keyboard repeat by modifying BIOS keyboard control byte */
@@ -96,14 +97,11 @@ void init_keyboard(void) {
     /* Disable keyboard repeat to avoid stuck key issues */
     disable_keyboard_repeat();
 
-    /* DISABLED: INT 9 handler causes hang in 86Box */
-    /* Save the old INT 9 handler */
-    /* old_keyboard_handler = _dos_getvect(0x09); */
+    /* Save the old INT 9 handler and install our fast handler */
+    old_keyboard_handler = _dos_getvect(0x09);
+    _dos_setvect(0x09, new_keyboard_handler);
 
-    /* Install the new INT 9 handler */
-    /* _dos_setvect(0x09, new_keyboard_handler); */
-
-    printf("[DEBUG] INT 9 handler DISABLED - using INT 16h polling instead\n");
+    printf("[DEBUG] INT 9 handler installed - FAST handler WITHOUT BIOS chaining\n");
 }
 
 /* Exposed for debugging */
@@ -179,40 +177,50 @@ void cleanup_keyboard(void) {
         key_state[i] = 0;
     }
 
-    /* Print debug log before exiting */
-    print_keyboard_debug_log();
+    /* DISABLED: Skip debug log on read-only media (floppy) */
+    /* print_keyboard_debug_log(); */
 }
 
-/* Poll keyboard using INT 16h AH=11h (check extended keystroke) */
-/* Simple and stable BIOS polling without interrupt handling */
-void poll_keyboard_int16h(void) {
-    union REGS regs;
+/* Poll keyboard using DIRECT HARDWARE PORT READING (NO BIOS INT 16h) */
+/* Read from keyboard controller port 0x64 (status) and 0x60 (data) */
+/* Much more stable than INT 16h after extended use */
+void poll_keyboard_hardware(void) {
+    unsigned char status;
     unsigned char scancode;
+    unsigned char actual_scancode;
+    int max_reads = 16;
     int i;
 
-    /* Clear all key states first */
-    for (i = 0; i < 128; i++) {
-        key_state[i] = 0;
-    }
+    /* Drain ALL available scancodes from keyboard buffer */
+    /* Port 0x64 bit 0 = 1 means data is available in port 0x60 */
+    while ((inp(0x64) & 0x01) && max_reads > 0) {
+        max_reads--;
+        scancode = inp(0x60);
 
-    /* INT 16h AH=11h: Check for extended keystroke (CTRL-ALT-etc) */
-    /* Returns: ZF=1 if no keystroke, ZF=0 if keystroke available */
-    /* AH=scancode, AL=ASCII char */
-    regs.h.ah = 0x11;
-    int86(0x16, &regs, &regs);
+        /* Filter out PS/2 control bytes */
+        if (scancode == 0xE0 || scancode == 0xFA || scancode == 0xFE || scancode == 0xAA) {
+            continue;
+        }
 
-    /* In Watcom, we can't easily check ZF, so we check if AH is non-zero (scancode present) */
-    if (regs.h.ah != 0) {
-        scancode = regs.h.ah;
-        if (scancode > 0 && scancode < 128) {
-            key_state[scancode] = 1;  /* Mark key as pressed */
+        /* Extract actual scancode (remove release bit 7) */
+        actual_scancode = scancode & 0x7F;
+
+        /* Update key state */
+        if (scancode & 0x80) {
+            /* Key released (bit 7 set) */
+            key_state[actual_scancode] = 0;
+        } else {
+            /* Key pressed (bit 7 clear) */
+            key_state[actual_scancode] = 1;
         }
     }
+
+    /* Keep unpressed keys at 0 */
+    /* (Already done above, but for clarity) */
 }
 
 /* Check if a key is currently pressed */
 int is_key_pressed(int scancode) {
-    poll_keyboard_int16h();  /* Poll every time we check */
     if (scancode < 0 || scancode >= 128) {
         return 0;
     }
