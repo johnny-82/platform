@@ -625,13 +625,31 @@ int main(void) {
     printf("Starting demo...\n");
     demo_with_background();
 
+    printf("[MAIN] Returned from demo_with_background\n");
+
     /* Cleanup */
+    printf("[MAIN] Calling release_buffer...\n");
     release_buffer();
+    printf("[MAIN] release_buffer completed\n");
 
     /* Return to text mode */
+    printf("[MAIN] Calling set_mode_text...\n");
     set_mode_text();
+    printf("[MAIN] set_mode_text completed\n");
 
     printf("Done!\n");
+
+    /* Add delay before exit to let DOS stabilize */
+    printf("Waiting before exit...\n");
+    {
+        int i, j;
+        for (i = 0; i < 5000; i++) {
+            for (j = 0; j < 1000; j++) {
+                /* Busy wait */
+            }
+        }
+    }
+    printf("Exiting now\n");
 
     return 0;
 }
