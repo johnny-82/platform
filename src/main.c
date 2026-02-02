@@ -22,6 +22,14 @@ struct Sprite {
 
 unsigned char dirty_tiles[TILES_X * TILES_Y];  /* Dirty tile flags */
 
+/* Copy from far pointer to near pointer (handles >64KB memory) */
+void copy_from_far(unsigned char *dst, unsigned char far *src, int count) {
+    int i;
+    for (i = 0; i < count; i++) {
+        dst[i] = src[i];
+    }
+}
+
 /* Mark a tile as dirty (needs redraw) */
 void invalidate_tile(int tx, int ty) {
     if (tx >= 0 && tx < TILES_X && ty >= 0 && ty < TILES_Y) {
@@ -63,7 +71,8 @@ void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, in
                 for (row = 0; row < h; row++) {
                     src_idx = (cam_y + y + row) * bg_width + (cam_x + x);  /* Source in large background */
                     dst_idx = (y + row) * 320 + x;  /* Destination in screen buffer */
-                    memcpy(&buf[dst_idx], &bg[src_idx], w);
+                    /* Use specialized copy from far pointer to handle >64KB memory */
+                    copy_from_far(&buf[dst_idx], (unsigned char far *)&bg[src_idx], w);
                 }
 
                 dirty_tiles[ty * TILES_X + tx] = 0;  /* Clear dirty flag */
