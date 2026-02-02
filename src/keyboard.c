@@ -85,6 +85,16 @@ void disable_keyboard_repeat(void) {
     *bios_kbd_flags |= 0x08;
 }
 
+void enable_keyboard_repeat(void) {
+    unsigned char far *bios_kbd_flags;
+
+    /* Create far pointer to BIOS keyboard control byte at 0x40:0x97 */
+    bios_kbd_flags = (unsigned char far *)MK_FP(0x40, 0x97);
+
+    /* Clear bit 3 (0x08) to enable keyboard repeat */
+    *bios_kbd_flags &= ~0x08;
+}
+
 /* Initialize the keyboard interrupt handler */
 void init_keyboard(void) {
     int i;
@@ -171,6 +181,9 @@ void cleanup_keyboard(void) {
 
     /* Restore the original INT 9 handler */
     _dos_setvect(0x09, old_keyboard_handler);
+
+    /* Restore keyboard repeat (was disabled in init_keyboard) */
+    enable_keyboard_repeat();
 
     /* Clear key state */
     for (i = 0; i < 128; i++) {
