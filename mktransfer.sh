@@ -1,57 +1,75 @@
 #!/bin/bash
 # Create floppy image with all platform files for transfer to 86Box
+# Uses mtools (mcopy, mmd) - no sudo needed!
 
 echo "Creating floppy image with platform files..."
 echo
-rm platform.img
-# Create blank floppy image
+
+# Remove old image
+rm -f platform.img
+
+# Create blank floppy image (1.44MB, 2880 sectors)
 dd if=/dev/zero of=platform.img bs=512 count=2880 2>/dev/null
-echo "✓ Created blank floppy image"
+echo "✓ Created blank floppy image (1.44MB)"
 
 # Format as FAT12 (DOS floppy)
-mkfs.msdos platform.img
+mkfs.msdos platform.img 2>/dev/null
 echo "✓ Formatted as FAT12"
 
-# Create mount point
-mkdir -p /tmp/floppy_mount
+# Create ASSETS directory
+mmd -i platform.img "::ASSETS" 2>/dev/null
+echo "✓ Created ASSETS folder"
 
-# Mount with losetup and sudo
-echo "Mounting floppy..."
-LODEV=$(losetup -f)
-sudo losetup "$LODEV" platform.img
-sleep 1
-sudo mount "$LODEV" /tmp/floppy_mount -o loop
-sleep 1
-
-# Copy files
-echo "✓ Copying files..."
 # Copy executable
-sudo cp keyboard.exe /tmp/floppy_mount/GAME.EXE
-# Copy asset files (background and sprite frames)
-sudo cp -r assets /tmp/floppy_mount/
+echo "Copying files..."
+mcopy -i platform.img keyboard.exe "::GAME.EXE"
+echo "  ✓ GAME.EXE"
 
-echo "✓ Files copied"
+# Copy palette
+mcopy -i platform.img assets/bg_pal.raw "::ASSETS/BG_PAL.RAW"
+echo "  ✓ BG_PAL.RAW (palette)"
+
+# Copy background
+mcopy -i platform.img assets/bg.raw "::ASSETS/BG.RAW"
+echo "  ✓ BG.RAW (1024x200 background)"
+
+# Copy sprite frames
+for i in 1 2 3 4; do
+  mcopy -i platform.img "assets/spr${i}.raw" "::ASSETS/SPR${i}.RAW"
+  echo "  ✓ SPR${i}.RAW (sprite frame $i)"
+done
+
+# Fallback background (320x200)
+if [ -f assets/bg320.raw ]; then
+  mcopy -i platform.img assets/bg320.raw "::ASSETS/BG320.RAW"
+  echo "  ✓ BG320.RAW (fallback 320x200)"
+fi
+
+echo
+echo "✓ All files copied successfully"
 echo
 
-# Verify
-echo "Files on floppy:"
-sudo ls -la /tmp/floppy_mount/
+# Verify contents
+echo "Contents of platform.img:"
+echo "=========================="
+mdir -i platform.img "::"
+echo
+mdir -i platform.img "::ASSETS"
 echo
 
-# Unmount
-sudo umount /tmp/floppy_mount
-sudo losetup -d "$LODEV"
-sudo rm -rf /tmp/floppy_mount
-echo "✓ Unmounted"
+# Final check
+DISK_SIZE=$(ls -lh platform.img | awk '{print $5}')
+FILE_COUNT=$(mdir -i platform.img "::ASSETS" | grep -c "RAW")
 
-echo
 echo "=========================================="
-echo "SUCCESS!"
+echo "✓ SUCCESS!"
 echo "=========================================="
-ls -lh platform.img
+echo "Floppy image: platform.img ($DISK_SIZE)"
+echo "Files in ASSETS: $FILE_COUNT"
 echo
-echo "Floppy image ready: platform.img"
-echo "Mount in 86Box as Floppy A:"
-echo "1. Settings → Storage → Floppy"
-echo "2. Select: platform.img"
+echo "Ready to use in 86Box:"
+echo "1. Settings → Storage → Floppy drive A"
+echo "2. Select: $(pwd)/platform.img"
+echo "3. Boot DOS and run: GAME.EXE"
 echo
+
