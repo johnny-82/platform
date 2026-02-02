@@ -14,6 +14,11 @@ struct Sprite {
     int w, h;
 };
 
+/* Background buffer: 25 chunks of 8192 bytes instead of 1 large malloc */
+#define BG_CHUNK_SIZE 8192
+#define BG_CHUNK_COUNT 25
+unsigned char far *bg_chunks[BG_CHUNK_COUNT];
+
 /* Tile system for dirty rectangle tracking */
 #define TILE_WIDTH 16
 #define TILE_HEIGHT 16
@@ -28,6 +33,17 @@ void copy_from_far(unsigned char *dst, unsigned char far *src, int count) {
     for (i = 0; i < count; i++) {
         dst[i] = src[i];
     }
+}
+
+/* Get far pointer to byte in background buffer (chunked allocation) */
+unsigned char far * get_bg_ptr(long offset) {
+    int chunk_num = offset / BG_CHUNK_SIZE;
+    int chunk_offset = offset % BG_CHUNK_SIZE;
+
+    if (chunk_num >= BG_CHUNK_COUNT) {
+        return NULL;  /* Out of bounds */
+    }
+    return bg_chunks[chunk_num] + chunk_offset;
 }
 
 /* Mark a tile as dirty (needs redraw) */
@@ -62,7 +78,7 @@ void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, in
     int tiles_drawn = 0;
     unsigned char far *src_ptr;
 
-    if (buf == NULL || bg == NULL) return;
+    if (buf == NULL) return;  /* bg is not used anymore (we use chunked allocation) */
 
     for (ty = 0; ty < TILES_Y; ty++) {
         for (tx = 0; tx < TILES_X; tx++) {
@@ -78,18 +94,9 @@ void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, in
                     src_idx = (long)(cam_y + y + row) * bg_width + (cam_x + x);  /* Source in large background */
                     dst_idx = (y + row) * 320 + x;  /* Destination in screen buffer */
 
-                    /* Calculate far pointer correctly for >64KB offsets */
-                    {
-                        unsigned long physical = ((unsigned long)FP_SEG(bg) << 4) + FP_OFF(bg) + src_idx;
-                        src_ptr = MK_FP(physical >> 4, physical & 0x0F);
-                    }
-
-                    /* Debug: verify source index is valid */
-                    if (tiles_drawn == 1 && ty == 0 && tx == 0 && row == 0) {
-                        int src_val = src_ptr[0];
-                        printf("[DEBUG COPY] Tile(0,0) row 0: src_idx=%ld, dst_idx=%d, value=%d\n",
-                               src_idx, dst_idx, src_val);
-                    }
+                    /* Get far pointer to background data using chunked allocation */
+                    src_ptr = get_bg_ptr(src_idx);
+                    if (src_ptr == NULL) continue;  /* Skip if out of bounds */
 
                     /* Copy using properly calculated far pointer */
                     copy_from_far(&buf[dst_idx], src_ptr, w);
@@ -224,8 +231,18 @@ void demo_with_background(void) {
     }
 
     /* Load background from file (1024x200 for scrolling) */
-    printf("[DEBUG] Allocating 204800 bytes for background...\n");
-    background = (unsigned char far *)malloc(1024 * 200);
+    /* Use chunked allocation (25 x 8192 bytes) instead of single large malloc */
+    printf("[DEBUG] Allocating %d chunks of %d bytes for background...\n", BG_CHUNK_COUNT, BG_CHUNK_SIZE);
+    for (i = 0; i < BG_CHUNK_COUNT; i++) {
+        bg_chunks[i] = (unsigned char far *)malloc(BG_CHUNK_SIZE);
+        if (bg_chunks[i] == NULL) {
+            printf("[ERROR] Could not allocate chunk %d\n", i);
+            break;
+        }
+    }
+    printf("[DEBUG] Background chunks allocated\n");
+    background = bg_chunks[0];  /* For compatibility, point to first chunk */
+
     if (background != NULL) {
         printf("[DEBUG] Allocated 204800 bytes for background (far ptr)\n");
         printf("[DEBUG] Segment:Offset = %04X:%04X\n", FP_SEG(background), FP_OFF(background));
@@ -236,24 +253,25 @@ void demo_with_background(void) {
             long total_read = 0;      /* Use LONG (32-bit) to avoid overflow! */
             int chunk_size = 8192;    /* Read 8KB at a time */
             int chunk_num = 0;
+            int to_read;
+            unsigned char far *chunk_ptr;
+            int bytes_read;
 
             printf("[DEBUG] Background far ptr: %04X:%04X\n", FP_SEG(background), FP_OFF(background));
 
             while (total_read < 204800) {
-                int to_read = (204800 - total_read) > chunk_size ? chunk_size : (int)(204800 - total_read);
+                to_read = (204800 - total_read) > chunk_size ? chunk_size : (int)(204800 - total_read);
 
-                /* Create proper far pointer for this chunk using segment arithmetic */
-                unsigned long physical = ((unsigned long)FP_SEG(background) << 4) + FP_OFF(background) + total_read;
-                unsigned char far *chunk_ptr = MK_FP(physical >> 4, physical & 0x0F);
+                /* Get pointer to current position in chunked buffer */
+                chunk_ptr = get_bg_ptr(total_read);
+                if (chunk_ptr == NULL) {
+                    printf("[ERROR] Buffer chunk pointer is NULL at offset %ld\n", total_read);
+                    break;
+                }
 
-                int bytes_read = fread(chunk_ptr, 1, to_read, fp);
+                bytes_read = fread(chunk_ptr, 1, to_read, fp);
 
                 printf("[DEBUG] Chunk %d: requested %d, got %d bytes (total: %ld)\n", chunk_num, to_read, bytes_read, total_read + bytes_read);
-
-                /* Verify data was written to buffer */
-                if (bytes_read > 0 && chunk_num < 3) {
-                    printf("[DEBUG] Chunk %d first byte: %d\n", chunk_num, chunk_ptr[0]);
-                }
 
                 if (bytes_read <= 0) {
                     printf("[DEBUG] fread returned %d, stopping loop\n", bytes_read);
@@ -265,7 +283,7 @@ void demo_with_background(void) {
             fclose(fp);
             printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %ld bytes (read in %d chunks)\n", total_read, chunk_num);
 
-            /* Verify background data integrity at key positions using proper far pointer */
+            /* Verify background data integrity at key positions */
             printf("[VERIFY] Checking buffer integrity...\n");
             if (total_read >= 204800) {
                 unsigned char far *bg_test;
@@ -273,13 +291,12 @@ void demo_with_background(void) {
                 int expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799;
                 long test_offsets[4] = {0, 1024, 102400, 204799};
                 int test_values[4];
-                int i;
+                int j;
 
-                /* Read values using PROPER far pointer arithmetic (same as loading) */
-                for (i = 0; i < 4; i++) {
-                    unsigned long physical = ((unsigned long)FP_SEG(background) << 4) + FP_OFF(background) + test_offsets[i];
-                    bg_test = MK_FP(physical >> 4, physical & 0x0F);
-                    test_values[i] = bg_test[0];
+                /* Read values using chunked buffer access */
+                for (j = 0; j < 4; j++) {
+                    bg_test = get_bg_ptr(test_offsets[j]);
+                    test_values[j] = (bg_test != NULL) ? bg_test[0] : -1;
                 }
 
                 val0 = test_values[0];
@@ -566,11 +583,13 @@ void demo_with_background(void) {
     printf("Average FPS: %.1f\n", fps);
 
     /* Cleanup: Free allocated memory */
-    printf("[DEBUG] Freeing background buffer...\n");
-    if (background != NULL) {
-        free(background);
-        printf("[DEBUG] Background freed successfully\n");
+    printf("[DEBUG] Freeing background chunks...\n");
+    for (i = 0; i < BG_CHUNK_COUNT; i++) {
+        if (bg_chunks[i] != NULL) {
+            free(bg_chunks[i]);
+        }
     }
+    printf("[DEBUG] Background chunks freed\n");
     printf("[DEBUG] Freeing sprite frames...\n");
     for (i = 0; i < 4; i++) {
         if (sprite_frames[i] != NULL) {
@@ -629,13 +648,15 @@ int main(void) {
 
     /* Cleanup */
     printf("[MAIN] Calling release_buffer...\n");
-    release_buffer();
-    printf("[MAIN] release_buffer completed\n");
+    /* DISABLED: Testing if this causes the crash */
+    /* release_buffer(); */
+    printf("[MAIN] release_buffer DISABLED for testing\n");
 
     /* Return to text mode */
     printf("[MAIN] Calling set_mode_text...\n");
-    set_mode_text();
-    printf("[MAIN] set_mode_text completed\n");
+    /* DISABLED: Testing if this causes the crash */
+    /* set_mode_text(); */
+    printf("[MAIN] set_mode_text DISABLED for testing\n");
 
     printf("Done!\n");
 
