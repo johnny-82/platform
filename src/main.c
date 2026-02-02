@@ -68,47 +68,34 @@ void invalidate_rect(int x, int y, int w, int h) {
     }
 }
 
-/* Redraw only dirty tiles from background (with camera offset for scrolling) */
-void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, int cam_y) {
-    int tx, ty, x, y, w, h, row;
+/* Draw background rect (for clearing sprite trails and scrolling) */
+void draw_background_rect(unsigned char *buf, int screen_x, int screen_y, int w, int h, int cam_x, int cam_y) {
+    int x, y, row;
     long src_idx;
-    int dst_idx;
-    int bg_width = 1024;  /* Background width (scrollable) */
-    static int call_count = 0;
-    int tiles_drawn = 0;
+    int dst_idx, copy_w;
     unsigned char far *src_ptr;
+    int bg_width = 1024;
 
-    if (buf == NULL) return;  /* bg is not used anymore (we use chunked allocation) */
+    if (buf == NULL) return;
 
-    for (ty = 0; ty < TILES_Y; ty++) {
-        for (tx = 0; tx < TILES_X; tx++) {
-            if (dirty_tiles[ty * TILES_X + tx]) {
-                tiles_drawn++;
-                x = tx * TILE_WIDTH;
-                y = ty * TILE_HEIGHT;
-                w = (x + TILE_WIDTH < 320) ? TILE_WIDTH : 320 - x;
-                h = (y + TILE_HEIGHT < 200) ? TILE_HEIGHT : 200 - y;
+    /* Clamp to screen bounds */
+    if (screen_x < 0) screen_x = 0;
+    if (screen_y < 0) screen_y = 0;
+    if (screen_x + w > 320) w = 320 - screen_x;
+    if (screen_y + h > 200) h = 200 - screen_y;
+    if (w <= 0 || h <= 0) return;
 
-                /* Copy tile from background to buffer, accounting for camera position */
-                for (row = 0; row < h; row++) {
-                    src_idx = (long)(cam_y + y + row) * bg_width + (cam_x + x);  /* Source in large background */
-                    dst_idx = (y + row) * 320 + x;  /* Destination in screen buffer */
+    for (row = 0; row < h; row++) {
+        y = screen_y + row;
+        /* Get world coordinates */
+        src_idx = (long)(cam_y + y) * bg_width + (cam_x + screen_x);
+        dst_idx = y * 320 + screen_x;
 
-                    /* Get far pointer to background data using chunked allocation */
-                    src_ptr = get_bg_ptr(src_idx);
-                    if (src_ptr == NULL) continue;  /* Skip if out of bounds */
+        src_ptr = get_bg_ptr(src_idx);
+        if (src_ptr == NULL) continue;
 
-                    /* Copy using properly calculated far pointer */
-                    copy_from_far(&buf[dst_idx], src_ptr, w);
-                }
-
-                dirty_tiles[ty * TILES_X + tx] = 0;  /* Clear dirty flag */
-            }
-        }
-    }
-
-    if (call_count++ < 3) {
-        printf("[RENDER] Frame %d: redrew %d tiles (camera: %d,%d)\n", call_count, tiles_drawn, cam_x, cam_y);
+        copy_w = w;
+        copy_from_far(&buf[dst_idx], src_ptr, copy_w);
     }
 }
 
@@ -197,6 +184,7 @@ void demo_with_background(void) {
     int last_player_x = 0, last_player_y = 0;
     int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
     int camera_x = 0, camera_y = 0;  /* Camera position (top-left corner visible) */
+    int last_camera_x = -1, last_camera_y = -1;  /* Track camera movement (init to -1 to force first frame redraw) */
     FILE *fp;
     int i, palette_loaded = 0;
 
@@ -498,12 +486,32 @@ void demo_with_background(void) {
         if (camera_y < 0) camera_y = 0;
         if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
-        /* Invalidate tiles that need redraw (old and new player positions) */
-        invalidate_rect(last_player_x, last_player_y, player.w, player.h);  /* Old position */
-        invalidate_rect(player.x, player.y, player.w, player.h);  /* New position */
+        /* RENDERING: Draw background behind sprite */
+        /* First frame: draw entire screen */
+        if (last_camera_x < 0) {
+            draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
+            last_camera_x = camera_x;
+            last_camera_y = camera_y;
+        } else if (camera_x != last_camera_x || camera_y != last_camera_y) {
+            /* Camera moved: draw the new strips revealed by scrolling */
+            if (camera_x > last_camera_x) {
+                /* Scrolled RIGHT - redraw right edge */
+                int scroll_amount = camera_x - last_camera_x;
+                draw_background_rect(buffer, 320 - scroll_amount, 0, scroll_amount, 200, camera_x, camera_y);
+            } else if (camera_x < last_camera_x) {
+                /* Scrolled LEFT - redraw left edge */
+                int scroll_amount = last_camera_x - camera_x;
+                draw_background_rect(buffer, 0, 0, scroll_amount, 200, camera_x, camera_y);
+            }
+            last_camera_x = camera_x;
+            last_camera_y = camera_y;
+        }
 
-        /* Redraw only dirty tiles from background (with camera offset) */
-        redraw_dirty_tiles(buffer, background, camera_x, camera_y);
+        /* Clear sprite's old position by redrawing background there */
+        if (last_player_x != player.x || last_player_y != player.y) {
+            draw_background_rect(buffer, last_player_x - camera_x, last_player_y - camera_y,
+                                player.w, player.h, camera_x, camera_y);
+        }
 
         /* Animate sprite only if moving */
         if (player.x != last_player_x || player.y != last_player_y) {
