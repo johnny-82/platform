@@ -208,15 +208,15 @@ void demo_with_background(void) {
         fp = fopen("ASSETS/BG.RAW", "rb");
         if (fp != NULL) {
             /* Read in 8KB chunks to avoid fread() limits on DOS */
-            int total_read = 0;
-            int chunk_size = 8192;  /* Read 8KB at a time */
+            long total_read = 0;      /* Use LONG (32-bit) to avoid overflow! */
+            int chunk_size = 8192;    /* Read 8KB at a time */
             int chunk_num = 0;
 
             while (total_read < 204800) {
-                int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
+                int to_read = (204800 - total_read) > chunk_size ? chunk_size : (int)(204800 - total_read);
                 int bytes_read = fread(background + total_read, 1, to_read, fp);
 
-                printf("[DEBUG] Chunk %d: requested %d, got %d bytes\n", chunk_num, to_read, bytes_read);
+                printf("[DEBUG] Chunk %d: requested %d, got %d bytes (total so far: %ld)\n", chunk_num, to_read, bytes_read, total_read + bytes_read);
 
                 if (bytes_read <= 0) {
                     printf("[DEBUG] fread returned %d, stopping loop\n", bytes_read);
@@ -226,7 +226,7 @@ void demo_with_background(void) {
                 chunk_num++;
             }
             fclose(fp);
-            printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %d bytes (read in %d chunks)\n", total_read, chunk_num);
+            printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %ld bytes (read in %d chunks)\n", total_read, chunk_num);
 
             /* Verify background data by checking a few key positions */
             if (total_read >= 204800) {
