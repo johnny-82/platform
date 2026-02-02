@@ -162,40 +162,104 @@ void demo_with_background(void) {
 
     /* Load background palette from file */
     memset(palette, 0, 768);
-    fp = fopen("assets/bg_pal.raw", "rb");
+    printf("[DEBUG] Attempting to load BG_PAL.RAW...\n");
+    fp = fopen("BG_PAL.RAW", "rb");
     if (fp != NULL) {
-        if (fread(palette, 1, 768, fp) == 768) {
-            palette_loaded = 1;
-            printf("[ASSET] Background palette loaded (256 colors)\n");
-        } else {
-            printf("[WARNING] Could not fully read palette file\n");
-        }
+        int pal_bytes = fread(palette, 1, 768, fp);
         fclose(fp);
+        if (pal_bytes == 768) {
+            palette_loaded = 1;
+            printf("[ASSET] Background palette loaded - %d bytes\n", pal_bytes);
+        } else {
+            printf("[WARNING] Palette read only %d bytes (expected 768)\n", pal_bytes);
+        }
     } else {
-        printf("[WARNING] Could not load assets/bg_pal.raw palette\n");
+        printf("[DEBUG] BG_PAL.RAW not found, trying assets/bg_pal.raw\n");
+        fp = fopen("assets/bg_pal.raw", "rb");
+        if (fp != NULL) {
+            int pal_bytes = fread(palette, 1, 768, fp);
+            fclose(fp);
+            if (pal_bytes == 768) {
+                palette_loaded = 1;
+                printf("[ASSET] Background palette loaded - %d bytes\n", pal_bytes);
+            } else {
+                printf("[WARNING] Palette read only %d bytes\n", pal_bytes);
+            }
+        } else {
+            printf("[WARNING] Could not load background palette\n");
+        }
     }
 
     /* Load background from file (1024x200 for scrolling) */
     background = malloc(1024 * 200);
     if (background != NULL) {
-        fp = fopen("assets/bg.raw", "rb");
+        printf("[DEBUG] Allocated 204800 bytes for background\n");
+        printf("[DEBUG] Attempting: ASSETS/BG.RAW (uppercase path)...\n");
+        fp = fopen("ASSETS/BG.RAW", "rb");
         if (fp != NULL) {
-            int bytes_read = fread(background, 1, 1024 * 200, fp);
+            /* Read in 8KB chunks to avoid fread() limits on DOS */
+            int total_read = 0;
+            int chunk_size = 8192;  /* Read 8KB at a time */
+            while (total_read < 204800) {
+                int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
+                int bytes_read = fread(background + total_read, 1, to_read, fp);
+                if (bytes_read <= 0) break;
+                total_read += bytes_read;
+            }
             fclose(fp);
-            printf("[ASSET] Background loaded - %d bytes (expected 204800)\n", bytes_read);
+            printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %d bytes (read in 8KB chunks)\n", total_read);
         } else {
-            printf("[ERROR] Could not load assets/bg.raw - trying assets/bg320.raw as fallback\n");
-            fp = fopen("assets/bg320.raw", "rb");
+            printf("[DEBUG] Failed. Attempting: ASSETS\\BG.RAW (backslash path)...\n");
+            fp = fopen("ASSETS\\BG.RAW", "rb");
             if (fp != NULL) {
-                fread(background, 1, 320 * 200, fp);
+                int total_read = 0;
+                int chunk_size = 8192;
+                while (total_read < 204800) {
+                    int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
+                    int bytes_read = fread(background + total_read, 1, to_read, fp);
+                    if (bytes_read <= 0) break;
+                    total_read += bytes_read;
+                }
                 fclose(fp);
-                printf("[ASSET] Loaded fallback bg320.raw\n");
+                printf("[ASSET] ✓ ASSETS\\BG.RAW loaded - %d bytes\n", total_read);
             } else {
-                printf("[ERROR] No background file found!\n");
-                free(background);
-                background = NULL;
+                printf("[DEBUG] Failed. Attempting: assets/bg.raw (lowercase)...\n");
+                fp = fopen("assets/bg.raw", "rb");
+                if (fp != NULL) {
+                    int total_read = 0;
+                    int chunk_size = 8192;
+                    while (total_read < 204800) {
+                        int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
+                        int bytes_read = fread(background + total_read, 1, to_read, fp);
+                        if (bytes_read <= 0) break;
+                        total_read += bytes_read;
+                    }
+                    fclose(fp);
+                    printf("[ASSET] ✓ assets/bg.raw loaded - %d bytes\n", total_read);
+                } else {
+                    printf("[ERROR] Could not open BG.RAW! Trying fallback BG320.RAW...\n");
+                    fp = fopen("ASSETS/BG320.RAW", "rb");
+                    if (fp != NULL) {
+                        int total_read = 0;
+                        int chunk_size = 8192;
+                        while (total_read < 64000) {
+                            int to_read = (64000 - total_read) > chunk_size ? chunk_size : (64000 - total_read);
+                            int bytes_read = fread(background + total_read, 1, to_read, fp);
+                            if (bytes_read <= 0) break;
+                            total_read += bytes_read;
+                        }
+                        fclose(fp);
+                        printf("[ASSET] ⚠ ASSETS/BG320.RAW loaded - %d bytes (fallback 320x200)\n", total_read);
+                    } else {
+                        printf("[ERROR] FATAL: No background file found!\n");
+                        free(background);
+                        background = NULL;
+                    }
+                }
             }
         }
+    } else {
+        printf("[ERROR] Could not allocate 204800 bytes for background!\n");
     }
 
     /* Apply palette to VGA if loaded */
