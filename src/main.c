@@ -210,14 +210,23 @@ void demo_with_background(void) {
             /* Read in 8KB chunks to avoid fread() limits on DOS */
             int total_read = 0;
             int chunk_size = 8192;  /* Read 8KB at a time */
+            int chunk_num = 0;
+
             while (total_read < 204800) {
                 int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
                 int bytes_read = fread(background + total_read, 1, to_read, fp);
-                if (bytes_read <= 0) break;
+
+                printf("[DEBUG] Chunk %d: requested %d, got %d bytes\n", chunk_num, to_read, bytes_read);
+
+                if (bytes_read <= 0) {
+                    printf("[DEBUG] fread returned %d, stopping loop\n", bytes_read);
+                    break;
+                }
                 total_read += bytes_read;
+                chunk_num++;
             }
             fclose(fp);
-            printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %d bytes (read in 8KB chunks)\n", total_read);
+            printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %d bytes (read in %d chunks)\n", total_read, chunk_num);
 
             /* Verify background data by checking a few key positions */
             if (total_read >= 204800) {
@@ -225,12 +234,17 @@ void demo_with_background(void) {
                 int mid_pixel = background[102400];  /* Middle (row 100) */
                 int last_pixel = background[204799];  /* Last byte */
                 printf("[VERIFY] First pixel=%d, Mid pixel=%d, Last pixel=%d\n", first_pixel, mid_pixel, last_pixel);
-                printf("[VERIFY] Data range looks reasonable (0-255)\n");
             } else {
                 printf("[ERROR] Incomplete background load: got %d, expected 204800\n", total_read);
+                printf("[ERROR] Check if file size is correct on disk\n");
+                if (total_read < 204800 && total_read > 0) {
+                    /* Pad with zeros if partial read */
+                    printf("[WARNING] Padding background with zeros...\n");
+                    memset(&background[total_read], 0, 204800 - total_read);
+                }
             }
         } else {
-            printf("[DEBUG] Failed. Attempting: ASSETS\\BG.RAW (backslash path)...\n");
+            printf("[DEBUG] ASSETS/BG.RAW not found. Attempting: ASSETS\\BG.RAW (backslash)...\n");
             fp = fopen("ASSETS\\BG.RAW", "rb");
             if (fp != NULL) {
                 int total_read = 0;
