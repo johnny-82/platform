@@ -54,14 +54,20 @@ void invalidate_rect(int x, int y, int w, int h) {
 
 /* Redraw only dirty tiles from background (with camera offset for scrolling) */
 void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, int cam_y) {
-    int tx, ty, x, y, w, h, src_idx, dst_idx, row;
+    int tx, ty, x, y, w, h, row;
+    long src_idx;
+    int dst_idx;
     int bg_width = 1024;  /* Background width (scrollable) */
+    static int call_count = 0;
+    int tiles_drawn = 0;
+    unsigned char far *src_ptr;
 
     if (buf == NULL || bg == NULL) return;
 
     for (ty = 0; ty < TILES_Y; ty++) {
         for (tx = 0; tx < TILES_X; tx++) {
             if (dirty_tiles[ty * TILES_X + tx]) {
+                tiles_drawn++;
                 x = tx * TILE_WIDTH;
                 y = ty * TILE_HEIGHT;
                 w = (x + TILE_WIDTH < 320) ? TILE_WIDTH : 320 - x;
@@ -69,15 +75,33 @@ void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, in
 
                 /* Copy tile from background to buffer, accounting for camera position */
                 for (row = 0; row < h; row++) {
-                    src_idx = (cam_y + y + row) * bg_width + (cam_x + x);  /* Source in large background */
+                    src_idx = (long)(cam_y + y + row) * bg_width + (cam_x + x);  /* Source in large background */
                     dst_idx = (y + row) * 320 + x;  /* Destination in screen buffer */
-                    /* Use specialized copy from far pointer to handle >64KB memory */
-                    copy_from_far(&buf[dst_idx], (unsigned char far *)&bg[src_idx], w);
+
+                    /* Calculate far pointer correctly for >64KB offsets */
+                    {
+                        unsigned long physical = ((unsigned long)FP_SEG(bg) << 4) + FP_OFF(bg) + src_idx;
+                        src_ptr = MK_FP(physical >> 4, physical & 0x0F);
+                    }
+
+                    /* Debug: verify source index is valid */
+                    if (tiles_drawn == 1 && ty == 0 && tx == 0 && row == 0) {
+                        int src_val = src_ptr[0];
+                        printf("[DEBUG COPY] Tile(0,0) row 0: src_idx=%ld, dst_idx=%d, value=%d\n",
+                               src_idx, dst_idx, src_val);
+                    }
+
+                    /* Copy using properly calculated far pointer */
+                    copy_from_far(&buf[dst_idx], src_ptr, w);
                 }
 
                 dirty_tiles[ty * TILES_X + tx] = 0;  /* Clear dirty flag */
             }
         }
+    }
+
+    if (call_count++ < 3) {
+        printf("[RENDER] Frame %d: redrew %d tiles (camera: %d,%d)\n", call_count, tiles_drawn, cam_x, cam_y);
     }
 }
 
@@ -228,12 +252,42 @@ void demo_with_background(void) {
             fclose(fp);
             printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %ld bytes (read in %d chunks)\n", total_read, chunk_num);
 
-            /* Verify background data by checking a few key positions */
+            /* Verify background data integrity at key positions */
+            printf("[VERIFY] Checking buffer contiguity...\n");
             if (total_read >= 204800) {
-                int first_pixel = background[0];
-                int mid_pixel = background[102400];  /* Middle (row 100) */
-                int last_pixel = background[204799];  /* Last byte */
-                printf("[VERIFY] First pixel=%d, Mid pixel=%d, Last pixel=%d\n", first_pixel, mid_pixel, last_pixel);
+                unsigned char far *bg_test;
+                int val0, val1024, val102400, val204799;
+                int expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799;
+
+                /* Read values from different positions */
+                bg_test = background;
+                val0 = bg_test[0];
+
+                bg_test = background + 1024;
+                val1024 = bg_test[0];
+
+                bg_test = background + 102400;
+                val102400 = bg_test[0];
+
+                bg_test = background + 204799;
+                val204799 = *bg_test;
+
+                /* Expected values for test_stripes.raw pattern */
+                expected_pos0 = 0;
+                expected_pos1024 = 1;
+                expected_pos102400 = 12;
+                expected_pos204799 = 24;
+
+                printf("[VERIFY] Pos 0: %3d | Pos 1024: %3d | Pos 102400: %3d | Pos 204799: %3d\n",
+                       val0, val1024, val102400, val204799);
+                printf("[EXPECTED] Pos 0: %3d | Pos 1024: %3d | Pos 102400: %3d | Pos 204799: %3d\n",
+                       expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799);
+
+                if (val0 == expected_pos0 && val102400 == expected_pos102400) {
+                    printf("[OK] Buffer appears contiguous and correctly loaded\n");
+                } else {
+                    printf("[ERROR] Buffer data mismatch - may be fragmented in memory!\n");
+                }
             } else {
                 printf("[ERROR] Incomplete background load: got %d, expected 204800\n", total_read);
                 printf("[ERROR] Check if file size is correct on disk\n");
@@ -356,8 +410,12 @@ void demo_with_background(void) {
     start_ticks = get_timer_ticks();
 
     /* Mark all tiles as dirty initially so they render on first frame */
-    memset(dirty_tiles, 1, TILES_X * TILES_Y);
-    printf("[DEBUG] Initialized %d dirty tiles for first frame redraw\n", TILES_X * TILES_Y);
+    for (i = 0; i < TILES_X * TILES_Y; i++) {
+        dirty_tiles[i] = 1;
+    }
+    printf("[DEBUG] Initialized dirty_tiles array (%d tiles)\n", TILES_X * TILES_Y);
+    printf("[DEBUG] dirty_tiles[0]=%d, dirty_tiles[%d]=%d (should both be 1)\n",
+           dirty_tiles[0], TILES_X * TILES_Y - 1, dirty_tiles[TILES_X * TILES_Y - 1]);
 
     /* Main game loop - render with keyboard input */
     for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
