@@ -565,28 +565,30 @@ void demo_with_background(void) {
     printf("Elapsed time: %.2f seconds\n", elapsed_seconds);
     printf("Average FPS: %.1f\n", fps);
 
-    /* Pause AFTER message so user can see it */
-    for (frame = 0; frame < 1000; frame++) {
-        if (buffer != NULL) {
-            memset(buffer, 32, 320 * 200);
-        }
-    }
-
     /* Cleanup: Free allocated memory */
     printf("[DEBUG] Freeing background buffer...\n");
     if (background != NULL) {
         free(background);
         printf("[DEBUG] Background freed successfully\n");
     }
-    printf("[DEBUG] Exiting demo_with_background\n");
+    printf("[DEBUG] Freeing sprite frames...\n");
     for (i = 0; i < 4; i++) {
         if (sprite_frames[i] != NULL) {
             free(sprite_frames[i]);
         }
     }
+    printf("[DEBUG] All memory freed\n");
 
     /* Restore keyboard handler */
+    printf("[DEBUG] Restoring keyboard handler...\n");
     cleanup_keyboard();
+    printf("[DEBUG] Keyboard restored\n");
+
+    /* Pause so user can see debug messages */
+    printf("\nPress any key to exit...\n");
+    getch();
+
+    printf("[DEBUG] Exiting demo_with_background\n");
 }
 
 int main(void) {
