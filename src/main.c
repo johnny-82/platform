@@ -150,6 +150,7 @@ void demo_with_background(void) {
     double elapsed_seconds, fps;
     unsigned char *background;
     unsigned char *sprite_frames[4];
+    unsigned char palette[768];  /* VGA palette: 256 colors * 3 bytes (RGB) */
     int sprite_width = 32, sprite_height = 32;
     int current_frame = 0;
     int animation_counter = 0;
@@ -157,7 +158,22 @@ void demo_with_background(void) {
     int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
     int camera_x = 0, camera_y = 0;  /* Camera position (top-left corner visible) */
     FILE *fp;
-    int i;
+    int i, palette_loaded = 0;
+
+    /* Load background palette from file */
+    memset(palette, 0, 768);
+    fp = fopen("assets/bg_pal.raw", "rb");
+    if (fp != NULL) {
+        if (fread(palette, 1, 768, fp) == 768) {
+            palette_loaded = 1;
+            printf("[ASSET] Background palette loaded (256 colors)\n");
+        } else {
+            printf("[WARNING] Could not fully read palette file\n");
+        }
+        fclose(fp);
+    } else {
+        printf("[WARNING] Could not load assets/bg_pal.raw palette\n");
+    }
 
     /* Load background from file (1024x200 for scrolling) */
     background = malloc(1024 * 200);
@@ -179,6 +195,13 @@ void demo_with_background(void) {
                 free(background);
                 background = NULL;
             }
+        }
+    }
+
+    /* Apply palette to VGA if loaded */
+    if (palette_loaded) {
+        for (i = 0; i < 256; i++) {
+            set_palette_entry(i, palette[i*3], palette[i*3+1], palette[i*3+2]);
         }
     }
 
