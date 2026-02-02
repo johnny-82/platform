@@ -224,6 +224,7 @@ void demo_with_background(void) {
     }
 
     /* Load background from file (1024x200 for scrolling) */
+    printf("[DEBUG] Allocating 204800 bytes for background...\n");
     background = (unsigned char far *)malloc(1024 * 200);
     if (background != NULL) {
         printf("[DEBUG] Allocated 204800 bytes for background (far ptr)\n");
@@ -264,25 +265,27 @@ void demo_with_background(void) {
             fclose(fp);
             printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %ld bytes (read in %d chunks)\n", total_read, chunk_num);
 
-            /* Verify background data integrity at key positions */
-            printf("[VERIFY] Checking buffer contiguity...\n");
+            /* Verify background data integrity at key positions using proper far pointer */
+            printf("[VERIFY] Checking buffer integrity...\n");
             if (total_read >= 204800) {
                 unsigned char far *bg_test;
                 int val0, val1024, val102400, val204799;
                 int expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799;
+                long test_offsets[4] = {0, 1024, 102400, 204799};
+                int test_values[4];
+                int i;
 
-                /* Read values from different positions */
-                bg_test = background;
-                val0 = bg_test[0];
+                /* Read values using PROPER far pointer arithmetic (same as loading) */
+                for (i = 0; i < 4; i++) {
+                    unsigned long physical = ((unsigned long)FP_SEG(background) << 4) + FP_OFF(background) + test_offsets[i];
+                    bg_test = MK_FP(physical >> 4, physical & 0x0F);
+                    test_values[i] = bg_test[0];
+                }
 
-                bg_test = background + 1024;
-                val1024 = bg_test[0];
-
-                bg_test = background + 102400;
-                val102400 = bg_test[0];
-
-                bg_test = background + 204799;
-                val204799 = *bg_test;
+                val0 = test_values[0];
+                val1024 = test_values[1];
+                val102400 = test_values[2];
+                val204799 = test_values[3];
 
                 /* Expected values for test_stripes.raw pattern */
                 expected_pos0 = 0;
@@ -296,9 +299,9 @@ void demo_with_background(void) {
                        expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799);
 
                 if (val0 == expected_pos0 && val102400 == expected_pos102400) {
-                    printf("[OK] Buffer appears contiguous and correctly loaded\n");
+                    printf("[OK] Buffer data is CORRECT!\n");
                 } else {
-                    printf("[ERROR] Buffer data mismatch - may be fragmented in memory!\n");
+                    printf("[ERROR] Buffer data mismatch\n");
                 }
             } else {
                 printf("[ERROR] Incomplete background load: got %d, expected 204800\n", total_read);
@@ -570,9 +573,12 @@ void demo_with_background(void) {
     }
 
     /* Cleanup: Free allocated memory */
+    printf("[DEBUG] Freeing background buffer...\n");
     if (background != NULL) {
         free(background);
+        printf("[DEBUG] Background freed successfully\n");
     }
+    printf("[DEBUG] Exiting demo_with_background\n");
     for (i = 0; i < 4; i++) {
         if (sprite_frames[i] != NULL) {
             free(sprite_frames[i]);
