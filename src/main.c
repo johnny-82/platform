@@ -236,11 +236,23 @@ void demo_with_background(void) {
             int chunk_size = 8192;    /* Read 8KB at a time */
             int chunk_num = 0;
 
+            printf("[DEBUG] Background far ptr: %04X:%04X\n", FP_SEG(background), FP_OFF(background));
+
             while (total_read < 204800) {
                 int to_read = (204800 - total_read) > chunk_size ? chunk_size : (int)(204800 - total_read);
-                int bytes_read = fread(background + total_read, 1, to_read, fp);
 
-                printf("[DEBUG] Chunk %d: requested %d, got %d bytes (total so far: %ld)\n", chunk_num, to_read, bytes_read, total_read + bytes_read);
+                /* Create proper far pointer for this chunk using segment arithmetic */
+                unsigned long physical = ((unsigned long)FP_SEG(background) << 4) + FP_OFF(background) + total_read;
+                unsigned char far *chunk_ptr = MK_FP(physical >> 4, physical & 0x0F);
+
+                int bytes_read = fread(chunk_ptr, 1, to_read, fp);
+
+                printf("[DEBUG] Chunk %d: requested %d, got %d bytes (total: %ld)\n", chunk_num, to_read, bytes_read, total_read + bytes_read);
+
+                /* Verify data was written to buffer */
+                if (bytes_read > 0 && chunk_num < 3) {
+                    printf("[DEBUG] Chunk %d first byte: %d\n", chunk_num, chunk_ptr[0]);
+                }
 
                 if (bytes_read <= 0) {
                     printf("[DEBUG] fread returned %d, stopping loop\n", bytes_read);
