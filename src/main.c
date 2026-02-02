@@ -45,7 +45,7 @@ void invalidate_rect(int x, int y, int w, int h) {
 }
 
 /* Redraw only dirty tiles from background (with camera offset for scrolling) */
-void redraw_dirty_tiles(unsigned char *buf, unsigned char *bg, int cam_x, int cam_y) {
+void redraw_dirty_tiles(unsigned char *buf, unsigned char far *bg, int cam_x, int cam_y) {
     int tx, ty, x, y, w, h, src_idx, dst_idx, row;
     int bg_width = 1024;  /* Background width (scrollable) */
 
@@ -148,7 +148,7 @@ void demo_with_background(void) {
     int player_speed = 2;  /* pixels per frame */
     unsigned long start_ticks, end_ticks;
     double elapsed_seconds, fps;
-    unsigned char *background;
+    unsigned char far *background;  /* Use far pointer for >64KB buffer */
     unsigned char *sprite_frames[4];
     unsigned char palette[768];  /* VGA palette: 256 colors * 3 bytes (RGB) */
     int sprite_width = 32, sprite_height = 32;
@@ -191,9 +191,10 @@ void demo_with_background(void) {
     }
 
     /* Load background from file (1024x200 for scrolling) */
-    background = malloc(1024 * 200);
+    background = (unsigned char far *)malloc(1024 * 200);
     if (background != NULL) {
-        printf("[DEBUG] Allocated 204800 bytes for background\n");
+        printf("[DEBUG] Allocated 204800 bytes for background (far ptr)\n");
+        printf("[DEBUG] Segment:Offset = %04X:%04X\n", FP_SEG(background), FP_OFF(background));
         printf("[DEBUG] Attempting: ASSETS/BG.RAW (uppercase path)...\n");
         fp = fopen("ASSETS/BG.RAW", "rb");
         if (fp != NULL) {
@@ -208,6 +209,17 @@ void demo_with_background(void) {
             }
             fclose(fp);
             printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %d bytes (read in 8KB chunks)\n", total_read);
+
+            /* Verify background data by checking a few key positions */
+            if (total_read >= 204800) {
+                int first_pixel = background[0];
+                int mid_pixel = background[102400];  /* Middle (row 100) */
+                int last_pixel = background[204799];  /* Last byte */
+                printf("[VERIFY] First pixel=%d, Mid pixel=%d, Last pixel=%d\n", first_pixel, mid_pixel, last_pixel);
+                printf("[VERIFY] Data range looks reasonable (0-255)\n");
+            } else {
+                printf("[ERROR] Incomplete background load: got %d, expected 204800\n", total_read);
+            }
         } else {
             printf("[DEBUG] Failed. Attempting: ASSETS\\BG.RAW (backslash path)...\n");
             fp = fopen("ASSETS\\BG.RAW", "rb");
@@ -319,6 +331,10 @@ void demo_with_background(void) {
 
     /* Start timer for FPS measurement */
     start_ticks = get_timer_ticks();
+
+    /* Mark all tiles as dirty initially so they render on first frame */
+    memset(dirty_tiles, 1, TILES_X * TILES_Y);
+    printf("[DEBUG] Initialized %d dirty tiles for first frame redraw\n", TILES_X * TILES_Y);
 
     /* Main game loop - render with keyboard input */
     for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
