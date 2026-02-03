@@ -398,17 +398,22 @@ void demo_with_background(void) {
             }
         }
 
-        /* Draw countdown timer in top-right corner */
-        if (game_timer > 0) {
-            /* Clear timer area first */
-            draw_filled_rect(280, 10, 35, 10, 0);  /* Black background */
-            /* Draw timer number in yellow */
-            draw_number(285, 12, game_timer, 14);
-            game_timer--;
-        }
-
         /* Copy entire screen using fast assembly (rep movsw) */
         flip_buffer();
+
+        /* Draw countdown timer directly to video memory (after flip, not scrolled) */
+        if (game_timer > 0) {
+            int old_buf = using_buffer;
+            using_buffer = 0;  /* Draw directly to video memory */
+
+            /* Clear timer area */
+            draw_filled_rect(280, 10, 35, 10, 0);
+            /* Draw timer number in yellow */
+            draw_number(285, 12, game_timer, 14);
+
+            using_buffer = old_buf;
+            game_timer--;
+        }
     }
 
     /* End timer and calculate FPS */
@@ -430,8 +435,6 @@ void demo_with_background(void) {
         }
     }
 
-    cleanup_keyboard();
-
     /* Return to text mode to display stats clearly */
     set_mode_text();
 
@@ -449,16 +452,16 @@ void demo_with_background(void) {
     printf("\n");
     printf("Press any key to exit...\n");
 
-    /* Wait for keypress using keyboard interrupt handler */
-    /* (getch() doesn't work well in graphics mode) */
+    /* Wait for keypress using keyboard interrupt handler (keep it active) */
     while (!is_key_pressed(KEY_ESC) &&
            !is_key_pressed(KEY_SPACE) &&
-           !is_key_pressed(KEY_ENTER)) {
-        /* Busy-wait for key - will exit on ESC, SPACE, or ENTER */
+           !is_key_pressed(KEY_ENTER) &&
+           !is_key_pressed(KEY_1)) {
+        /* Busy-wait for key - will exit on ESC, SPACE, ENTER, or 1 */
     }
 
-    /* Clear any pending key presses */
-    update_keyboard_timeouts();
+    /* Now cleanup keyboard after waiting for input */
+    cleanup_keyboard();
 }
 
 int main(void) {
