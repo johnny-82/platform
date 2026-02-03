@@ -310,13 +310,6 @@ void demo_with_background(void) {
         /* Check for ESC key to exit demo early */
         if (is_key_pressed(KEY_ESC)) break;
 
-        /* Check keyboard state (updated by INT 9 handler) */
-        /* Set timers if keys are pressed */
-        if (is_key_pressed(KEY_UP)) up_timer = key_display_duration;
-        if (is_key_pressed(KEY_DOWN)) down_timer = key_display_duration;
-        if (is_key_pressed(KEY_LEFT)) left_timer = key_display_duration;
-        if (is_key_pressed(KEY_RIGHT)) right_timer = key_display_duration;
-
         /* Store old position to detect movement */
         last_player_x = player.x;
         last_player_y = player.y;
@@ -381,20 +374,6 @@ void demo_with_background(void) {
             animation_counter = 0;
         }
 
-        /* Decrement timers */
-        if (up_timer > 0) up_timer--;
-        if (down_timer > 0) down_timer--;
-        if (left_timer > 0) left_timer--;
-        if (right_timer > 0) right_timer--;
-
-        /* Determine colors based on timers */
-        /* RED (4) = key pressed, GRAY (8) = key released */
-        /* RED is much more contrastable than green for color-blind users */
-        up_color = (up_timer > 0) ? 4 : 8;           /* Red if timer active, Gray otherwise */
-        down_color = (down_timer > 0) ? 4 : 8;
-        left_color = (left_timer > 0) ? 4 : 8;
-        right_color = (right_timer > 0) ? 4 : 8;
-
         /* Draw animated sprite to buffer (with transparency - skip magenta pixels) */
         /* Sprite is drawn at screen-relative coordinates (accounting for camera) */
         if (sprite_frames[current_frame] != NULL && buffer != NULL) {
@@ -419,17 +398,17 @@ void demo_with_background(void) {
             }
         }
 
-        /* Draw 4 boxes - color shows key state */
-        draw_filled_rect(45 - 15, 10, 30, 30, up_color);      /* UP box */
-        draw_filled_rect(45 - 15, 45, 30, 30, down_color);    /* DOWN box */
-        draw_filled_rect(10, 45, 30, 30, left_color);         /* LEFT box */
-        draw_filled_rect(80, 45, 30, 30, right_color);        /* RIGHT box */
+        /* Draw countdown timer in top-right corner */
+        if (game_timer > 0) {
+            /* Clear timer area first */
+            draw_filled_rect(280, 10, 35, 10, 0);  /* Black background */
+            /* Draw timer number in yellow */
+            draw_number(285, 12, game_timer, 14);
+            game_timer--;
+        }
 
         /* Copy entire screen using fast assembly (rep movsw) */
         flip_buffer();
-
-        /* Update timer display for next frame */
-        if (game_timer > 0) game_timer--;
     }
 
     /* End timer and calculate FPS */
