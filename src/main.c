@@ -304,11 +304,6 @@ void demo_with_background(void) {
 
     /* Main game loop - render with keyboard input */
     for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
-        /* Initialize dirty rectangle (will be updated with scroll region later) */
-        dirty_x1 = 320;
-        dirty_y1 = 200;
-        dirty_x2 = 0;
-        dirty_y2 = 0;
 
         /* Check for ESC key to exit demo early */
         if (is_key_pressed(KEY_ESC)) break;
@@ -354,50 +349,16 @@ void demo_with_background(void) {
                 /* Scrolled RIGHT: shift buffer left, draw right edge */
                 memmove(buffer, buffer + delta_x, (320 - delta_x) * 200);
                 draw_background_rect(buffer, 320 - delta_x, 0, delta_x, 200, camera_x, camera_y);
-                /* Mark right edge as dirty */
-                dirty_x1 = 320 - delta_x;
-                dirty_y1 = 0;
-                dirty_x2 = 320;
-                dirty_y2 = 200;
             } else if (delta_x < 0) {
                 /* Scrolled LEFT: shift buffer right, draw left edge */
                 delta_x = -delta_x;
                 memmove(buffer + delta_x, buffer, (320 - delta_x) * 200);
                 draw_background_rect(buffer, 0, 0, delta_x, 200, camera_x, camera_y);
-                /* Mark left edge as dirty */
-                dirty_x1 = 0;
-                dirty_y1 = 0;
-                dirty_x2 = delta_x;
-                dirty_y2 = 200;
             }
 
             last_camera_x = camera_x;
             last_camera_y = camera_y;
         }
-
-        /* Update dirty rect with sprite movement (converted to screen coordinates) */
-        if (last_player_x != player.x || last_player_y != player.y) {
-            int old_screen_x = last_player_x - camera_x;
-            int old_screen_y = last_player_y - camera_y;
-            int new_screen_x = player.x - camera_x;
-            int new_screen_y = player.y - camera_y;
-
-            if (old_screen_x < dirty_x1) dirty_x1 = old_screen_x;
-            if (old_screen_y < dirty_y1) dirty_y1 = old_screen_y;
-            if (old_screen_x + player.w > dirty_x2) dirty_x2 = old_screen_x + player.w;
-            if (old_screen_y + player.h > dirty_y2) dirty_y2 = old_screen_y + player.h;
-
-            if (new_screen_x < dirty_x1) dirty_x1 = new_screen_x;
-            if (new_screen_y < dirty_y1) dirty_y1 = new_screen_y;
-            if (new_screen_x + player.w > dirty_x2) dirty_x2 = new_screen_x + player.w;
-            if (new_screen_y + player.h > dirty_y2) dirty_y2 = new_screen_y + player.h;
-        }
-
-        /* Clamp dirty rect to screen bounds */
-        if (dirty_x1 < 0) dirty_x1 = 0;
-        if (dirty_y1 < 0) dirty_y1 = 0;
-        if (dirty_x2 > 320) dirty_x2 = 320;
-        if (dirty_y2 > 200) dirty_y2 = 200;
 
         /* Clear sprite's old position by redrawing background there */
         if (last_player_x != player.x || last_player_y != player.y) {
@@ -462,10 +423,8 @@ void demo_with_background(void) {
         draw_filled_rect(10, 45, 30, 30, left_color);         /* LEFT box */
         draw_filled_rect(80, 45, 30, 30, right_color);        /* RIGHT box */
 
-        /* Copy only dirty rectangle to video memory */
-        if (dirty_x1 < dirty_x2 && dirty_y1 < dirty_y2) {
-            flip_buffer_dirty(dirty_x1, dirty_y1, dirty_x2, dirty_y2);
-        }
+        /* Copy entire screen using fast assembly (rep movsw) */
+        flip_buffer();
     }
 
     /* End timer and calculate FPS */
