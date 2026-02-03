@@ -353,12 +353,13 @@ void demo_with_background(void) {
 
             last_camera_x = camera_x;
             last_camera_y = camera_y;
+        }
 
-            /* Draw timer AFTER buffer shift so it's not scrolled */
-            if (game_timer > 0) {
-                draw_filled_rect(280, 10, 35, 10, 0);  /* Clear area */
-                draw_number(285, 12, game_timer, 14);  /* Draw number */
-            }
+        /* Draw timer AFTER buffer shift so it's not scrolled */
+        /* Redraw background in timer area to keep it clean */
+        if (game_timer > 0) {
+            draw_background_rect(buffer, 280, 10, 35, 10, camera_x, camera_y);  /* Background */
+            draw_number(285, 12, game_timer, 14);  /* Draw number in yellow */
         }
 
         /* Clear sprite's old position by redrawing background there */
