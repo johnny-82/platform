@@ -454,9 +454,10 @@ void demo_with_background(void) {
         draw_filled_rect(10, 45, 30, 30, left_color);         /* LEFT box */
         draw_filled_rect(80, 45, 30, 30, right_color);        /* RIGHT box */
 
-        /* Copy only dirty rectangle to screen (player area only) */
-        /* Boxes are redrawn by tile manager, don't include them in dirty rect */
-        flip_buffer_dirty(dirty_x1, dirty_y1, dirty_x2, dirty_y2);
+        /* Copy entire screen to video memory */
+        /* Using full flip_buffer() with fast assembly instead of flip_buffer_dirty() */
+        /* because dirty rect coordinate conversion is complex */
+        flip_buffer();
     }
 
     /* End timer and calculate FPS */
