@@ -355,38 +355,11 @@ void demo_with_background(void) {
         if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
         /* RENDERING: Draw background behind sprite */
-        /* First frame: draw entire screen */
-        if (last_camera_x < 0) {
+        /* When camera moves, redraw ENTIRE screen (not just edge) */
+        /* because buffer needs to show new camera view completely */
+        if (last_camera_x < 0 || camera_x != last_camera_x || camera_y != last_camera_y) {
+            /* First frame OR camera moved: redraw entire background */
             draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
-            /* Mark entire screen as dirty for first frame */
-            dirty_x1 = 0;
-            dirty_y1 = 0;
-            dirty_x2 = 320;
-            dirty_y2 = 200;
-            last_camera_x = camera_x;
-            last_camera_y = camera_y;
-        } else if (camera_x != last_camera_x || camera_y != last_camera_y) {
-            /* Camera moved: draw the new strips revealed by scrolling */
-            if (camera_x > last_camera_x) {
-                /* Scrolled RIGHT - redraw right edge */
-                int scroll_amount = camera_x - last_camera_x;
-                int scroll_x = 320 - scroll_amount;
-                draw_background_rect(buffer, scroll_x, 0, scroll_amount, 200, camera_x, camera_y);
-                /* Add scrolled region to dirty rectangle */
-                if (scroll_x < dirty_x1) dirty_x1 = scroll_x;
-                if (0 < dirty_y1) dirty_y1 = 0;
-                if (320 > dirty_x2) dirty_x2 = 320;
-                if (200 > dirty_y2) dirty_y2 = 200;
-            } else if (camera_x < last_camera_x) {
-                /* Scrolled LEFT - redraw left edge */
-                int scroll_amount = last_camera_x - camera_x;
-                draw_background_rect(buffer, 0, 0, scroll_amount, 200, camera_x, camera_y);
-                /* Add scrolled region to dirty rectangle */
-                if (0 < dirty_x1) dirty_x1 = 0;
-                if (0 < dirty_y1) dirty_y1 = 0;
-                if (scroll_amount > dirty_x2) dirty_x2 = scroll_amount;
-                if (200 > dirty_y2) dirty_y2 = 200;
-            }
             last_camera_x = camera_x;
             last_camera_y = camera_y;
         }
