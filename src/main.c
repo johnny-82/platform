@@ -428,14 +428,8 @@ void demo_with_background(void) {
         /* Copy entire screen using fast assembly (rep movsw) */
         flip_buffer();
 
-        /* Draw timer directly to video memory (not in buffer) so it doesn't scroll */
+        /* Update timer display for next frame */
         if (game_timer > 0) game_timer--;
-        /* Temporarily disable buffer to draw directly to video memory */
-        old_using_buffer = using_buffer;
-        using_buffer = 0;
-        draw_filled_rect(270, 5, 50, 15, 0);  /* Black background on video */
-        draw_number(280, 10, game_timer, 15);  /* Draw timer in white on video */
-        using_buffer = old_using_buffer;
     }
 
     /* End timer and calculate FPS */
@@ -459,13 +453,38 @@ void demo_with_background(void) {
 
     cleanup_keyboard();
 
-    /* Print performance stats */
-    printf("\n========== PERFORMANCE STATS ==========\n");
-    printf("Frames rendered: %u\n", frame);
-    printf("Elapsed time: %.2f seconds\n", elapsed_seconds);
-    printf("Average FPS: %.1f\n", fps);
-    printf("=======================================\n\n");
-    printf("Press any key to exit...\n");
+    /* Display performance stats on screen before exiting */
+    printf("Displaying performance stats...\n");
+
+    /* Clear screen to show stats */
+    clear_buffer(0);
+
+    /* Draw stats text on buffer */
+    draw_filled_rect(40, 40, 240, 120, 0);  /* Black background box */
+
+    /* Draw border */
+    for (i = 0; i < 240; i++) {
+        put_pixel(40 + i, 40, 15);
+        put_pixel(40 + i, 159, 15);
+    }
+    for (i = 0; i < 120; i++) {
+        put_pixel(40, 40 + i, 15);
+        put_pixel(279, 40 + i, 15);
+    }
+
+    /* Draw stats text */
+    draw_text(50, 50, "PERFORMANCE STATS", 15);
+    draw_text(50, 70, "FRAMES:     ", 14);
+    draw_number(130, 70, frame, 14);
+    draw_text(50, 85, "FPS:        ", 14);
+    draw_number(130, 85, (int)fps, 14);
+    draw_text(50, 100, "TIME:       ", 14);
+    draw_number(130, 100, (int)elapsed_seconds, 14);
+    draw_text(50, 140, "PRESS ANY KEY", 15);
+
+    /* Flip to show stats */
+    flip_buffer();
+    printf("Stats displayed. Press any key...\n");
     getch();
 }
 
