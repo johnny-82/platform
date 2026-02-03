@@ -27,11 +27,28 @@ unsigned char far *bg_chunks[BG_CHUNK_COUNT];
 
 unsigned char dirty_tiles[TILES_X * TILES_Y];  /* Dirty tile flags */
 
-/* Copy from far pointer to near pointer (handles >64KB memory) */
-void copy_from_far(unsigned char *dst, unsigned char far *src, int count) {
-    int i;
-    for (i = 0; i < count; i++) {
-        dst[i] = src[i];
+/* Copy bytes from chunked background buffer, handling chunk boundaries */
+void copy_scanline_from_bg(unsigned char *dst, long src_offset, int count) {
+    int i, j, bytes_to_copy;
+    int chunk_num, chunk_offset, bytes_left_in_chunk;
+    unsigned char far *chunk_ptr;
+    long offset_remaining = src_offset;
+
+    for (i = 0; i < count; ) {
+        chunk_num = offset_remaining / BG_CHUNK_SIZE;
+        chunk_offset = offset_remaining % BG_CHUNK_SIZE;
+        bytes_left_in_chunk = BG_CHUNK_SIZE - chunk_offset;
+        bytes_to_copy = (count - i > bytes_left_in_chunk) ? bytes_left_in_chunk : (count - i);
+
+        chunk_ptr = bg_chunks[chunk_num] + chunk_offset;
+
+        /* Copy bytes from this chunk */
+        for (j = 0; j < bytes_to_copy; j++) {
+            dst[i + j] = chunk_ptr[j];
+        }
+
+        i += bytes_to_copy;
+        offset_remaining += bytes_to_copy;
     }
 }
 
@@ -70,10 +87,9 @@ void invalidate_rect(int x, int y, int w, int h) {
 
 /* Draw background rect (for clearing sprite trails and scrolling) */
 void draw_background_rect(unsigned char *buf, int screen_x, int screen_y, int w, int h, int cam_x, int cam_y) {
-    int x, y, row;
+    int row;
     long src_idx;
-    int dst_idx, copy_w;
-    unsigned char far *src_ptr;
+    int y, dst_idx;
     int bg_width = 1024;
 
     if (buf == NULL) return;
@@ -87,15 +103,12 @@ void draw_background_rect(unsigned char *buf, int screen_x, int screen_y, int w,
 
     for (row = 0; row < h; row++) {
         y = screen_y + row;
-        /* Get world coordinates */
+        /* Calculate source offset in background (1024x200) */
         src_idx = (long)(cam_y + y) * bg_width + (cam_x + screen_x);
         dst_idx = y * 320 + screen_x;
 
-        src_ptr = get_bg_ptr(src_idx);
-        if (src_ptr == NULL) continue;
-
-        copy_w = w;
-        copy_from_far(&buf[dst_idx], src_ptr, copy_w);
+        /* Copy scanline from background buffer, handling chunk boundaries safely */
+        copy_scanline_from_bg(&buf[dst_idx], src_idx, w);
     }
 }
 
