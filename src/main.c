@@ -352,11 +352,26 @@ void demo_with_background(void) {
         if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
         /* RENDERING: Draw background behind sprite */
-        /* When camera moves, redraw ENTIRE screen (not just edge) */
-        /* because buffer needs to show new camera view completely */
-        if (last_camera_x < 0 || camera_x != last_camera_x || camera_y != last_camera_y) {
-            /* First frame OR camera moved: redraw entire background */
+        if (last_camera_x < 0) {
+            /* First frame: draw entire screen */
             draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
+            last_camera_x = camera_x;
+            last_camera_y = camera_y;
+        } else if (camera_x != last_camera_x || camera_y != last_camera_y) {
+            /* Camera moved: shift buffer and draw only the exposed edge */
+            int delta_x = camera_x - last_camera_x;
+
+            if (delta_x > 0) {
+                /* Scrolled RIGHT: shift buffer left, draw right edge */
+                memmove(buffer, buffer + delta_x, (320 - delta_x) * 200);
+                draw_background_rect(buffer, 320 - delta_x, 0, delta_x, 200, camera_x, camera_y);
+            } else if (delta_x < 0) {
+                /* Scrolled LEFT: shift buffer right, draw left edge */
+                delta_x = -delta_x;
+                memmove(buffer + delta_x, buffer, (320 - delta_x) * 200);
+                draw_background_rect(buffer, 0, 0, delta_x, 200, camera_x, camera_y);
+            }
+
             last_camera_x = camera_x;
             last_camera_y = camera_y;
         }
