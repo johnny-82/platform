@@ -359,8 +359,8 @@ void demo_with_background(void) {
         /* Redraw background in timer area to keep it clean */
         if (game_timer > 0) {
             draw_background_rect(buffer, 280, 10, 35, 10, camera_x, camera_y);  /* Background */
-            draw_number(285, 13, game_timer, 0);   /* Shadow: black, 1 pixel down */
-            draw_number(285, 12, game_timer, 15);  /* Text: white on top */
+            draw_number(285, 13, game_timer, 255);  /* Shadow: true black (color 255), 1 pixel down */
+            draw_number(285, 12, game_timer, 15);   /* Text: white (color 15) on top */
         }
 
         /* Clear sprite's old position by redrawing background there */
