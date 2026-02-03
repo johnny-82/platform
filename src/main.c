@@ -29,26 +29,23 @@ unsigned char dirty_tiles[TILES_X * TILES_Y];  /* Dirty tile flags */
 
 /* Copy bytes from chunked background buffer, handling chunk boundaries */
 void copy_scanline_from_bg(unsigned char *dst, long src_offset, int count) {
-    int i, j, bytes_to_copy;
-    int chunk_num, chunk_offset, bytes_left_in_chunk;
+    int i;
+    int chunk_num, chunk_offset, bytes_left_in_chunk, bytes_to_copy;
     unsigned char far *chunk_ptr;
-    long offset_remaining = src_offset;
 
-    for (i = 0; i < count; ) {
-        chunk_num = offset_remaining / BG_CHUNK_SIZE;
-        chunk_offset = offset_remaining % BG_CHUNK_SIZE;
+    i = 0;
+    while (i < count) {
+        chunk_num = (src_offset + i) / BG_CHUNK_SIZE;
+        chunk_offset = (src_offset + i) % BG_CHUNK_SIZE;
         bytes_left_in_chunk = BG_CHUNK_SIZE - chunk_offset;
         bytes_to_copy = (count - i > bytes_left_in_chunk) ? bytes_left_in_chunk : (count - i);
 
         chunk_ptr = bg_chunks[chunk_num] + chunk_offset;
 
-        /* Copy bytes from this chunk */
-        for (j = 0; j < bytes_to_copy; j++) {
-            dst[i + j] = chunk_ptr[j];
-        }
+        /* Use memcpy for speed when copying from chunked far buffer */
+        memcpy(&dst[i], chunk_ptr, bytes_to_copy);
 
         i += bytes_to_copy;
-        offset_remaining += bytes_to_copy;
     }
 }
 
