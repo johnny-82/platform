@@ -485,7 +485,17 @@ void demo_with_background(void) {
     /* Flip to show stats */
     flip_buffer();
     printf("Stats displayed. Press any key...\n");
-    getch();
+
+    /* Wait for keypress using keyboard interrupt handler */
+    /* (getch() doesn't work well in graphics mode) */
+    while (!is_key_pressed(KEY_ESC) &&
+           !is_key_pressed(KEY_SPACE) &&
+           !is_key_pressed(KEY_ENTER)) {
+        /* Busy-wait for key - will exit on ESC, SPACE, or ENTER */
+    }
+
+    /* Clear any pending key presses */
+    update_keyboard_timeouts();
 }
 
 int main(void) {
