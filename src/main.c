@@ -305,6 +305,7 @@ void demo_with_background(void) {
 
     /* Main game loop - render with keyboard input */
     for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
+        int old_using_buffer;
 
         /* Check for ESC key to exit demo early */
         if (is_key_pressed(KEY_ESC)) break;
@@ -424,14 +425,17 @@ void demo_with_background(void) {
         draw_filled_rect(10, 45, 30, 30, left_color);         /* LEFT box */
         draw_filled_rect(80, 45, 30, 30, right_color);        /* RIGHT box */
 
-        /* Decrement and draw timer */
-        if (game_timer > 0) game_timer--;
-        /* Clear timer area with black background to prevent scrolling artifact */
-        draw_filled_rect(270, 5, 50, 15, 0);  /* Black background */
-        draw_number(280, 10, game_timer, 15);  /* Draw in white (color 15) */
-
         /* Copy entire screen using fast assembly (rep movsw) */
         flip_buffer();
+
+        /* Draw timer directly to video memory (not in buffer) so it doesn't scroll */
+        if (game_timer > 0) game_timer--;
+        /* Temporarily disable buffer to draw directly to video memory */
+        old_using_buffer = using_buffer;
+        using_buffer = 0;
+        draw_filled_rect(270, 5, 50, 15, 0);  /* Black background on video */
+        draw_number(280, 10, game_timer, 15);  /* Draw timer in white on video */
+        using_buffer = old_using_buffer;
     }
 
     /* End timer and calculate FPS */
@@ -454,6 +458,13 @@ void demo_with_background(void) {
     }
 
     cleanup_keyboard();
+
+    /* Print performance stats */
+    printf("\n========== PERFORMANCE STATS ==========\n");
+    printf("Frames rendered: %u\n", frame);
+    printf("Elapsed time: %.2f seconds\n", elapsed_seconds);
+    printf("Average FPS: %.1f\n", fps);
+    printf("=======================================\n\n");
     printf("Press any key to exit...\n");
     getch();
 }
