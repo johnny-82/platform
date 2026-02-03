@@ -426,6 +426,8 @@ void demo_with_background(void) {
 
         /* Decrement and draw timer */
         if (game_timer > 0) game_timer--;
+        /* Clear timer area with black background to prevent scrolling artifact */
+        draw_filled_rect(270, 5, 50, 15, 0);  /* Black background */
         draw_number(280, 10, game_timer, 15);  /* Draw in white (color 15) */
 
         /* Copy entire screen using fast assembly (rep movsw) */
