@@ -27,14 +27,6 @@ unsigned char far *bg_chunks[BG_CHUNK_COUNT];
 
 unsigned char dirty_tiles[TILES_X * TILES_Y];  /* Dirty tile flags */
 
-/* Copy from far pointer to near pointer (handles >64KB memory) */
-void copy_from_far(unsigned char *dst, unsigned char far *src, int count) {
-    int i;
-    for (i = 0; i < count; i++) {
-        dst[i] = src[i];
-    }
-}
-
 /* Get far pointer to byte in background buffer (chunked allocation) */
 unsigned char far * get_bg_ptr(long offset) {
     int chunk_num = offset / BG_CHUNK_SIZE;
@@ -115,49 +107,6 @@ void print_executable_time(void) {
     printf("(Build info disabled for Open Watcom)\n");
 }
 
-/* Draw timing bars INTO buffer (before flip) */
-void draw_timing_bars(unsigned char *buf, unsigned long m, unsigned long d, unsigned long f) {
-    int x, y, bar_height;
-    int bar_base = 195;  /* Bottom of bars */
-    int bar_width = 12;
-    int bar_x1 = 274, bar_x2 = 290, bar_x3 = 306;
-
-    if (buf == NULL) return;
-
-    /* Bar 1: Memset - White (255) */
-    bar_height = (m > 300) ? 25 : (m / 10);
-    if (bar_height > 40) bar_height = 40;
-    for (y = bar_base - bar_height; y < bar_base; y++) {
-        for (x = bar_x1; x < bar_x1 + bar_width && x < 320; x++) {
-            if (y >= 0 && y < 200) {
-                buf[y * 320 + x] = 255;  /* White */
-            }
-        }
-    }
-
-    /* Bar 2: Draw - Red (4) */
-    bar_height = (d > 300) ? 25 : (d / 10);
-    if (bar_height > 40) bar_height = 40;
-    for (y = bar_base - bar_height; y < bar_base; y++) {
-        for (x = bar_x2; x < bar_x2 + bar_width && x < 320; x++) {
-            if (y >= 0 && y < 200) {
-                buf[y * 320 + x] = 4;  /* Red */
-            }
-        }
-    }
-
-    /* Bar 3: Flip - Yellow (14) */
-    bar_height = (f > 1500) ? 25 : (f / 50);
-    if (bar_height > 40) bar_height = 40;
-    for (y = bar_base - bar_height; y < bar_base; y++) {
-        for (x = bar_x3; x < bar_x3 + bar_width && x < 320; x++) {
-            if (y >= 0 && y < 200) {
-                buf[y * 320 + x] = 14;  /* Yellow */
-            }
-        }
-    }
-}
-
 /* Demo with background and animated sprite */
 void demo_with_background(void) {
     unsigned int frame;  /* FIXED: Use unsigned int for frame counter (frame goes up to 50000) */
@@ -190,135 +139,55 @@ void demo_with_background(void) {
 
     /* Load background palette from file */
     memset(palette, 0, 768);
-    printf("[DEBUG] Attempting to load BG_PAL.RAW...\n");
     fp = fopen("BG_PAL.RAW", "rb");
     if (fp != NULL) {
         int pal_bytes = fread(palette, 1, 768, fp);
         fclose(fp);
         if (pal_bytes == 768) {
             palette_loaded = 1;
-            printf("[ASSET] Background palette loaded - %d bytes\n", pal_bytes);
-        } else {
-            printf("[WARNING] Palette read only %d bytes (expected 768)\n", pal_bytes);
+            printf("[OK] Palette loaded\n");
         }
     } else {
-        printf("[DEBUG] BG_PAL.RAW not found, trying assets/bg_pal.raw\n");
         fp = fopen("assets/bg_pal.raw", "rb");
         if (fp != NULL) {
             int pal_bytes = fread(palette, 1, 768, fp);
             fclose(fp);
-            if (pal_bytes == 768) {
-                palette_loaded = 1;
-                printf("[ASSET] Background palette loaded - %d bytes\n", pal_bytes);
-            } else {
-                printf("[WARNING] Palette read only %d bytes\n", pal_bytes);
-            }
-        } else {
-            printf("[WARNING] Could not load background palette\n");
+            palette_loaded = (pal_bytes == 768);
         }
     }
 
     /* Load background from file (1024x200 for scrolling) */
     /* Use chunked allocation (25 x 8192 bytes) instead of single large malloc */
-    printf("[DEBUG] Allocating %d chunks of %d bytes for background...\n", BG_CHUNK_COUNT, BG_CHUNK_SIZE);
     for (i = 0; i < BG_CHUNK_COUNT; i++) {
         bg_chunks[i] = (unsigned char far *)malloc(BG_CHUNK_SIZE);
         if (bg_chunks[i] == NULL) {
-            printf("[ERROR] Could not allocate chunk %d\n", i);
+            printf("[ERROR] Could not allocate background chunk %d\n", i);
             break;
         }
     }
-    printf("[DEBUG] Background chunks allocated\n");
     background = bg_chunks[0];  /* For compatibility, point to first chunk */
 
     if (background != NULL) {
-        printf("[DEBUG] Allocated 204800 bytes for background (far ptr)\n");
-        printf("[DEBUG] Segment:Offset = %04X:%04X\n", FP_SEG(background), FP_OFF(background));
-        printf("[DEBUG] Attempting: ASSETS/BG.RAW (uppercase path)...\n");
         fp = fopen("ASSETS/BG.RAW", "rb");
         if (fp != NULL) {
             /* Read in 8KB chunks to avoid fread() limits on DOS */
-            long total_read = 0;      /* Use LONG (32-bit) to avoid overflow! */
-            int chunk_size = 8192;    /* Read 8KB at a time */
-            int chunk_num = 0;
+            long total_read = 0;
+            int chunk_size = 8192;
             int to_read;
             unsigned char far *chunk_ptr;
             int bytes_read;
 
-            printf("[DEBUG] Background far ptr: %04X:%04X\n", FP_SEG(background), FP_OFF(background));
-
             while (total_read < 204800) {
                 to_read = (204800 - total_read) > chunk_size ? chunk_size : (int)(204800 - total_read);
-
-                /* Get pointer to current position in chunked buffer */
                 chunk_ptr = get_bg_ptr(total_read);
-                if (chunk_ptr == NULL) {
-                    printf("[ERROR] Buffer chunk pointer is NULL at offset %ld\n", total_read);
-                    break;
-                }
-
+                if (chunk_ptr == NULL) break;
                 bytes_read = fread(chunk_ptr, 1, to_read, fp);
-
-                printf("[DEBUG] Chunk %d: requested %d, got %d bytes (total: %ld)\n", chunk_num, to_read, bytes_read, total_read + bytes_read);
-
-                if (bytes_read <= 0) {
-                    printf("[DEBUG] fread returned %d, stopping loop\n", bytes_read);
-                    break;
-                }
+                if (bytes_read <= 0) break;
                 total_read += bytes_read;
-                chunk_num++;
             }
             fclose(fp);
-            printf("[ASSET] ✓ ASSETS/BG.RAW loaded - %ld bytes (read in %d chunks)\n", total_read, chunk_num);
-
-            /* Verify background data integrity at key positions */
-            printf("[VERIFY] Checking buffer integrity...\n");
-            if (total_read >= 204800) {
-                unsigned char far *bg_test;
-                int val0, val1024, val102400, val204799;
-                int expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799;
-                long test_offsets[4] = {0, 1024, 102400, 204799};
-                int test_values[4];
-                int j;
-
-                /* Read values using chunked buffer access */
-                for (j = 0; j < 4; j++) {
-                    bg_test = get_bg_ptr(test_offsets[j]);
-                    test_values[j] = (bg_test != NULL) ? bg_test[0] : -1;
-                }
-
-                val0 = test_values[0];
-                val1024 = test_values[1];
-                val102400 = test_values[2];
-                val204799 = test_values[3];
-
-                /* Expected values for test_stripes.raw pattern */
-                expected_pos0 = 0;
-                expected_pos1024 = 1;
-                expected_pos102400 = 12;
-                expected_pos204799 = 24;
-
-                printf("[VERIFY] Pos 0: %3d | Pos 1024: %3d | Pos 102400: %3d | Pos 204799: %3d\n",
-                       val0, val1024, val102400, val204799);
-                printf("[EXPECTED] Pos 0: %3d | Pos 1024: %3d | Pos 102400: %3d | Pos 204799: %3d\n",
-                       expected_pos0, expected_pos1024, expected_pos102400, expected_pos204799);
-
-                if (val0 == expected_pos0 && val102400 == expected_pos102400) {
-                    printf("[OK] Buffer data is CORRECT!\n");
-                } else {
-                    printf("[ERROR] Buffer data mismatch\n");
-                }
-            } else {
-                printf("[ERROR] Incomplete background load: got %d, expected 204800\n", total_read);
-                printf("[ERROR] Check if file size is correct on disk\n");
-                if (total_read < 204800 && total_read > 0) {
-                    /* Pad with zeros if partial read */
-                    printf("[WARNING] Padding background with zeros...\n");
-                    memset(&background[total_read], 0, 204800 - total_read);
-                }
-            }
+            printf("[OK] Background loaded: %ld bytes\n", total_read);
         } else {
-            printf("[DEBUG] ASSETS/BG.RAW not found. Attempting: ASSETS\\BG.RAW (backslash)...\n");
             fp = fopen("ASSETS\\BG.RAW", "rb");
             if (fp != NULL) {
                 int total_read = 0;
@@ -330,9 +199,7 @@ void demo_with_background(void) {
                     total_read += bytes_read;
                 }
                 fclose(fp);
-                printf("[ASSET] ✓ ASSETS\\BG.RAW loaded - %d bytes\n", total_read);
             } else {
-                printf("[DEBUG] Failed. Attempting: assets/bg.raw (lowercase)...\n");
                 fp = fopen("assets/bg.raw", "rb");
                 if (fp != NULL) {
                     int total_read = 0;
@@ -344,9 +211,7 @@ void demo_with_background(void) {
                         total_read += bytes_read;
                     }
                     fclose(fp);
-                    printf("[ASSET] ✓ assets/bg.raw loaded - %d bytes\n", total_read);
                 } else {
-                    printf("[ERROR] Could not open BG.RAW! Trying fallback BG320.RAW...\n");
                     fp = fopen("ASSETS/BG320.RAW", "rb");
                     if (fp != NULL) {
                         int total_read = 0;
@@ -358,10 +223,9 @@ void demo_with_background(void) {
                             total_read += bytes_read;
                         }
                         fclose(fp);
-                        printf("[ASSET] ⚠ ASSETS/BG320.RAW loaded - %d bytes (fallback 320x200)\n", total_read);
+                        printf("[FALLBACK] Using BG320.RAW (320x200)\n");
                     } else {
-                        printf("[ERROR] FATAL: No background file found!\n");
-                        free(background);
+                        printf("[ERROR] No background file found!\n");
                         background = NULL;
                     }
                 }
@@ -406,36 +270,19 @@ void demo_with_background(void) {
     last_player_x = player.x;
     last_player_y = player.y;
 
-    printf("[1] Starting demo_with_background\n");
-    printf("FINAL SOLUTION: FAST INT 9 handler WITHOUT BIOS chaining\n");
-    printf("Rendering with optimized keyboard interrupt handler\n");
-    printf("Handler reads scancode + updates state ONLY (no BIOS overhead)\n");
-    printf("Red box (280,10) = Timeout released a stuck key\n");
-    printf("Timeout counter bar (bottom-left) = timeout_call_count value\n");
-    printf("[2] About to call getch()...\n");
-    printf("Press any key to start...\n");
+    printf("Starting demo with background scrolling...\n");
+    printf("Press ESC to exit, arrow keys to move\n");
     getch();
-    printf("[3] After getch(), about to install keyboard\n");
 
-    /* Install FAST keyboard handler (no BIOS chaining, just direct EOI) */
-    printf("Installing fast INT 9 handler...\n");
+    /* Install keyboard handler */
     init_keyboard();
-    printf("Keyboard handler installed!\n");
-
-    /* ENABLE double buffer - render to RAM buffer */
     using_buffer = 1;
-    printf("[4] Buffer enabled - testing keyboard input\n");
-
-    /* Start timer for FPS measurement */
     start_ticks = get_timer_ticks();
 
-    /* Mark all tiles as dirty initially so they render on first frame */
+    /* Mark all tiles as dirty initially for first-frame rendering */
     for (i = 0; i < TILES_X * TILES_Y; i++) {
         dirty_tiles[i] = 1;
     }
-    printf("[DEBUG] Initialized dirty_tiles array (%d tiles)\n", TILES_X * TILES_Y);
-    printf("[DEBUG] dirty_tiles[0]=%d, dirty_tiles[%d]=%d (should both be 1)\n",
-           dirty_tiles[0], TILES_X * TILES_Y - 1, dirty_tiles[TILES_X * TILES_Y - 1]);
 
     /* Main game loop - render with keyboard input */
     for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
@@ -577,94 +424,41 @@ void demo_with_background(void) {
 
     /* End timer and calculate FPS */
     end_ticks = get_timer_ticks();
-
-    /* Convert BIOS ticks (18.2 Hz) to seconds */
-    /* Each tick = 1/18.2 seconds */
     elapsed_seconds = (double)(end_ticks - start_ticks) / 18.2;
-
-    /* Calculate FPS based on actual frames rendered */
     fps = (elapsed_seconds > 0) ? (double)frame / elapsed_seconds : 0;
 
-    printf("[7] Loop completed successfully\n");
-    printf("Frames rendered: %u\n", frame);
-    printf("Elapsed time: %.2f seconds\n", elapsed_seconds);
-    printf("Average FPS: %.1f\n", fps);
+    printf("Frames: %u | Time: %.2f sec | FPS: %.1f\n", frame, elapsed_seconds, fps);
 
-    /* Cleanup: Free allocated memory */
-    printf("[DEBUG] Freeing background chunks...\n");
+    /* Cleanup */
     for (i = 0; i < BG_CHUNK_COUNT; i++) {
         if (bg_chunks[i] != NULL) {
             free(bg_chunks[i]);
         }
     }
-    printf("[DEBUG] Background chunks freed\n");
-    printf("[DEBUG] Freeing sprite frames...\n");
     for (i = 0; i < 4; i++) {
         if (sprite_frames[i] != NULL) {
             free(sprite_frames[i]);
         }
     }
-    printf("[DEBUG] All memory freed\n");
 
-    /* Restore keyboard handler */
-    printf("[DEBUG] Restoring keyboard handler...\n");
     cleanup_keyboard();
-    printf("[DEBUG] Keyboard restored\n");
-
-    /* Pause so user can see debug messages */
-    printf("\nPress any key to exit...\n");
+    printf("Press any key to exit...\n");
     getch();
-
-    printf("[DEBUG] Exiting demo_with_background\n");
 }
 
 int main(void) {
-    printf("DOS Platformer Engine - Phase 3\n");
-    printf("================================\n");
-    printf("\n");
-    printf("Background + Animated Sprite with Dirty Rectangles\n");
-    printf("\n");
-
-    /* Debug: show executable build time and file info */
-    print_executable_time();
-    printf("\n");
-    printf("Asset files should be in: C:\\PLATFORM\\ASSETS\\\n");
-    printf("Looking for: BG320.RAW, SPR1.RAW, SPR2.RAW, SPR3.RAW, SPR4.RAW\n");
-    printf("\n");
-    printf("About to enter Mode 13h graphics...\n");
-    printf("If screen goes black, try ESC to exit\n");
-    printf("\n");
-    printf("Press any key to start...\n");
+    printf("DOS Platformer Engine - Scrolling Demo\n");
+    printf("Background: 1024x200 | Sprite: 32x32\n");
+    printf("Assets: BG.RAW, SPR1-4.RAW, BG_PAL.RAW\n\n");
 
     getch();
 
-    /* Enter graphics mode */
-    printf("Setting video mode 13h...\n");
     set_mode_13h();
-    printf("Mode 13h set.\n");
-
-    /* Initialize buffer (for clean rendering) */
-    printf("Initializing buffer...\n");
     init_buffer();
-    printf("Buffer initialized.\n");
-
-    /* Run demo */
-    printf("Starting demo...\n");
     demo_with_background();
-
-    printf("[MAIN] Returned from demo_with_background\n");
-
-    /* Cleanup */
-    printf("[MAIN] Calling release_buffer...\n");
     release_buffer();
-    printf("[MAIN] release_buffer completed\n");
-
-    /* Return to text mode */
-    printf("[MAIN] Calling set_mode_text...\n");
     set_mode_text();
-    printf("[MAIN] set_mode_text completed\n");
 
     printf("Done!\n");
-
     return 0;
 }

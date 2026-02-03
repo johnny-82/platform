@@ -1,0 +1,12 @@
+# Compiled binaries
+*.exe
+*.o
+*.obj
+*.err
+
+# Disk images
+*.img
+
+# Test/debug assets
+assets/bg_test.raw
+assets/test_stripes.raw
