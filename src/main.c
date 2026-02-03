@@ -353,6 +353,12 @@ void demo_with_background(void) {
 
             last_camera_x = camera_x;
             last_camera_y = camera_y;
+
+            /* Draw timer AFTER buffer shift so it's not scrolled */
+            if (game_timer > 0) {
+                draw_filled_rect(280, 10, 35, 10, 0);  /* Clear area */
+                draw_number(285, 12, game_timer, 14);  /* Draw number */
+            }
         }
 
         /* Clear sprite's old position by redrawing background there */
@@ -398,22 +404,11 @@ void demo_with_background(void) {
             }
         }
 
+        /* Decrement timer each frame */
+        if (game_timer > 0) game_timer--;
+
         /* Copy entire screen using fast assembly (rep movsw) */
         flip_buffer();
-
-        /* Draw countdown timer directly to video memory (after flip, not scrolled) */
-        if (game_timer > 0) {
-            int old_buf = using_buffer;
-            using_buffer = 0;  /* Draw directly to video memory */
-
-            /* Clear timer area */
-            draw_filled_rect(280, 10, 35, 10, 0);
-            /* Draw timer number in yellow */
-            draw_number(285, 12, game_timer, 14);
-
-            using_buffer = old_buf;
-            game_timer--;
-        }
     }
 
     /* End timer and calculate FPS */
