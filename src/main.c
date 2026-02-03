@@ -138,6 +138,7 @@ void demo_with_background(void) {
     union REGS regs;
     int up_timer = 0, down_timer = 0, left_timer = 0, right_timer = 0;
     int key_display_duration = 5;  /* 5 frames = ~100ms visual feedback after key release */
+    int game_timer = 300;  /* Countdown timer for performance testing */
     struct Sprite player;
     int player_speed = 2;  /* pixels per frame */
     unsigned long start_ticks, end_ticks;
@@ -422,6 +423,10 @@ void demo_with_background(void) {
         draw_filled_rect(45 - 15, 45, 30, 30, down_color);    /* DOWN box */
         draw_filled_rect(10, 45, 30, 30, left_color);         /* LEFT box */
         draw_filled_rect(80, 45, 30, 30, right_color);        /* RIGHT box */
+
+        /* Decrement and draw timer */
+        if (game_timer > 0) game_timer--;
+        draw_number(280, 10, game_timer, 15);  /* Draw in white (color 15) */
 
         /* Copy entire screen using fast assembly (rep movsw) */
         flip_buffer();

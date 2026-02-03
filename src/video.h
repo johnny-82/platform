@@ -62,4 +62,8 @@ void update_animation(struct Animation *anim);
 void draw_animation_frame(int x, int y, struct Animation *anim);
 void free_animation(struct Animation *anim);
 
+/* Simple text rendering (8x8 bitmap font) */
+void draw_text(int x, int y, const char *text, Color color);
+void draw_number(int x, int y, int number, Color color);
+
 #endif
