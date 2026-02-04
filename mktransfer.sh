@@ -22,7 +22,7 @@ echo "✓ Created ASSETS folder"
 
 # Copy executable
 echo "Copying files..."
-mcopy -i platform.img keyboard.exe "::GAME.EXE"
+mcopy -i platform.img game.exe "::GAME.EXE"
 echo "  ✓ GAME.EXE"
 
 # Copy palette

@@ -12,13 +12,13 @@ echo "Memory Model: Large (-ml)"
 echo "Optimization: Size (-os)"
 echo ""
 
-bash -i -c "wcl -I/home/giovanni/watcom/h -ml -0 -os -s src/keyboard.c src/main.c src/video.c"
+bash -i -c "wcl -I/home/giovanni/watcom/h -ml -0 -os -s -fe=game.exe src/keyboard.c src/main.c src/video.c"
 
 if [ $? -eq 0 ]; then
     echo ""
     echo "✓ Build successful!"
-    echo "✓ Output: keyboard.exe"
-    ls -lh keyboard.exe
+    echo "✓ Output: game.exe"
+    ls -lh game.exe
 else
     echo ""
     echo "✗ Build failed!"

@@ -14,6 +14,15 @@ struct Sprite {
     int w, h;
 };
 
+/* Physics constants */
+#define GRAVITY 1           /* Accelerazione verso il basso (px/frame²) */
+#define TERMINAL_VELOCITY 8 /* Velocità massima caduta (px/frame) */
+#define JUMP_STRENGTH -8    /* Velocità iniziale salto (px/frame) */
+#define GROUND_Y 168        /* Livello pavimento (200 - 32 = 168) */
+
+/* Player physics state */
+int on_ground = 0;          /* 1 se player è a terra, 0 se in aria */
+
 /* Background buffer: 25 chunks of 8192 bytes instead of 1 large malloc */
 #define BG_CHUNK_SIZE 8192
 #define BG_CHUNK_COUNT 25
@@ -123,6 +132,53 @@ unsigned long get_timer_ticks(void) {
 /* Get executable file modification time - DISABLED for Open Watcom compatibility */
 void print_executable_time(void) {
     printf("(Build info disabled for Open Watcom)\n");
+}
+
+/* Update player physics and movement (call once per frame) */
+void update_player_physics(struct Sprite *p, int player_speed) {
+    /* Apply gravity */
+    if (!on_ground) {
+        p->vy += GRAVITY;
+        if (p->vy > TERMINAL_VELOCITY) {
+            p->vy = TERMINAL_VELOCITY;
+        }
+    }
+
+    /* Horizontal movement from input */
+    if (is_key_pressed(KEY_LEFT) && p->x > 0) {
+        p->vx = -player_speed;
+    } else if (is_key_pressed(KEY_RIGHT) && p->x + p->w < 1024) {
+        p->vx = player_speed;
+    } else {
+        p->vx = 0;
+    }
+
+    /* Jump */
+    if (is_key_pressed(KEY_SPACE) && on_ground) {
+        p->vy = JUMP_STRENGTH;
+        on_ground = 0;
+    }
+
+    /* Apply velocity */
+    p->x += p->vx;
+    p->y += p->vy;
+
+    /* Ground collision */
+    if (p->y + p->h >= GROUND_Y) {
+        p->y = GROUND_Y - p->h;
+        p->vy = 0;
+        on_ground = 1;
+    } else {
+        on_ground = 0;
+    }
+
+    /* Screen bounds */
+    if (p->x < 0) p->x = 0;
+    if (p->x + p->w > 1024) p->x = 1024 - p->w;
+    if (p->y < 0) {
+        p->y = 0;
+        p->vy = 0;  /* Bonk head on ceiling */
+    }
 }
 
 /* Demo with background and animated sprite */
@@ -286,6 +342,7 @@ void demo_with_background(void) {
     player.h = 32;          /* Height */
     player.vx = 0;
     player.vy = 0;
+    on_ground = 1;          /* Start on ground */
     last_player_x = player.x;
     last_player_y = player.y;
 
@@ -314,11 +371,8 @@ void demo_with_background(void) {
         last_player_x = player.x;
         last_player_y = player.y;
 
-        /* Move player sprite based on current key state (now on 1024-wide background) */
-        if (is_key_pressed(KEY_UP) && player.y > 0) player.y -= player_speed;
-        if (is_key_pressed(KEY_DOWN) && player.y + player.h < 200) player.y += player_speed;
-        if (is_key_pressed(KEY_LEFT) && player.x > 0) player.x -= player_speed;
-        if (is_key_pressed(KEY_RIGHT) && player.x + player.w < 1024) player.x += player_speed;  /* 1024-wide map */
+        /* Update physics-based movement (gravity, jump, horizontal movement) */
+        update_player_physics(&player, player_speed);
 
         /* Update camera to follow player (keep player centered on screen) */
         camera_x = player.x - 160 + player.w / 2;  /* Center X */
