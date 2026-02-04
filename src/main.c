@@ -169,6 +169,34 @@ int is_landing_from_above(struct Sprite *s, struct Platform *p, int prev_y) {
             player_bottom >= platform_top);
 }
 
+/* Draw platforms for debugging visualization */
+void draw_platforms_debug(unsigned char *buf, int cam_x, int cam_y) {
+    int i, x, y;
+
+    for (i = 0; i < platform_count; i++) {
+        struct Platform *p = &platforms[i];
+        int screen_x = p->x - cam_x;
+        int screen_y = p->y - cam_y;
+
+        /* Skip off-screen platforms */
+        if (screen_x + p->w < 0 || screen_x >= 320 ||
+            screen_y + p->h < 0 || screen_y >= 200) {
+            continue;
+        }
+
+        /* Draw filled rectangle for platform */
+        for (y = 0; y < p->h; y++) {
+            for (x = 0; x < p->w; x++) {
+                int px = screen_x + x;
+                int py = screen_y + y;
+                if (px >= 0 && px < 320 && py >= 0 && py < 200) {
+                    buf[py * 320 + px] = 208;  /* Brown/gray platform color */
+                }
+            }
+        }
+    }
+}
+
 /* Get executable file modification time - DISABLED for Open Watcom compatibility */
 void print_executable_time(void) {
     printf("(Build info disabled for Open Watcom)\n");
@@ -476,6 +504,9 @@ void demo_with_background(void) {
             draw_background_rect(buffer, last_player_x - camera_x, last_player_y - camera_y,
                                 player.w, player.h, camera_x, camera_y);
         }
+
+        /* Draw platforms for visualization */
+        draw_platforms_debug(buffer, camera_x, camera_y);
 
         /* Animate sprite only if moving */
         if (player.x != last_player_x || player.y != last_player_y) {
