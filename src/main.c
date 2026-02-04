@@ -6,6 +6,7 @@
 #include <dos.h>
 #include "video.h"
 #include "keyboard.h"
+#include "tilemap.h"
 
 /* Sprite structure */
 struct Sprite {
@@ -43,6 +44,9 @@ int platform_count = 9;
 
 /* Player physics state */
 int on_ground = 0;          /* 1 se player è a terra, 0 se in aria */
+
+/* Tilemap */
+Tilemap *tilemap = NULL;
 
 /* Background buffer: 25 chunks of 8192 bytes instead of 1 large malloc */
 #define BG_CHUNK_SIZE 8192
@@ -306,6 +310,16 @@ void demo_with_background(void) {
         }
     }
 
+    /* Load tilemap from MAP file */
+    if (tilemap == NULL) {
+        tilemap = load_tilemap("level01.map", "assets/tileset.raw");
+        if (tilemap == NULL) {
+            printf("[WARNING] Could not load tilemap, will use legacy background\n");
+        } else {
+            printf("[OK] Tilemap loaded successfully\n");
+        }
+    }
+
     /* Load background from file (1024x200 for scrolling) */
     /* Use chunked allocation (25 x 8192 bytes) instead of single large malloc */
     for (i = 0; i < BG_CHUNK_COUNT; i++) {
@@ -459,29 +473,35 @@ void demo_with_background(void) {
         if (camera_y < 0) camera_y = 0;
         if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
-        /* RENDERING: Draw background behind sprite */
-        if (last_camera_x < 0) {
-            /* First frame: draw entire screen */
-            draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
-            last_camera_x = camera_x;
-            last_camera_y = camera_y;
-        } else if (camera_x != last_camera_x || camera_y != last_camera_y) {
-            /* Camera moved: shift buffer and draw only the exposed edge */
-            int delta_x = camera_x - last_camera_x;
+        /* RENDERING: Draw background/tilemap behind sprite */
+        if (tilemap != NULL) {
+            /* Use new tilemap system - draw entire visible area each frame */
+            draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
+        } else {
+            /* Fallback: use legacy bitmap background */
+            if (last_camera_x < 0) {
+                /* First frame: draw entire screen */
+                draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
+                last_camera_x = camera_x;
+                last_camera_y = camera_y;
+            } else if (camera_x != last_camera_x || camera_y != last_camera_y) {
+                /* Camera moved: shift buffer and draw only the exposed edge */
+                int delta_x = camera_x - last_camera_x;
 
-            if (delta_x > 0) {
-                /* Scrolled RIGHT: shift buffer left, draw right edge */
-                memmove(buffer, buffer + delta_x, (320 - delta_x) * 200);
-                draw_background_rect(buffer, 320 - delta_x, 0, delta_x, 200, camera_x, camera_y);
-            } else if (delta_x < 0) {
-                /* Scrolled LEFT: shift buffer right, draw left edge */
-                delta_x = -delta_x;
-                memmove(buffer + delta_x, buffer, (320 - delta_x) * 200);
-                draw_background_rect(buffer, 0, 0, delta_x, 200, camera_x, camera_y);
+                if (delta_x > 0) {
+                    /* Scrolled RIGHT: shift buffer left, draw right edge */
+                    memmove(buffer, buffer + delta_x, (320 - delta_x) * 200);
+                    draw_background_rect(buffer, 320 - delta_x, 0, delta_x, 200, camera_x, camera_y);
+                } else if (delta_x < 0) {
+                    /* Scrolled LEFT: shift buffer right, draw left edge */
+                    delta_x = -delta_x;
+                    memmove(buffer + delta_x, buffer, (320 - delta_x) * 200);
+                    draw_background_rect(buffer, 0, 0, delta_x, 200, camera_x, camera_y);
+                }
+
+                last_camera_x = camera_x;
+                last_camera_y = camera_y;
             }
-
-            last_camera_x = camera_x;
-            last_camera_y = camera_y;
         }
 
         /* Draw timer AFTER buffer shift so it's not scrolled */
@@ -494,12 +514,32 @@ void demo_with_background(void) {
 
         /* Clear sprite's old position by redrawing background there */
         if (last_player_x != player.x || last_player_y != player.y) {
-            draw_background_rect(buffer, last_player_x - camera_x, last_player_y - camera_y,
-                                player.w, player.h, camera_x, camera_y);
+            if (tilemap != NULL) {
+                /* Tilemap: redraw the tile area */
+                int tile_x = last_player_x / 16;
+                int tile_y = last_player_y / 16;
+                int tile_x2 = (last_player_x + player.w + 15) / 16;
+                int tile_y2 = (last_player_y + player.h + 15) / 16;
+                int screen_x = tile_x * 16 - camera_x;
+                int screen_y = tile_y * 16 - camera_y;
+                int w = (tile_x2 - tile_x) * 16;
+                int h = (tile_y2 - tile_y) * 16;
+                /* Redraw tilemap area where sprite was */
+                int tx, ty;
+                for (ty = tile_y; ty < tile_y2; ty++) {
+                    for (tx = tile_x; tx < tile_x2; tx++) {
+                        int tile_id = tilemap->layers[0].tile_ids[ty * tilemap->header.width + tx];
+                        int sx = tx * 16 - camera_x;
+                        int sy = ty * 16 - camera_y;
+                        draw_tilemap_tile(buffer, tilemap, tile_id, sx, sy);
+                    }
+                }
+            } else {
+                /* Bitmap: use legacy method */
+                draw_background_rect(buffer, last_player_x - camera_x, last_player_y - camera_y,
+                                    player.w, player.h, camera_x, camera_y);
+            }
         }
-
-        /* Draw platforms for visualization */
-        draw_platforms_debug(buffer, camera_x, camera_y);
 
         /* Animate sprite only if moving */
         if (player.x != last_player_x || player.y != last_player_y) {

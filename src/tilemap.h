@@ -1,0 +1,65 @@
+#ifndef TILEMAP_H
+#define TILEMAP_H
+
+/* Tile attribute bitflags */
+#define TILE_SOLID       0x01  /* Full collision block */
+#define TILE_PLATFORM    0x02  /* One-way platform (land from above) */
+#define TILE_DAMAGE      0x04  /* Damages player */
+#define TILE_LADDER      0x08  /* Climbable (future) */
+#define TILE_BREAKABLE   0x10  /* Destructible (future) */
+#define TILE_ANIMATED    0x20  /* Has animation frames (future) */
+#define TILE_FOREGROUND  0x40  /* Draw in front of player */
+#define TILE_RESERVED    0x80  /* Future use */
+
+/* Map file header structure (16 bytes) */
+typedef struct {
+    char magic[4];              /* "TMAP" identifier */
+    unsigned short version;     /* Version 1 */
+    unsigned short width;       /* Tiles wide (e.g., 64) */
+    unsigned short height;      /* Tiles tall (e.g., 12) */
+    unsigned short tile_size;   /* Pixels per tile (16) */
+    unsigned short layer_count; /* Number of layers (1 or 2) */
+    unsigned short reserved;    /* Padding/future use */
+} MapHeader;
+
+/* Single tilemap layer */
+typedef struct {
+    unsigned char *tile_ids;    /* Array[width*height] of tile indices (0-255) */
+    unsigned char *attributes;  /* Array[width*height] of tile attribute flags */
+} TileLayer;
+
+/* Complete tilemap structure */
+typedef struct {
+    MapHeader header;
+    TileLayer layers[2];        /* Support up to 2 layers (background + foreground) */
+    unsigned char far *tileset; /* Chunked allocation for tileset (far pointer) */
+    int tile_size;              /* Cached tile size in pixels (16) */
+} Tilemap;
+
+/* Tilemap loading and management */
+Tilemap* load_tilemap(const char *map_file, const char *tileset_file);
+void free_tilemap(Tilemap *map);
+
+/* Rendering */
+void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
+                        int cam_x, int cam_y);
+void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
+                       int tile_id, int screen_x, int screen_y);
+
+/* Collision detection - tile queries */
+int get_tile_at_world(Tilemap *map, int layer, int world_x, int world_y);
+unsigned char get_tile_attribute(Tilemap *map, int layer, int world_x, int world_y);
+int is_tile_solid(Tilemap *map, int layer, int world_x, int world_y);
+int is_tile_platform(Tilemap *map, int layer, int world_x, int world_y);
+
+/* Collision detection - sprite rect collision */
+int check_tilemap_collision(Tilemap *map, int layer,
+                            int x, int y, int w, int h,
+                            unsigned char attr_mask);
+
+/* Platform-specific collision - landing from above */
+int check_platform_landing(Tilemap *map, int layer,
+                           int x, int y, int w, int h,
+                           int prev_y, int vy);
+
+#endif /* TILEMAP_H */

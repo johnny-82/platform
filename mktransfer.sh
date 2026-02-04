@@ -29,9 +29,20 @@ echo "  ✓ GAME.EXE"
 mcopy -i platform.img assets/bg_pal.raw "::ASSETS/BG_PAL.RAW"
 echo "  ✓ BG_PAL.RAW (palette)"
 
-# Copy background
+# Copy tileset and level
+if [ -f assets/tileset.raw ]; then
+  mcopy -i platform.img assets/tileset.raw "::ASSETS/TILESET.RAW"
+  echo "  ✓ TILESET.RAW (256x256 tileset)"
+fi
+
+if [ -f level01.map ]; then
+  mcopy -i platform.img level01.map "::LEVEL01.MAP"
+  echo "  ✓ LEVEL01.MAP (tilemap level data)"
+fi
+
+# Copy background (legacy)
 mcopy -i platform.img assets/bg.raw "::ASSETS/BG.RAW"
-echo "  ✓ BG.RAW (1024x200 background)"
+echo "  ✓ BG.RAW (1024x200 background - legacy)"
 
 # Copy sprite frames
 for i in 1 2 3 4; do
