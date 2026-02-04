@@ -41,8 +41,10 @@ static void copy_tileset_scanline(unsigned char *dst, int src_offset, int count)
 Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
     Tilemap *map;
     FILE *fp;
-    int i, total_read;
+    int i;
+    long total_read;  /* Use long to avoid 16-bit int overflow */
     int map_size;
+    int chunk_num, chunk_offset, to_read, bytes_read;
     MapHeader header;
 
     /* Allocate tilemap structure */
@@ -125,12 +127,18 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
             free(map);
             return NULL;
         }
+
+        printf("[DEBUG] Layer %d loaded: %d bytes tile IDs, %d bytes attributes\n", i, map_size, map_size);
+        printf("[DEBUG] Last ground row (y=11): tile_id=%d attr=0x%02x\n",
+               map->layers[i].tile_ids[(header.height-1) * header.width],
+               map->layers[i].attributes[(header.height-1) * header.width]);
     }
 
     fclose(fp);
     printf("[OK] Map loaded: %dx%d, %d layer(s)\n", header.width, header.height, header.layer_count);
 
     /* Load tileset into chunked memory */
+    printf("[DEBUG] Allocating tileset chunks...\n");
     for (i = 0; i < TILESET_CHUNK_COUNT; i++) {
         tileset_chunks[i] = (unsigned char far *)malloc(TILESET_CHUNK_SIZE);
         if (tileset_chunks[i] == NULL) {
@@ -139,28 +147,69 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
             return NULL;
         }
     }
+    printf("[DEBUG] Tileset chunks allocated\n");
 
+    printf("[DEBUG] Opening tileset file: %s\n", tileset_file);
     fp = fopen(tileset_file, "rb");
+
+    /* Try alternative path if first fails */
     if (fp == NULL) {
-        printf("[ERROR] Could not open tileset file: %s\n", tileset_file);
+        printf("[DEBUG] First path failed, trying ASSETS\\TILESET.RAW\n");
+        fp = fopen("ASSETS\\TILESET.RAW", "rb");
+    }
+
+    if (fp == NULL) {
+        printf("[DEBUG] Second path failed, trying ASSETS/TILESET.RAW\n");
+        fp = fopen("ASSETS/TILESET.RAW", "rb");
+    }
+
+    if (fp == NULL) {
+        printf("[ERROR] Could not open tileset file\n");
         free_tilemap(map);
         return NULL;
     }
+    printf("[DEBUG] Tileset file opened, reading...\n");
 
     /* Read tileset in chunks (256x256 = 65536 bytes) */
     total_read = 0;
-    while (total_read < 65536) {
-        int to_read = (65536 - total_read > TILESET_CHUNK_SIZE) ? TILESET_CHUNK_SIZE : (65536 - total_read);
-        unsigned char far *chunk_ptr = tileset_chunks[total_read / TILESET_CHUNK_SIZE];
-        int bytes_read = fread(chunk_ptr, 1, to_read, fp);
-        if (bytes_read <= 0) break;
-        total_read += bytes_read;
+    printf("[DEBUG] Starting to read tileset file...\n");
+
+    /* Try reading entire file in one go first */
+    bytes_read = fread(tileset_chunks[0], 1, 65536, fp);
+    printf("[DEBUG] fread() returned: %d bytes\n", bytes_read);
+
+    if (bytes_read > 0) {
+        total_read = bytes_read;
+    } else {
+        printf("[DEBUG] First fread failed, trying chunked read...\n");
+
+        /* Fallback: read in chunks */
+        total_read = 0;
+        while (total_read < 65536) {
+            unsigned char far *chunk_ptr;
+
+            chunk_num = total_read / TILESET_CHUNK_SIZE;
+            chunk_offset = total_read % TILESET_CHUNK_SIZE;
+            to_read = TILESET_CHUNK_SIZE - chunk_offset;
+
+            if (to_read > (65536 - total_read)) {
+                to_read = 65536 - total_read;
+            }
+
+            chunk_ptr = tileset_chunks[chunk_num] + chunk_offset;
+            bytes_read = fread(chunk_ptr, 1, to_read, fp);
+            printf("[DEBUG]   chunk %d: read %d bytes\n", chunk_num, bytes_read);
+
+            if (bytes_read <= 0) break;
+            total_read += bytes_read;
+        }
     }
 
     fclose(fp);
+    printf("[DEBUG] Tileset file closed. Total read: %ld bytes\n", total_read);
 
     if (total_read != 65536) {
-        printf("[WARNING] Tileset incomplete: %d/65536 bytes\n", total_read);
+        printf("[WARNING] Tileset incomplete: %ld/65536 bytes\n", total_read);
     } else {
         printf("[OK] Tileset loaded: 256x256 (65536 bytes)\n");
     }
@@ -207,6 +256,7 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
     int draw_w, draw_h, dst_x, dst_y;
     int row, src_offset, dst_offset;
     unsigned char far *src_ptr;
+    static int tile_count = 0;
 
     if (tile_id == 0) return;  /* Skip empty tiles */
 
@@ -241,6 +291,12 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
 
     if (draw_w <= 0 || draw_h <= 0) return;  /* Completely off-screen */
 
+    /* Debug disabled */
+    /* if (++tile_count <= 10) {
+        printf("[DEBUG] blit tile %d: src(%d,%d) dst(%d,%d) size(%dx%d)\n",
+               tile_id, src_x, src_y, dst_x, dst_y, draw_w, draw_h);
+    } */
+
     /* Blit tile row by row */
     for (row = 0; row < draw_h; row++) {
         /* Source offset in tileset (256 pixels wide) */
@@ -250,7 +306,12 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
 
         /* Copy from chunked tileset buffer */
         src_ptr = get_tileset_ptr(src_offset);
-        if (src_ptr == NULL) break;
+        if (src_ptr == NULL) {
+            if (tile_count <= 10) {
+                printf("[DEBUG]   ERROR: get_tileset_ptr returned NULL for offset %d\n", src_offset);
+            }
+            break;
+        }
 
         copy_tileset_scanline(&buf[dst_offset], src_offset, draw_w);
     }
@@ -269,6 +330,7 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
     int tx, ty, tile_idx, tile_id;
     int screen_x, screen_y;
     unsigned char *tile_ids;
+    static int frame_count = 0;
 
     if (layer >= map->header.layer_count) return;
 
@@ -286,6 +348,13 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
 
     tile_ids = map->layers[layer].tile_ids;
 
+    /* Debug disabled - uncomment to see tile rendering
+    if (++frame_count <= 3) {
+        printf("[DEBUG] draw_tilemap: cam=(%d,%d) visible tiles: x=%d-%d y=%d-%d\n",
+               cam_x, cam_y, start_tx, end_tx, start_ty, end_ty);
+    }
+    */
+
     /* Render only visible tiles */
     for (ty = start_ty; ty < end_ty; ty++) {
         for (tx = start_tx; tx < end_tx; tx++) {
@@ -297,6 +366,12 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
             /* Screen position (relative to camera) */
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
+
+            /* Debug disabled */
+            /* if (frame_count <= 1) {
+                printf("[DEBUG]   drawing tile %d at screen(%d,%d) world(%d,%d)\n",
+                       tile_id, screen_x, screen_y, tx*tile_size, ty*tile_size);
+            } */
 
             draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
         }
@@ -427,16 +502,30 @@ int check_platform_landing(Tilemap *map, int layer,
 
     /* Was player above this tile row in previous frame? */
     prev_ty = prev_bottom / tile_size;
-    if (prev_ty >= bottom_ty) return 0;  /* Already below/inside */
+
+    /* Allow landing if:
+     * 1. Entering a new tile row from above (prev_ty < bottom_ty), OR
+     * 2. Already in same tile row but moving down (prev_ty == bottom_ty && vy > 0)
+     * Reject if moving up into higher tile row (prev_ty > bottom_ty)
+     */
+    if (prev_ty > bottom_ty) return 0;  /* Moving up, can't land */
 
     if (layer >= map->header.layer_count) {
         return 0;
     }
 
+    /* Debug disabled - uncomment for collision debug
+    printf("[DEBUG] landing check: y=%d h=%d bottom=%d bottom_ty=%d map_h=%d vy=%d\n",
+           y, h, player_bottom, bottom_ty, height, vy);
+    */
+
     /* Check each tile in bottom row */
     for (tx = left_tx; tx <= right_tx; tx++) {
         if (tx < 0 || tx >= width) continue;
-        if (bottom_ty < 0 || bottom_ty >= height) continue;
+        if (bottom_ty < 0 || bottom_ty >= height) {
+            /* Out of bounds */
+            continue;
+        }
 
         tile_idx = bottom_ty * width + tx;
         attr = map->layers[layer].attributes[tile_idx];
@@ -446,6 +535,5 @@ int check_platform_landing(Tilemap *map, int layer,
             return 1;  /* Can land on this platform */
         }
     }
-
     return 0;  /* No platform to land on */
 }

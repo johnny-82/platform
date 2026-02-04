@@ -30,59 +30,71 @@ TILE_SOLID = 0x01
 TILE_PLATFORM_ATTR = 0x02
 TILE_DAMAGE = 0x04
 
-# Create tile IDs array (64 x 12)
+# Create tile IDs array (64 x 12) - rows from top (Y=0) to bottom (Y=11)
 tile_ids = []
 
-# Ground level (Y=11, bottom row)
-ground_row = [TILE_GRASS] * WIDTH
-tile_ids.extend(ground_row)
-
-# Second level (Y=10)
-second_row = [TILE_EMPTY] * WIDTH
-second_row[10:20] = [TILE_DIRT] * 10  # Platform at X=10-20
-tile_ids.extend(second_row)
-
-# Middle level (Y=8)
-middle_row = [TILE_EMPTY] * WIDTH
-middle_row[30:45] = [TILE_STONE] * 15  # Platform at X=30-45
-tile_ids.extend(middle_row)
+# Filler rows at top (Y=0-5, mostly empty)
+for y in range(6):
+    tile_ids.extend([TILE_EMPTY] * WIDTH)
 
 # Higher level (Y=6)
 high_row = [TILE_EMPTY] * WIDTH
 high_row[50:60] = [TILE_PLATFORM] * 10  # One-way platform
 tile_ids.extend(high_row)
 
-# Filler rows (mostly empty)
-for y in range(8):
-    tile_ids.extend([TILE_EMPTY] * WIDTH)
+# Middle level (Y=7 is empty, so skip)
+tile_ids.extend([TILE_EMPTY] * WIDTH)
 
-# Create attributes array (same size as tile IDs)
+# Middle level (Y=8)
+middle_row = [TILE_EMPTY] * WIDTH
+middle_row[30:45] = [TILE_STONE] * 15  # Platform at X=30-45
+tile_ids.extend(middle_row)
+
+# Empty row (Y=9)
+tile_ids.extend([TILE_EMPTY] * WIDTH)
+
+# Second level (Y=10)
+second_row = [TILE_EMPTY] * WIDTH
+second_row[10:20] = [TILE_DIRT] * 10  # Platform at X=10-20
+tile_ids.extend(second_row)
+
+# Ground level (Y=11, bottom row)
+ground_row = [TILE_GRASS] * WIDTH
+tile_ids.extend(ground_row)
+
+# Create attributes array (same size as tile IDs) - rows from top (Y=0) to bottom (Y=11)
 attributes = []
 
-# Bottom row (solid ground)
-attributes.extend([TILE_SOLID] * WIDTH)
+# Filler row attributes at top (Y=0-5, all empty)
+for y in range(6):
+    attributes.extend([0] * WIDTH)
 
-# Second level row
-second_attr = [0] * WIDTH
-for i in range(10, 20):
-    second_attr[i] = TILE_SOLID
-attributes.extend(second_attr)
-
-# Middle level row
-middle_attr = [0] * WIDTH
-for i in range(30, 45):
-    middle_attr[i] = TILE_SOLID
-attributes.extend(middle_attr)
-
-# Higher level row (one-way platform)
+# Higher level row (Y=6, one-way platform)
 high_attr = [0] * WIDTH
 for i in range(50, 60):
     high_attr[i] = TILE_SOLID | TILE_PLATFORM_ATTR
 attributes.extend(high_attr)
 
-# Filler row attributes (all empty)
-for y in range(8):
-    attributes.extend([0] * WIDTH)
+# Empty row (Y=7)
+attributes.extend([0] * WIDTH)
+
+# Middle level row (Y=8)
+middle_attr = [0] * WIDTH
+for i in range(30, 45):
+    middle_attr[i] = TILE_SOLID
+attributes.extend(middle_attr)
+
+# Empty row (Y=9)
+attributes.extend([0] * WIDTH)
+
+# Second level row (Y=10)
+second_attr = [0] * WIDTH
+for i in range(10, 20):
+    second_attr[i] = TILE_SOLID
+attributes.extend(second_attr)
+
+# Bottom row (Y=11, solid ground)
+attributes.extend([TILE_SOLID] * WIDTH)
 
 # Write MAP file
 with open("level01.map", "wb") as f:

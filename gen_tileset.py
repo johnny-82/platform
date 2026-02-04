@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """
 Generate a simple test tileset (256x256 pixel, 16x16 tiles of 16x16 pixels)
-Uses a palette with simple colors:
-  - 0: transparent/background
-  - 1-7: grass/dirt colors
-  - 8: white (platform outline)
-  - 255: black (grid/test)
+Uses BRIGHT VGA colors so it's always visible regardless of palette
 """
 
 import struct
@@ -40,50 +36,52 @@ def draw_tile(tile_id, color_body, color_outline):
 
 # Initialize all tiles with dark background
 for i in range(256 * 256):
-    tileset[i] = 20  # Dark gray background
+    tileset[i] = 0  # Black background
 
-# Tile 0: Empty/transparent (black with grid pattern)
-draw_tile(0, 0, 0)  # Black
+# Tile 0: Empty (black with no outline)
+draw_tile(0, 0, 0)
 
-# Tile 1: Grass/ground (green)
-draw_tile(1, 34, 40)  # Green with darker outline
+# Tile 1: Grass/ground (GREEN - color 2)
+draw_tile(1, 2, 10)  # Green with brighter outline
 
-# Tile 2: Dirt (brown)
-draw_tile(2, 136, 144)  # Brown
+# Tile 2: Dirt (BROWN/DARK RED - use color 4 for visibility)
+draw_tile(2, 4, 12)  # Red/brown with brighter outline
 
-# Tile 3: Stone (gray)
-draw_tile(3, 48, 56)  # Gray
+# Tile 3: Stone (GRAY/WHITE - color 7)
+draw_tile(3, 7, 15)  # Gray with white outline
 
-# Tile 4: Platform (blue/cyan - for one-way platforms)
-draw_tile(4, 51, 55)  # Cyan
+# Tile 4: Platform (CYAN - color 11)
+draw_tile(4, 11, 15)  # Cyan with white outline
 
-# Tile 5: Spikes (red - damage tile)
-draw_tile(5, 196, 204)  # Red
+# Tile 5: Spikes (RED - color 12)
+draw_tile(5, 12, 15)  # Bright red with white outline
 
-# Tile 6: Ladder (yellow)
-draw_tile(6, 226, 234)  # Yellow
+# Tile 6: Ladder (YELLOW - color 14)
+draw_tile(6, 14, 15)  # Yellow with white outline
 
-# Tile 7: Ice (light blue)
-draw_tile(7, 103, 111)  # Light blue
+# Tile 7: Ice (LIGHT BLUE/MAGENTA - color 13)
+draw_tile(7, 13, 15)  # Magenta with white outline
 
-# Tile 8-15: Variations/empty
+# Tile 8-15: Variations/empty (DARK GRAY - color 8)
 for tile_id in range(8, 16):
-    draw_tile(tile_id, 20, 20)  # Dark gray
+    draw_tile(tile_id, 8, 7)  # Dark gray
 
-# Tile 16+: Additional tiles
+# Tile 16+: Additional tiles (all black/empty)
 for tile_id in range(16, 256):
-    draw_tile(tile_id, 20, 20)  # All empty/dark
+    draw_tile(tile_id, 0, 0)  # All empty/black
 
 # Write RAW file
 with open("assets/tileset.raw", "wb") as f:
     f.write(tileset)
 
 print("✓ Tileset generated: assets/tileset.raw (256x256, 65536 bytes)")
-print("  Tile 0: Empty")
+print("  Tile 0: Empty (black)")
 print("  Tile 1: Grass (green)")
-print("  Tile 2: Dirt (brown)")
+print("  Tile 2: Dirt (red/brown)")
 print("  Tile 3: Stone (gray)")
 print("  Tile 4: Platform (cyan)")
 print("  Tile 5: Spikes (red)")
 print("  Tile 6: Ladder (yellow)")
-print("  Tile 7: Ice (light blue)")
+print("  Tile 7: Ice (magenta)")
+print()
+print("Using bright VGA colors (2,4,7,11,12,14,13) for visibility")

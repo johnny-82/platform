@@ -331,6 +331,9 @@ void demo_with_background(void) {
             printf("[WARNING] Could not load tilemap, will use legacy background\n");
         } else {
             printf("[OK] Tilemap loaded successfully\n");
+            printf("[DEBUG] Map: %dx%d, tile_size=%d, layers=%d\n",
+                   tilemap->header.width, tilemap->header.height,
+                   tilemap->tile_size, tilemap->header.layer_count);
         }
     }
 
