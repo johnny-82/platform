@@ -14,11 +14,32 @@ struct Sprite {
     int w, h;
 };
 
+/* Platform structure */
+struct Platform {
+    int x, y;  /* World coordinates (top-left corner) */
+    int w, h;  /* Dimensions in pixels */
+};
+
 /* Physics constants */
 #define GRAVITY 1           /* Accelerazione verso il basso (px/frame²) */
 #define TERMINAL_VELOCITY 8 /* Velocità massima caduta (px/frame) */
 #define JUMP_STRENGTH -8    /* Velocità iniziale salto (px/frame) */
-#define GROUND_Y 168        /* Livello pavimento (200 - 32 = 168) */
+
+/* Hardcoded platform array for test level */
+#define MAX_PLATFORMS 10
+struct Platform platforms[MAX_PLATFORMS] = {
+    {0, 168, 1024, 32},     /* Ground platform - full width */
+    {100, 140, 80, 16},     /* Low left platform */
+    {250, 110, 96, 16},     /* Mid center platform */
+    {420, 80, 80, 16},      /* High right platform */
+    {600, 140, 64, 16},     /* Gap left platform */
+    {720, 140, 64, 16},     /* Gap right platform (56px gap) */
+    {840, 150, 60, 16},     /* Staircase step 1 */
+    {900, 130, 60, 16},     /* Staircase step 2 */
+    {960, 110, 60, 16},     /* Staircase step 3 */
+    {0, 0, 0, 0}            /* Unused */
+};
+int platform_count = 9;
 
 /* Player physics state */
 int on_ground = 0;          /* 1 se player è a terra, 0 se in aria */
@@ -129,6 +150,25 @@ unsigned long get_timer_ticks(void) {
     return ticks;
 }
 
+/* AABB collision detection between sprite and platform */
+int check_platform_collision(struct Sprite *s, struct Platform *p) {
+    return (s->x < p->x + p->w &&
+            s->x + s->w > p->x &&
+            s->y < p->y + p->h &&
+            s->y + s->h > p->y);
+}
+
+/* Detect landing from above (not from below or sides) */
+int is_landing_from_above(struct Sprite *s, struct Platform *p, int prev_y) {
+    int player_bottom = s->y + s->h;
+    int prev_bottom = prev_y + s->h;
+    int platform_top = p->y;
+
+    return (s->vy >= 0 &&
+            prev_bottom <= platform_top &&
+            player_bottom >= platform_top);
+}
+
 /* Get executable file modification time - DISABLED for Open Watcom compatibility */
 void print_executable_time(void) {
     printf("(Build info disabled for Open Watcom)\n");
@@ -136,6 +176,12 @@ void print_executable_time(void) {
 
 /* Update player physics and movement (call once per frame) */
 void update_player_physics(struct Sprite *p, int player_speed) {
+    int prev_y;  /* Save Y before movement for landing detection */
+    int i;       /* Loop counter for platform collision */
+
+    /* Save previous Y position before any movement */
+    prev_y = p->y;
+
     /* Apply gravity */
     if (!on_ground) {
         p->vy += GRAVITY;
@@ -163,13 +209,21 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     p->x += p->vx;
     p->y += p->vy;
 
-    /* Ground collision */
-    if (p->y + p->h >= GROUND_Y) {
-        p->y = GROUND_Y - p->h;
-        p->vy = 0;
-        on_ground = 1;
-    } else {
-        on_ground = 0;
+    /* Platform collision - check all platforms */
+    on_ground = 0;
+
+    for (i = 0; i < platform_count; i++) {
+        struct Platform *plat = &platforms[i];
+
+        if (check_platform_collision(p, plat)) {
+            if (is_landing_from_above(p, plat, prev_y)) {
+                /* Land on platform */
+                p->y = plat->y - p->h;
+                p->vy = 0;
+                on_ground = 1;
+                break;  /* Stop after first landing */
+            }
+        }
     }
 
     /* Screen bounds */
