@@ -234,19 +234,33 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     p->x += p->vx;
     p->y += p->vy;
 
-    /* Platform collision - check all platforms */
+    /* Platform collision detection */
     on_ground = 0;
 
-    for (i = 0; i < platform_count; i++) {
-        struct Platform *plat = &platforms[i];
+    if (tilemap != NULL) {
+        /* Use tilemap collision detection */
+        if (check_platform_landing(tilemap, 0, p->x, p->y, p->w, p->h, prev_y, p->vy)) {
+            /* Land on tilemap platform - snap to tile grid */
+            int tile_size = 16;
+            int bottom = p->y + p->h;
+            int tile_y = bottom / tile_size;
+            p->y = (tile_y * tile_size) - p->h;
+            p->vy = 0;
+            on_ground = 1;
+        }
+    } else {
+        /* Legacy: use hardcoded platform array */
+        for (i = 0; i < platform_count; i++) {
+            struct Platform *plat = &platforms[i];
 
-        if (check_platform_collision(p, plat)) {
-            if (is_landing_from_above(p, plat, prev_y)) {
-                /* Land on platform */
-                p->y = plat->y - p->h;
-                p->vy = 0;
-                on_ground = 1;
-                break;  /* Stop after first landing */
+            if (check_platform_collision(p, plat)) {
+                if (is_landing_from_above(p, plat, prev_y)) {
+                    /* Land on platform */
+                    p->y = plat->y - p->h;
+                    p->vy = 0;
+                    on_ground = 1;
+                    break;  /* Stop after first landing */
+                }
             }
         }
     }
