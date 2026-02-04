@@ -29,14 +29,14 @@ struct Platform {
 #define MAX_PLATFORMS 10
 struct Platform platforms[MAX_PLATFORMS] = {
     {0, 168, 1024, 32},     /* Ground platform - full width */
-    {100, 140, 80, 16},     /* Low left platform */
-    {250, 110, 96, 16},     /* Mid center platform */
-    {420, 80, 80, 16},      /* High right platform */
-    {600, 140, 64, 16},     /* Gap left platform */
-    {720, 140, 64, 16},     /* Gap right platform (56px gap) */
-    {840, 150, 60, 16},     /* Staircase step 1 */
-    {900, 130, 60, 16},     /* Staircase step 2 */
-    {960, 110, 60, 16},     /* Staircase step 3 */
+    {80, 148, 80, 16},      /* Low platform (20px jump) */
+    {180, 128, 80, 16},     /* Mid platform (20px jump) */
+    {300, 108, 80, 16},     /* High platform (20px jump) */
+    {420, 148, 60, 16},     /* Gap left (40px lower, test fall) */
+    {500, 148, 60, 16},     /* Gap right (60px gap to cross) */
+    {580, 138, 60, 16},     /* Staircase step 1 (10px up) */
+    {650, 128, 60, 16},     /* Staircase step 2 (10px up) */
+    {720, 118, 60, 16},     /* Staircase step 3 (10px up) */
     {0, 0, 0, 0}            /* Unused */
 };
 int platform_count = 9;
@@ -169,31 +169,24 @@ int is_landing_from_above(struct Sprite *s, struct Platform *p, int prev_y) {
             player_bottom >= platform_top);
 }
 
-/* Draw platforms for debugging visualization */
+/* Draw platforms for debugging visualization (top edge only) */
 void draw_platforms_debug(unsigned char *buf, int cam_x, int cam_y) {
-    int i, x, y;
+    int i;
 
     for (i = 0; i < platform_count; i++) {
         struct Platform *p = &platforms[i];
         int screen_x = p->x - cam_x;
         int screen_y = p->y - cam_y;
+        int screen_x2 = screen_x + p->w;
 
         /* Skip off-screen platforms */
-        if (screen_x + p->w < 0 || screen_x >= 320 ||
-            screen_y + p->h < 0 || screen_y >= 200) {
+        if (screen_x2 < 0 || screen_x >= 320 ||
+            screen_y < 0 || screen_y >= 200) {
             continue;
         }
 
-        /* Draw filled rectangle for platform */
-        for (y = 0; y < p->h; y++) {
-            for (x = 0; x < p->w; x++) {
-                int px = screen_x + x;
-                int py = screen_y + y;
-                if (px >= 0 && px < 320 && py >= 0 && py < 200) {
-                    buf[py * 320 + px] = 208;  /* Brown/gray platform color */
-                }
-            }
-        }
+        /* Draw top edge line only (fast!) */
+        draw_line(screen_x, screen_y, screen_x2, screen_y, 208);
     }
 }
 
