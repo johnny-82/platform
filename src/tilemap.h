@@ -61,5 +61,8 @@ int check_tilemap_collision(Tilemap *map, int layer,
 int check_platform_landing(Tilemap *map, int layer,
                            int x, int y, int w, int h,
                            int prev_y, int vy);
+int get_platform_landing_tile_y(Tilemap *map, int layer,
+                                 int x, int y, int w, int h,
+                                 int prev_y, int vy);
 
 #endif /* TILEMAP_H */

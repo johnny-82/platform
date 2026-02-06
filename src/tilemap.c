@@ -477,20 +477,20 @@ int check_tilemap_collision(Tilemap *map, int layer,
     return 0;  /* No collision */
 }
 
-/* Check if player can land on platform (landing from above only) */
-int check_platform_landing(Tilemap *map, int layer,
-                           int x, int y, int w, int h,
-                           int prev_y, int vy) {
+/* Get the tile Y of the platform the sprite would land on, or -1 if none */
+int get_platform_landing_tile_y(Tilemap *map, int layer,
+                                 int x, int y, int w, int h,
+                                 int prev_y, int vy) {
     int tile_size = map->tile_size;
     int width = map->header.width;
     int height = map->header.height;
 
     int left_tx, right_tx, bottom_ty, prev_ty;
-    int tx, tile_idx;
-    int player_bottom, prev_bottom, platform_top;
+    int tx, ty, tile_idx;
+    int player_bottom, prev_bottom;
     unsigned char attr;
 
-    if (vy < 0) return 0;  /* Moving up, can't land */
+    if (vy < 0) return -1;  /* Moving up, can't land */
 
     player_bottom = y + h;
     prev_bottom = prev_y + h;
@@ -508,32 +508,32 @@ int check_platform_landing(Tilemap *map, int layer,
      * 2. Already in same tile row but moving down (prev_ty == bottom_ty && vy > 0)
      * Reject if moving up into higher tile row (prev_ty > bottom_ty)
      */
-    if (prev_ty > bottom_ty) return 0;  /* Moving up, can't land */
+    if (prev_ty > bottom_ty) return -1;  /* Moving up, can't land */
 
     if (layer >= map->header.layer_count) {
-        return 0;
+        return -1;
     }
 
-    /* Debug disabled - uncomment for collision debug
-    printf("[DEBUG] landing check: y=%d h=%d bottom=%d bottom_ty=%d map_h=%d vy=%d\n",
-           y, h, player_bottom, bottom_ty, height, vy);
-    */
+    /* Scan downward from sprite to find the first platform tile */
+    for (ty = bottom_ty; ty < height; ty++) {
+        for (tx = left_tx; tx <= right_tx; tx++) {
+            if (tx < 0 || tx >= width) continue;
 
-    /* Check each tile in bottom row */
-    for (tx = left_tx; tx <= right_tx; tx++) {
-        if (tx < 0 || tx >= width) continue;
-        if (bottom_ty < 0 || bottom_ty >= height) {
-            /* Out of bounds */
-            continue;
-        }
+            tile_idx = ty * width + tx;
+            attr = map->layers[layer].attributes[tile_idx];
 
-        tile_idx = bottom_ty * width + tx;
-        attr = map->layers[layer].attributes[tile_idx];
-
-        /* Can land on solid or platform tiles */
-        if (attr & (TILE_SOLID | TILE_PLATFORM)) {
-            return 1;  /* Can land on this platform */
+            /* Found a solid or platform tile - return its Y */
+            if (attr & (TILE_SOLID | TILE_PLATFORM)) {
+                return ty;  /* Return the tile row with platform */
+            }
         }
     }
-    return 0;  /* No platform to land on */
+    return -1;  /* No platform to land on */
+}
+
+/* Check if player can land on platform (landing from above only) */
+int check_platform_landing(Tilemap *map, int layer,
+                           int x, int y, int w, int h,
+                           int prev_y, int vy) {
+    return (get_platform_landing_tile_y(map, layer, x, y, w, h, prev_y, vy) != -1) ? 1 : 0;
 }
