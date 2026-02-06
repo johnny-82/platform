@@ -490,14 +490,9 @@ void demo_with_background(void) {
         if (camera_y < 0) camera_y = 0;
         if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
-        /* RENDERING: Draw background/tilemap behind sprite */
-        if (tilemap != NULL) {
-            /* Clear buffer to black first (ensure no residual pixels from previous frames) */
-            memset(buffer, 0, 320 * 200);
-            /* Use new tilemap system - draw entire visible area each frame */
-            draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
-        } else {
-            /* Fallback: use legacy bitmap background */
+        /* RENDERING: Draw background first (fills empty areas and provides base layer) */
+        /* Always draw background as base - tilemap will render on top */
+        if (background != NULL) {
             if (last_camera_x < 0) {
                 /* First frame: draw entire screen */
                 draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
@@ -521,6 +516,14 @@ void demo_with_background(void) {
                 last_camera_x = camera_x;
                 last_camera_y = camera_y;
             }
+        } else {
+            /* No background loaded, clear to black */
+            memset(buffer, 0, 320 * 200);
+        }
+
+        /* Draw tilemap on top of background (tilemap tiles override background) */
+        if (tilemap != NULL) {
+            draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
         }
 
         /* Animate sprite only if moving */
