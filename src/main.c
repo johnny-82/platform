@@ -30,15 +30,15 @@ struct Platform {
 /* ALIGNED TO TILEMAP GRID: all platforms positioned at tile boundaries (multiples of 16) */
 #define MAX_PLATFORMS 10
 struct Platform platforms[MAX_PLATFORMS] = {
-    {0, 176, 1024, 32},     /* Ground platform - full width (tile Y=11) */
-    {80, 156, 80, 16},      /* Low platform (tile Y=9, 20px jump from ground) */
-    {180, 136, 80, 16},     /* Mid platform (tile Y=8, 20px jump) */
-    {300, 116, 80, 16},     /* High platform (tile Y=7, 20px jump) */
-    {420, 156, 60, 16},     /* Gap left (tile Y=9, 40px lower, test fall) */
-    {500, 156, 60, 16},     /* Gap right (tile Y=9, 60px gap to cross) */
-    {580, 146, 60, 16},     /* Staircase step 1 (tile Y=9.125... adjusted to 146) */
-    {650, 136, 60, 16},     /* Staircase step 2 (tile Y=8, 10px up) */
-    {720, 126, 60, 16},     /* Staircase step 3 (tile Y=7, 10px up) */
+    {0, 176, 1024, 32},     /* Ground platform - full width (tile Y=11, y=176) */
+    {80, 160, 80, 16},      /* Low platform (tile Y=10, y=160) - 16px jump from ground */
+    {180, 144, 80, 16},     /* Mid platform (tile Y=9, y=144) - 16px jump */
+    {300, 128, 80, 16},     /* High platform (tile Y=8, y=128) - 16px jump */
+    {420, 160, 60, 16},     /* Gap left (tile Y=10, y=160) - test fall gap */
+    {500, 160, 60, 16},     /* Gap right (tile Y=10, y=160) - 60px gap to cross */
+    {580, 144, 60, 16},     /* Staircase step 1 (tile Y=9, y=144) */
+    {650, 128, 60, 16},     /* Staircase step 2 (tile Y=8, y=128) */
+    {720, 112, 60, 16},     /* Staircase step 3 (tile Y=7, y=112) */
     {0, 0, 0, 0}            /* Unused */
 };
 int platform_count = 9;
@@ -52,6 +52,7 @@ Tilemap *tilemap = NULL;
 /* Debug counters for landing and frame messages */
 int landing_count = 0;
 int frame_count = 0;
+int land_debug = 0;
 
 /* Background buffer: 25 chunks of 8192 bytes instead of 1 large malloc */
 #define BG_CHUNK_SIZE 8192
@@ -253,6 +254,13 @@ void update_player_physics(struct Sprite *p, int player_speed) {
                 p->y = plat->y - p->h;
                 p->vy = 0;
                 on_ground = 1;
+
+                /* Debug: show where sprite lands vs platform position */
+                if (land_debug++ < 5) {
+                    printf("[LAND] Platform top=y%d | Sprite pos=y%d | Sprite bottom=y%d | match=%s\n",
+                           plat->y, p->y, p->y + p->h, (p->y + p->h == plat->y) ? "YES" : "NO");
+                }
+
                 break;  /* Stop after first landing */
             }
         }
