@@ -209,6 +209,9 @@ void print_executable_time(void) {
 void update_player_physics(struct Sprite *p, int player_speed) {
     int prev_y;  /* Save Y before movement for landing detection */
     int i;       /* Loop counter for platform collision */
+    struct Platform *landing_platform;  /* Track lowest landing platform */
+    int lowest_platform_y;  /* Y of lowest platform */
+    int sprite_center_x;  /* Center X of sprite for collision checks */
 
     /* Save previous Y position before any movement */
     prev_y = p->y;
@@ -243,26 +246,40 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     /* Platform collision detection */
     on_ground = 0;
 
-    /* Always use legacy platform array for precise positioning */
-    /* (tilemap tells us IF there's collision, but legacy knows exact Y positions) */
+    /* Find the LOWEST platform sprite is landing on (not the first one) */
+    /* Use sprite CENTER X for support check (not edges) */
+    landing_platform = NULL;
+    lowest_platform_y = -1;
+    sprite_center_x = p->x + p->w / 2;  /* Center of sprite */
+
     for (i = 0; i < platform_count; i++) {
         struct Platform *plat = &platforms[i];
 
-        if (check_platform_collision(p, plat)) {
+        /* Check if sprite center is horizontally over platform AND sprite collides vertically */
+        int sprite_over_platform = (sprite_center_x >= plat->x && sprite_center_x < plat->x + plat->w);
+        int vertical_collision = (p->y < plat->y + plat->h && p->y + p->h > plat->y);
+
+        if (sprite_over_platform && vertical_collision) {
             if (is_landing_from_above(p, plat, prev_y)) {
-                /* Land on platform - use exact Y from legacy platform definition */
-                p->y = plat->y - p->h;
-                p->vy = 0;
-                on_ground = 1;
-
-                /* Debug: show where sprite lands vs platform position */
-                if (land_debug++ < 5) {
-                    printf("[LAND] Platform top=y%d | Sprite pos=y%d | Sprite bottom=y%d | match=%s\n",
-                           plat->y, p->y, p->y + p->h, (p->y + p->h == plat->y) ? "YES" : "NO");
+                /* Found a landing platform. Check if it's the LOWEST one */
+                if (plat->y > lowest_platform_y) {
+                    landing_platform = plat;
+                    lowest_platform_y = plat->y;
                 }
-
-                break;  /* Stop after first landing */
             }
+        }
+    }
+
+    /* Land on the lowest platform found */
+    if (landing_platform != NULL) {
+        p->y = landing_platform->y - p->h;
+        p->vy = 0;
+        on_ground = 1;
+
+        /* Debug: show where sprite lands */
+        if (land_debug++ < 5) {
+            printf("[LAND] Platform top=y%d | Sprite pos=y%d | Sprite bottom=y%d | Center_x=%d\n",
+                   landing_platform->y, p->y, p->y + p->h, sprite_center_x);
         }
     }
 
