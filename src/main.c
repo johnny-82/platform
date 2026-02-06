@@ -492,6 +492,8 @@ void demo_with_background(void) {
 
         /* RENDERING: Draw background/tilemap behind sprite */
         if (tilemap != NULL) {
+            /* Clear buffer to black first (ensure no residual pixels from previous frames) */
+            memset(buffer, 0, 320 * 200);
             /* Use new tilemap system - draw entire visible area each frame */
             draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
         } else {
