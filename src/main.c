@@ -240,12 +240,11 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     if (tilemap != NULL) {
         /* Use tilemap collision detection */
         if (check_platform_landing(tilemap, 0, p->x, p->y, p->w, p->h, prev_y, p->vy)) {
-            /* Land on tilemap platform - snap to tile grid (top of platform tile) */
+            /* Land on tilemap platform - position sprite bottom at tile top */
             int tile_size = 16;
             int bottom = p->y + p->h;
-            /* Use (bottom - 1) to get correct tile when at tile boundary */
-            int tile_y = (bottom - 1) / tile_size;
-            /* Snap to TOP of tile (where platform surface is) */
+            int tile_y = bottom / tile_size;
+            /* Snap: place sprite so its bottom aligns with top of collision tile */
             p->y = (tile_y * tile_size) - p->h;
             p->vy = 0;
             on_ground = 1;
