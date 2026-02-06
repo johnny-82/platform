@@ -241,37 +241,18 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     /* Platform collision detection */
     on_ground = 0;
 
-    if (tilemap != NULL) {
-        /* Use tilemap collision detection */
-        int platform_tile_y = get_platform_landing_tile_y(tilemap, 0, p->x, p->y, p->w, p->h, prev_y, p->vy);
-        if (platform_tile_y >= 0) {
-            /* Found a platform - snap sprite to touch its top surface */
-            int tile_size = 16;
-            int platform_top = platform_tile_y * tile_size;  /* Y coordinate of platform top */
-            p->y = platform_top - p->h;  /* Position sprite so bottom touches platform top */
-            p->vy = 0;
-            on_ground = 1;
+    /* Always use legacy platform array for precise positioning */
+    /* (tilemap tells us IF there's collision, but legacy knows exact Y positions) */
+    for (i = 0; i < platform_count; i++) {
+        struct Platform *plat = &platforms[i];
 
-            /* Debug: show landing and gravity info */
-            if (landing_count < 10) {
-                printf("[FRAME %d] LANDING at y=%d | vy=%d -> 0 | tile_y=%d platform_top=%d sprite_bottom=%d\n",
-                       landing_count, p->y, p->vy, platform_tile_y, platform_top, p->y + p->h);
-                landing_count++;
-            }
-        }
-    } else {
-        /* Legacy: use hardcoded platform array */
-        for (i = 0; i < platform_count; i++) {
-            struct Platform *plat = &platforms[i];
-
-            if (check_platform_collision(p, plat)) {
-                if (is_landing_from_above(p, plat, prev_y)) {
-                    /* Land on platform */
-                    p->y = plat->y - p->h;
-                    p->vy = 0;
-                    on_ground = 1;
-                    break;  /* Stop after first landing */
-                }
+        if (check_platform_collision(p, plat)) {
+            if (is_landing_from_above(p, plat, prev_y)) {
+                /* Land on platform - use exact Y from legacy platform definition */
+                p->y = plat->y - p->h;
+                p->vy = 0;
+                on_ground = 1;
+                break;  /* Stop after first landing */
             }
         }
     }
