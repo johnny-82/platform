@@ -44,28 +44,28 @@ tile_ids = []
 for y in range(7):
     tile_ids.extend([TILE_EMPTY] * WIDTH)
 
-# Y=7 (y=112): Staircase step 3 (X=720-780 = X_tiles 45-49)
+# Y=7 (y=112): Staircase step 3 (X=720-800 = tiles 45-50)
 row_7 = [TILE_EMPTY] * WIDTH
-row_7[45:50] = [TILE_STONE] * 5
+row_7[45:50] = [TILE_STONE] * 5   # 5 tiles = 80px (45*16=720 to 50*16=800)
 tile_ids.extend(row_7)
 
-# Y=8 (y=128): High platform (X=300-380) + Staircase step 2 (X=650-710)
+# Y=8 (y=128): High platform (X=304-384) + Staircase step 2 (X=656-720)
 row_8 = [TILE_EMPTY] * WIDTH
-row_8[19:24] = [TILE_STONE] * 5   # X=300-380 (19*16=304, roughly 300)
-row_8[41:45] = [TILE_STONE] * 4   # Staircase step 2
+row_8[19:24] = [TILE_STONE] * 5   # X=304-384 (19*16=304, 5 tiles = 80px)
+row_8[41:46] = [TILE_STONE] * 5   # Staircase step 2: 656-720 (tiles 41-46, but only need 41-45 for 64px)
 tile_ids.extend(row_8)
 
-# Y=9 (y=144): Mid platform (X=180-260) + Staircase step 1 + Gap platforms
+# Y=9 (y=144): Mid platform (X=176-256) + Staircase step 1
 row_9 = [TILE_EMPTY] * WIDTH
-row_9[11:16] = [TILE_STONE] * 5   # X=180-260 (11*16=176, roughly 180)
-row_9[26:30] = [TILE_STONE] * 4   # Gap left (X=420-480)
-row_9[31:35] = [TILE_STONE] * 4   # Gap right (X=500-560)
-row_9[36:40] = [TILE_STONE] * 4   # Staircase step 1
+row_9[11:16] = [TILE_STONE] * 5   # X=176-256 (11*16=176, 5 tiles = 80px)
+row_9[36:40] = [TILE_STONE] * 4   # Staircase step 1: 576-640 (4 tiles = 64px)
 tile_ids.extend(row_9)
 
-# Y=10 (y=160): Low platform (X=80-160)
+# Y=10 (y=160): Low platform + Gap platforms
 row_10 = [TILE_EMPTY] * WIDTH
-row_10[5:10] = [TILE_DIRT] * 5    # X=80-160 (5*16=80)
+row_10[5:10] = [TILE_DIRT] * 5    # Low platform: X=80-160 (5 tiles = 80px)
+row_10[26:30] = [TILE_STONE] * 4  # Gap left: X=416-480 (4 tiles = 64px, tiles 26-30)
+row_10[31:35] = [TILE_STONE] * 4  # Gap right: X=496-560 (4 tiles = 64px, tiles 31-35)
 tile_ids.extend(row_10)
 
 # Y=11 (y=176): Ground level (full width)
@@ -79,27 +79,28 @@ attributes = []
 for y in range(7):
     attributes.extend([0] * WIDTH)
 
-# Y=7: Staircase
+# Y=7: Staircase step 3
 attr_7 = [0] * WIDTH
 attr_7[45:50] = [TILE_SOLID] * 5
 attributes.extend(attr_7)
 
-# Y=8: High platform + Staircase
+# Y=8: High platform + Staircase step 2
 attr_8 = [0] * WIDTH
 attr_8[19:24] = [TILE_SOLID] * 5
-attr_8[41:45] = [TILE_SOLID] * 4
+attr_8[41:46] = [TILE_SOLID] * 5
 attributes.extend(attr_8)
 
-# Y=9: Mid platform + Gaps + Staircase
+# Y=9: Mid platform + Staircase step 1
 attr_9 = [0] * WIDTH
 attr_9[11:16] = [TILE_SOLID] * 5
-attr_9[26:35] = [TILE_SOLID] * 9   # Gap platforms
 attr_9[36:40] = [TILE_SOLID] * 4
 attributes.extend(attr_9)
 
-# Y=10: Low platform
+# Y=10: Low platform + Gap platforms
 attr_10 = [0] * WIDTH
-attr_10[5:10] = [TILE_SOLID] * 5
+attr_10[5:10] = [TILE_SOLID] * 5    # Low platform
+attr_10[26:30] = [TILE_SOLID] * 4   # Gap left
+attr_10[31:35] = [TILE_SOLID] * 4   # Gap right
 attributes.extend(attr_10)
 
 # Y=11: Ground (solid)

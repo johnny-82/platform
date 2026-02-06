@@ -31,14 +31,14 @@ struct Platform {
 #define MAX_PLATFORMS 10
 struct Platform platforms[MAX_PLATFORMS] = {
     {0, 176, 1024, 32},     /* Ground platform - full width (tile Y=11, y=176) */
-    {80, 160, 80, 16},      /* Low platform (tile Y=10, y=160) - 16px jump from ground */
-    {180, 144, 80, 16},     /* Mid platform (tile Y=9, y=144) - 16px jump */
-    {300, 128, 80, 16},     /* High platform (tile Y=8, y=128) - 16px jump */
-    {420, 160, 60, 16},     /* Gap left (tile Y=10, y=160) - test fall gap */
-    {500, 160, 60, 16},     /* Gap right (tile Y=10, y=160) - 60px gap to cross */
-    {580, 144, 60, 16},     /* Staircase step 1 (tile Y=9, y=144) */
-    {650, 128, 60, 16},     /* Staircase step 2 (tile Y=8, y=128) */
-    {720, 112, 60, 16},     /* Staircase step 3 (tile Y=7, y=112) */
+    {80, 160, 80, 16},      /* Low platform (tile Y=10, y=160) - tiles 5-10 */
+    {176, 144, 80, 16},     /* Mid platform (tile Y=9, y=144) - tiles 11-16 */
+    {304, 128, 80, 16},     /* High platform (tile Y=8, y=128) - tiles 19-24 */
+    {416, 160, 64, 16},     /* Gap left (tile Y=10, y=160) - tiles 26-30, 64px wide */
+    {496, 160, 64, 16},     /* Gap right (tile Y=10, y=160) - tiles 31-35, 64px wide */
+    {576, 144, 64, 16},     /* Staircase step 1 (tile Y=9, y=144) - tiles 36-40 */
+    {656, 128, 64, 16},     /* Staircase step 2 (tile Y=8, y=128) - tiles 41-45 */
+    {720, 112, 80, 16},     /* Staircase step 3 (tile Y=7, y=112) - tiles 45-50 */
     {0, 0, 0, 0}            /* Unused */
 };
 int platform_count = 9;
