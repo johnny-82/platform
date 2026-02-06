@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generate a simple test map (64x12 tiles = 1024x192 pixels)
+Generate a test map that MATCHES the legacy platform definitions in main.c
 MAP format:
   - Header (16 bytes): magic="TMAP", version=1, width=64, height=12, tile_size=16, layer_count=1
   - Layer 0 tile IDs (768 bytes): 64 * 12 tiles
@@ -31,69 +31,78 @@ TILE_PLATFORM_ATTR = 0x02
 TILE_DAMAGE = 0x04
 
 # Create tile IDs array (64 x 12) - rows from top (Y=0) to bottom (Y=11)
+# ALIGNED TO LEGACY PLATFORM POSITIONS:
+# Y=11 (y=176): Ground at X=0-64
+# Y=10 (y=160): Low platform at X=5-10
+# Y=9 (y=144): Mid platform at X=11-16 + Staircase steps + Gap platforms
+# Y=8 (y=128): High platform at X=19-24 + Staircase step 2
+# Y=7 (y=112): Staircase step 3 at X=45-49
+
 tile_ids = []
 
-# Filler rows at top (Y=0-5, mostly empty)
-for y in range(6):
+# Empty rows at top (Y=0-6, mostly empty)
+for y in range(7):
     tile_ids.extend([TILE_EMPTY] * WIDTH)
 
-# Higher level (Y=6)
-high_row = [TILE_EMPTY] * WIDTH
-high_row[50:60] = [TILE_PLATFORM] * 10  # One-way platform
-tile_ids.extend(high_row)
+# Y=7 (y=112): Staircase step 3 (X=720-780 = X_tiles 45-49)
+row_7 = [TILE_EMPTY] * WIDTH
+row_7[45:50] = [TILE_STONE] * 5
+tile_ids.extend(row_7)
 
-# Middle level (Y=7 is empty, so skip)
-tile_ids.extend([TILE_EMPTY] * WIDTH)
+# Y=8 (y=128): High platform (X=300-380) + Staircase step 2 (X=650-710)
+row_8 = [TILE_EMPTY] * WIDTH
+row_8[19:24] = [TILE_STONE] * 5   # X=300-380 (19*16=304, roughly 300)
+row_8[41:45] = [TILE_STONE] * 4   # Staircase step 2
+tile_ids.extend(row_8)
 
-# Middle level (Y=8)
-middle_row = [TILE_EMPTY] * WIDTH
-middle_row[30:45] = [TILE_STONE] * 15  # Platform at X=30-45
-tile_ids.extend(middle_row)
+# Y=9 (y=144): Mid platform (X=180-260) + Staircase step 1 + Gap platforms
+row_9 = [TILE_EMPTY] * WIDTH
+row_9[11:16] = [TILE_STONE] * 5   # X=180-260 (11*16=176, roughly 180)
+row_9[26:30] = [TILE_STONE] * 4   # Gap left (X=420-480)
+row_9[31:35] = [TILE_STONE] * 4   # Gap right (X=500-560)
+row_9[36:40] = [TILE_STONE] * 4   # Staircase step 1
+tile_ids.extend(row_9)
 
-# Empty row (Y=9)
-tile_ids.extend([TILE_EMPTY] * WIDTH)
+# Y=10 (y=160): Low platform (X=80-160)
+row_10 = [TILE_EMPTY] * WIDTH
+row_10[5:10] = [TILE_DIRT] * 5    # X=80-160 (5*16=80)
+tile_ids.extend(row_10)
 
-# Second level (Y=10)
-second_row = [TILE_EMPTY] * WIDTH
-second_row[10:20] = [TILE_DIRT] * 10  # Platform at X=10-20
-tile_ids.extend(second_row)
-
-# Ground level (Y=11, bottom row)
+# Y=11 (y=176): Ground level (full width)
 ground_row = [TILE_GRASS] * WIDTH
 tile_ids.extend(ground_row)
 
 # Create attributes array (same size as tile IDs) - rows from top (Y=0) to bottom (Y=11)
 attributes = []
 
-# Filler row attributes at top (Y=0-5, all empty)
-for y in range(6):
+# Empty row attributes at top (Y=0-6)
+for y in range(7):
     attributes.extend([0] * WIDTH)
 
-# Higher level row (Y=6, one-way platform)
-high_attr = [0] * WIDTH
-for i in range(50, 60):
-    high_attr[i] = TILE_SOLID | TILE_PLATFORM_ATTR
-attributes.extend(high_attr)
+# Y=7: Staircase
+attr_7 = [0] * WIDTH
+attr_7[45:50] = [TILE_SOLID] * 5
+attributes.extend(attr_7)
 
-# Empty row (Y=7)
-attributes.extend([0] * WIDTH)
+# Y=8: High platform + Staircase
+attr_8 = [0] * WIDTH
+attr_8[19:24] = [TILE_SOLID] * 5
+attr_8[41:45] = [TILE_SOLID] * 4
+attributes.extend(attr_8)
 
-# Middle level row (Y=8)
-middle_attr = [0] * WIDTH
-for i in range(30, 45):
-    middle_attr[i] = TILE_SOLID
-attributes.extend(middle_attr)
+# Y=9: Mid platform + Gaps + Staircase
+attr_9 = [0] * WIDTH
+attr_9[11:16] = [TILE_SOLID] * 5
+attr_9[26:35] = [TILE_SOLID] * 9   # Gap platforms
+attr_9[36:40] = [TILE_SOLID] * 4
+attributes.extend(attr_9)
 
-# Empty row (Y=9)
-attributes.extend([0] * WIDTH)
+# Y=10: Low platform
+attr_10 = [0] * WIDTH
+attr_10[5:10] = [TILE_SOLID] * 5
+attributes.extend(attr_10)
 
-# Second level row (Y=10)
-second_attr = [0] * WIDTH
-for i in range(10, 20):
-    second_attr[i] = TILE_SOLID
-attributes.extend(second_attr)
-
-# Bottom row (Y=11, solid ground)
+# Y=11: Ground (solid)
 attributes.extend([TILE_SOLID] * WIDTH)
 
 # Write MAP file
