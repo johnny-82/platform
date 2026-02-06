@@ -521,43 +521,6 @@ void demo_with_background(void) {
             }
         }
 
-        /* Draw timer AFTER buffer shift so it's not scrolled */
-        /* Redraw background in timer area to keep it clean */
-        if (game_timer > 0) {
-            draw_background_rect(buffer, 280, 10, 35, 10, camera_x, camera_y);  /* Background */
-            draw_number(285, 13, game_timer, 255);  /* Shadow: true black (color 255), 1 pixel down */
-            draw_number(285, 12, game_timer, 15);   /* Text: white (color 15) on top */
-        }
-
-        /* Clear sprite's old position by redrawing background there */
-        if (last_player_x != player.x || last_player_y != player.y) {
-            if (tilemap != NULL) {
-                /* Tilemap: redraw the tile area */
-                int tile_x = last_player_x / 16;
-                int tile_y = last_player_y / 16;
-                int tile_x2 = (last_player_x + player.w + 15) / 16;
-                int tile_y2 = (last_player_y + player.h + 15) / 16;
-                int screen_x = tile_x * 16 - camera_x;
-                int screen_y = tile_y * 16 - camera_y;
-                int w = (tile_x2 - tile_x) * 16;
-                int h = (tile_y2 - tile_y) * 16;
-                /* Redraw tilemap area where sprite was */
-                int tx, ty;
-                for (ty = tile_y; ty < tile_y2; ty++) {
-                    for (tx = tile_x; tx < tile_x2; tx++) {
-                        int tile_id = tilemap->layers[0].tile_ids[ty * tilemap->header.width + tx];
-                        int sx = tx * 16 - camera_x;
-                        int sy = ty * 16 - camera_y;
-                        draw_tilemap_tile(buffer, tilemap, tile_id, sx, sy);
-                    }
-                }
-            } else {
-                /* Bitmap: use legacy method */
-                draw_background_rect(buffer, last_player_x - camera_x, last_player_y - camera_y,
-                                    player.w, player.h, camera_x, camera_y);
-            }
-        }
-
         /* Animate sprite only if moving */
         if (player.x != last_player_x || player.y != last_player_y) {
             animation_counter++;
@@ -593,6 +556,12 @@ void demo_with_background(void) {
                     }
                 }
             }
+        }
+
+        /* Draw timer LAST so it's always on top (not scrolled with background) */
+        if (game_timer > 0) {
+            draw_number(285, 13, game_timer, 255);  /* Shadow: true black (color 255), 1 pixel down */
+            draw_number(285, 12, game_timer, 15);   /* Text: white (color 15) on top */
         }
 
         /* Decrement timer each frame */

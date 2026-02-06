@@ -7,8 +7,8 @@ LD = wlink
 LFLAGS = option quiet
 
 TARGET = build/game.exe
-SOURCES = src/main.c src/video.c src/keyboard.c
-OBJECTS = $(SOURCES:.c=.obj)
+SOURCES = src/main.c src/video.c src/keyboard.c src/tilemap.c
+OBJECTS = src/main.obj src/video.obj src/keyboard.obj src/tilemap.obj
 
 # Default target
 all: $(TARGET)
@@ -18,14 +18,12 @@ $(TARGET): $(OBJECTS)
 	$(LD) $(LFLAGS) name $(TARGET) file {$(OBJECTS)}
 
 # Compile C files
-.c.obj:
+src/%.obj: src/%.c
 	$(CC) $(CFLAGS) -fo=$@ $<
 
 # Clean build artifacts
 clean:
-	@del /q src\*.obj 2>nul
-	@del /q build\*.exe 2>nul
-	@echo Cleaned.
+	rm -f src/*.obj build/*.exe
 
 # Run in DOSBox (if available)
 run: $(TARGET)
