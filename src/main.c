@@ -48,6 +48,10 @@ int on_ground = 0;          /* 1 se player è a terra, 0 se in aria */
 /* Tilemap */
 Tilemap *tilemap = NULL;
 
+/* Debug counters for landing and frame messages */
+int landing_count = 0;
+int frame_count = 0;
+
 /* Background buffer: 25 chunks of 8192 bytes instead of 1 large malloc */
 #define BG_CHUNK_SIZE 8192
 #define BG_CHUNK_COUNT 25
@@ -247,6 +251,13 @@ void update_player_physics(struct Sprite *p, int player_speed) {
             p->y = platform_top - p->h;  /* Position sprite so bottom touches platform top */
             p->vy = 0;
             on_ground = 1;
+
+            /* Debug: show landing and gravity info */
+            if (landing_count < 10) {
+                printf("[FRAME %d] LANDING at y=%d | vy=%d -> 0 | tile_y=%d platform_top=%d sprite_bottom=%d\n",
+                       landing_count, p->y, p->vy, platform_tile_y, platform_top, p->y + p->h);
+                landing_count++;
+            }
         }
     } else {
         /* Legacy: use hardcoded platform array */
