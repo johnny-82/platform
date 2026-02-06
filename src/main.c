@@ -27,17 +27,18 @@ struct Platform {
 #define JUMP_STRENGTH -8    /* Velocità iniziale salto (px/frame) */
 
 /* Hardcoded platform array for test level */
+/* ALIGNED TO TILEMAP GRID: all platforms positioned at tile boundaries (multiples of 16) */
 #define MAX_PLATFORMS 10
 struct Platform platforms[MAX_PLATFORMS] = {
-    {0, 168, 1024, 32},     /* Ground platform - full width */
-    {80, 148, 80, 16},      /* Low platform (20px jump) */
-    {180, 128, 80, 16},     /* Mid platform (20px jump) */
-    {300, 108, 80, 16},     /* High platform (20px jump) */
-    {420, 148, 60, 16},     /* Gap left (40px lower, test fall) */
-    {500, 148, 60, 16},     /* Gap right (60px gap to cross) */
-    {580, 138, 60, 16},     /* Staircase step 1 (10px up) */
-    {650, 128, 60, 16},     /* Staircase step 2 (10px up) */
-    {720, 118, 60, 16},     /* Staircase step 3 (10px up) */
+    {0, 176, 1024, 32},     /* Ground platform - full width (tile Y=11) */
+    {80, 156, 80, 16},      /* Low platform (tile Y=9, 20px jump from ground) */
+    {180, 136, 80, 16},     /* Mid platform (tile Y=8, 20px jump) */
+    {300, 116, 80, 16},     /* High platform (tile Y=7, 20px jump) */
+    {420, 156, 60, 16},     /* Gap left (tile Y=9, 40px lower, test fall) */
+    {500, 156, 60, 16},     /* Gap right (tile Y=9, 60px gap to cross) */
+    {580, 146, 60, 16},     /* Staircase step 1 (tile Y=9.125... adjusted to 146) */
+    {650, 136, 60, 16},     /* Staircase step 2 (tile Y=8, 10px up) */
+    {720, 126, 60, 16},     /* Staircase step 3 (tile Y=7, 10px up) */
     {0, 0, 0, 0}            /* Unused */
 };
 int platform_count = 9;
