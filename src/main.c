@@ -490,32 +490,11 @@ void demo_with_background(void) {
         if (camera_y < 0) camera_y = 0;
         if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
-        /* RENDERING: Draw background first (fills empty areas and provides base layer) */
+        /* RENDERING: Draw background first (complete redraw every frame to clear artifacts) */
         /* Always draw background as base - tilemap will render on top */
         if (background != NULL) {
-            if (last_camera_x < 0) {
-                /* First frame: draw entire screen */
-                draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
-                last_camera_x = camera_x;
-                last_camera_y = camera_y;
-            } else if (camera_x != last_camera_x || camera_y != last_camera_y) {
-                /* Camera moved: shift buffer and draw only the exposed edge */
-                int delta_x = camera_x - last_camera_x;
-
-                if (delta_x > 0) {
-                    /* Scrolled RIGHT: shift buffer left, draw right edge */
-                    memmove(buffer, buffer + delta_x, (320 - delta_x) * 200);
-                    draw_background_rect(buffer, 320 - delta_x, 0, delta_x, 200, camera_x, camera_y);
-                } else if (delta_x < 0) {
-                    /* Scrolled LEFT: shift buffer right, draw left edge */
-                    delta_x = -delta_x;
-                    memmove(buffer + delta_x, buffer, (320 - delta_x) * 200);
-                    draw_background_rect(buffer, 0, 0, delta_x, 200, camera_x, camera_y);
-                }
-
-                last_camera_x = camera_x;
-                last_camera_y = camera_y;
-            }
+            /* Draw entire background every frame (no memmove optimization to avoid sprite trails) */
+            draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
         } else {
             /* No background loaded, clear to black */
             memset(buffer, 0, 320 * 200);
