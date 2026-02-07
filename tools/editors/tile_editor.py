@@ -20,14 +20,22 @@ class TileEditor:
 
     # Layout constants
     PICKER_X = 20
-    PICKER_Y = 120
+    PICKER_Y = 130
     PICKER_SWATCH_SIZE = 24
     PICKER_SPACING = 2
     PICKER_PADDING = 5
 
-    CANVAS_X = 420
-    CANVAS_Y = 120
+    CANVAS_X = 460
+    CANVAS_Y = 130
     CANVAS_ZOOM = 16
+
+    # Mini palette (color picker)
+    MINI_PAL_SWATCH = 10
+    MINI_PAL_SPACING = 1
+    MINI_PAL_COLS = 16
+    MINI_PAL_ROWS = 16
+    MINI_PAL_X = CANVAS_X + TILE_SIZE * CANVAS_ZOOM + 30  # right of canvas
+    MINI_PAL_Y = CANVAS_Y
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -72,9 +80,8 @@ class TileEditor:
         self.font_small = pygame.font.Font(None, 16)
         self.font_label = pygame.font.Font(None, 14)
 
-        # Buttons
-        self.button_load = pygame.Rect(self.CANVAS_X, self.CANVAS_Y + 290, 90, 30)
-        self.button_save = pygame.Rect(self.CANVAS_X + 100, self.CANVAS_Y + 290, 90, 30)
+        # Dirty flag (unsaved changes)
+        self.dirty = False
 
     def load_tileset(self, filepath: str) -> bool:
         """Load tileset from file"""
@@ -87,7 +94,10 @@ class TileEditor:
 
     def save_tileset(self, filepath: str) -> bool:
         """Save tileset to file"""
-        return RawTilesetFormat.save(filepath, self.tileset_data)
+        result = RawTilesetFormat.save(filepath, self.tileset_data)
+        if result:
+            self.dirty = False
+        return result
 
     def select_tile(self, tile_id: int) -> bool:
         """
@@ -133,8 +143,9 @@ class TileEditor:
         # Draw toolbar
         self._render_toolbar(surface)
 
-        # Draw buttons
-        self._render_buttons(surface)
+        # Draw mini palette
+        self._render_mini_palette(surface, palette_colors)
+
 
     def _render_tile_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tileset picker grid"""
@@ -178,9 +189,11 @@ class TileEditor:
                 scaled = pygame.transform.scale(mini_surface, (self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE))
                 surface.blit(scaled, (x, y))
 
-            # Highlight selected tile
+            # Highlight selected tile (outside, blinking)
             if tile_id == self.selected_tile_id:
-                pygame.draw.rect(surface, self.COLOR_SELECTED, (x, y, self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE), 2)
+                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
+                sel_rect = pygame.Rect(x, y, self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE)
+                pygame.draw.rect(surface, sel_color, sel_rect.inflate(4, 4), 2)
 
     def _render_canvas(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tile editing canvas"""
@@ -197,6 +210,35 @@ class TileEditor:
             # Draw grid on canvas
             grid_canvas = self.canvas.render_grid(canvas_surface, self.CANVAS_ZOOM, (100, 100, 100), 100)
             surface.blit(grid_canvas, canvas_rect)
+
+    def _render_mini_palette(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
+        """Render mini color palette for color selection"""
+        # Title
+        title = self.font_small.render(f"Color: {self.current_color}", True, self.COLOR_TEXT)
+        surface.blit(title, (self.MINI_PAL_X, self.MINI_PAL_Y - 25))
+
+        # Background
+        grid_w = self.MINI_PAL_COLS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
+        grid_h = self.MINI_PAL_ROWS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
+        bg_rect = pygame.Rect(self.MINI_PAL_X - 3, self.MINI_PAL_Y - 3, grid_w + 6, grid_h + 6)
+        pygame.draw.rect(surface, (20, 20, 20), bg_rect)
+        pygame.draw.rect(surface, (80, 80, 80), bg_rect, 1)
+
+        # Draw swatches
+        for i in range(256):
+            row = i // self.MINI_PAL_COLS
+            col = i % self.MINI_PAL_COLS
+            x = self.MINI_PAL_X + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+
+            if i < len(palette_colors):
+                pygame.draw.rect(surface, palette_colors[i], (x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH))
+
+            # Highlight selected (outside, blinking)
+            if i == self.current_color:
+                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
+                sel_rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
+                pygame.draw.rect(surface, sel_color, sel_rect.inflate(4, 4), 2)
 
     def _render_toolbar(self, surface: pygame.Surface) -> None:
         """Render tool buttons and color selector"""
@@ -233,24 +275,11 @@ class TileEditor:
                 pygame.draw.rect(surface, color, color_rect)
                 pygame.draw.rect(surface, (200, 200, 200), color_rect, 1)
 
-    def _render_buttons(self, surface: pygame.Surface) -> None:
-        """Render Load/Save buttons"""
-        # Load button
-        pygame.draw.rect(surface, (60, 100, 150), self.button_load)
-        pygame.draw.rect(surface, (150, 150, 150), self.button_load, 2)
-        load_text = self.font_label.render("Load", True, (255, 255, 255))
-        load_rect = load_text.get_rect(center=self.button_load.center)
-        surface.blit(load_text, load_rect)
-
-        # Save button
-        pygame.draw.rect(surface, (100, 150, 60), self.button_save)
-        pygame.draw.rect(surface, (150, 150, 150), self.button_save, 2)
-        save_text = self.font_label.render("Save", True, (255, 255, 255))
-        save_rect = save_text.get_rect(center=self.button_save.center)
-        surface.blit(save_text, save_rect)
-
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse clicks"""
+        # Check mini palette clicks
+        self._handle_mini_palette_click(mouse_x, mouse_y)
+
         # Check tile picker clicks
         self._handle_picker_click(mouse_x, mouse_y)
 
@@ -260,11 +289,18 @@ class TileEditor:
         # Check canvas clicks
         self._handle_canvas_click(mouse_x, mouse_y)
 
-        # Check button clicks
-        if self.button_load.collidepoint(mouse_x, mouse_y):
-            print("Load button clicked")
-        elif self.button_save.collidepoint(mouse_x, mouse_y):
-            print("Save button clicked")
+    def _handle_mini_palette_click(self, mouse_x: int, mouse_y: int) -> None:
+        """Handle mini palette clicks"""
+        for i in range(256):
+            row = i // self.MINI_PAL_COLS
+            col = i % self.MINI_PAL_COLS
+            x = self.MINI_PAL_X + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
+
+            if rect.collidepoint(mouse_x, mouse_y):
+                self.current_color = i
+                return
 
     def _handle_picker_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle tileset picker clicks"""
@@ -314,6 +350,7 @@ class TileEditor:
             self.canvas.set_pixel(pixel_x, pixel_y, 0)
 
         self.update_selected_tile()
+        self.dirty = True
 
     def handle_drag(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse drag (for pencil/eraser)"""
@@ -324,6 +361,7 @@ class TileEditor:
                 color = self.current_color if self.current_tool == self.TOOL_PENCIL else 0
                 self.canvas.set_pixel(pixel_x, pixel_y, color)
                 self.update_selected_tile()
+                self.dirty = True
 
     def increment_color(self, delta: int) -> None:
         """Increment/decrement current color"""
@@ -333,3 +371,4 @@ class TileEditor:
         """Clear current tile"""
         self.canvas.clear(0)
         self.update_selected_tile()
+        self.dirty = True

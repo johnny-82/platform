@@ -68,6 +68,108 @@ class RawSpriteFormat:
             return False
 
 
+class SpriteFormat:
+    """Handler for .spr sprite files (SPRT header + concatenated frames)"""
+
+    MAGIC = b"SPRT"
+    VERSION = 1
+    HEADER_SIZE = 16
+    SPRITE_W = 32
+    SPRITE_H = 32
+    FRAME_SIZE = SPRITE_W * SPRITE_H  # 1024
+
+    @staticmethod
+    def load(filepath: str) -> Optional[Dict]:
+        """
+        Load .spr file
+
+        Returns:
+            Dict with width, height, frame_count, fps, flags, frames (list of ndarray)
+            or None on error
+        """
+        try:
+            with open(filepath, 'rb') as f:
+                header = f.read(SpriteFormat.HEADER_SIZE)
+                if len(header) < SpriteFormat.HEADER_SIZE:
+                    print(f"Error: File too small for header")
+                    return None
+
+                magic = header[0:4]
+                if magic != SpriteFormat.MAGIC:
+                    print(f"Error: Invalid magic {magic}")
+                    return None
+
+                version, width, height, frame_count, fps, flags = struct.unpack(
+                    '<HHHHHH', header[4:16]
+                )
+
+                if version != SpriteFormat.VERSION:
+                    print(f"Error: Unsupported version {version}")
+                    return None
+
+                frame_size = width * height
+                frames = []
+                for i in range(frame_count):
+                    data = f.read(frame_size)
+                    if len(data) != frame_size:
+                        print(f"Error: Not enough data for frame {i}")
+                        return None
+                    frame = np.frombuffer(data, dtype=np.uint8).reshape((height, width))
+                    frames.append(frame.copy())
+
+            print(f"✓ Sprite loaded: {filepath} ({frame_count} frames, {fps} fps)")
+            return {
+                'width': width,
+                'height': height,
+                'frame_count': frame_count,
+                'fps': fps,
+                'flags': flags,
+                'frames': frames,
+            }
+
+        except Exception as e:
+            print(f"Error loading sprite: {e}")
+            return None
+
+    @staticmethod
+    def save(filepath: str, frames: List[np.ndarray], fps: int = 10, flags: int = 0) -> bool:
+        """
+        Save .spr file
+
+        Args:
+            filepath: Output path
+            frames: List of (32, 32) uint8 arrays
+            fps: Animation speed
+            flags: Reserved
+        """
+        try:
+            if not frames:
+                print("Error: No frames to save")
+                return False
+
+            height, width = frames[0].shape
+
+            with open(filepath, 'wb') as f:
+                # Header
+                f.write(SpriteFormat.MAGIC)
+                f.write(struct.pack('<HHHHHH',
+                    SpriteFormat.VERSION,
+                    width, height,
+                    len(frames),
+                    fps, flags
+                ))
+                # Frame data
+                for frame in frames:
+                    f.write(frame.astype(np.uint8).tobytes())
+
+            print(f"✓ Sprite saved: {filepath} ({len(frames)} frames)")
+            return True
+
+        except Exception as e:
+            print(f"Error saving sprite: {e}")
+            return False
+
+
 class RawTilesetFormat:
     """Handler for 256x256 tileset .raw files (65536 bytes)"""
 

@@ -47,15 +47,15 @@ class PaletteEditor:
         self.selected_index = 0
         self.dragging_slider = -1  # -1=none, 0=R, 1=G, 2=B
 
-        # Layout
+        # Layout (below tab bar which ends at y=100)
         self.grid_x = self.GRID_PADDING
-        self.grid_y = self.GRID_PADDING
+        self.grid_y = 110
 
         # Color picker sliders (RGB)
         self.slider_x = self.grid_x + (self.SWATCH_SIZE + self.SPACING) * self.GRID_COLS + 30
         self.slider_y = self.grid_y + 20
 
-        # Preview and buttons
+        # Preview
         self.preview_x = self.slider_x
         self.preview_y = self.slider_y + 150
         self.preview_size = 80
@@ -64,9 +64,8 @@ class PaletteEditor:
         self.font_small = pygame.font.Font(None, 16)
         self.font_label = pygame.font.Font(None, 14)
 
-        # Load/Save buttons
-        self.button_load = pygame.Rect(self.slider_x, self.preview_y + 120, 90, 30)
-        self.button_save = pygame.Rect(self.slider_x + 100, self.preview_y + 120, 90, 30)
+        # Dirty flag (unsaved changes)
+        self.dirty = False
 
     def render(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """
@@ -100,9 +99,10 @@ class PaletteEditor:
             else:
                 pygame.draw.rect(surface, (0, 0, 0), rect)
 
-            # Highlight selected color
+            # Highlight selected color (outside, blinking)
             if i == self.selected_index:
-                pygame.draw.rect(surface, self.COLOR_SELECTED, rect, 3)
+                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
+                pygame.draw.rect(surface, sel_color, rect.inflate(4, 4), 2)
 
             # Mark transparency index
             if i == self.palette.transparency_index:
@@ -115,8 +115,6 @@ class PaletteEditor:
         # Draw preview
         self._render_preview(surface, palette_colors)
 
-        # Draw buttons
-        self._render_buttons(surface)
 
     def _render_color_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render RGB color picker sliders"""
@@ -174,22 +172,6 @@ class PaletteEditor:
         pygame.draw.rect(surface, color, preview_rect)
         pygame.draw.rect(surface, (100, 100, 100), preview_rect, 2)
 
-    def _render_buttons(self, surface: pygame.Surface) -> None:
-        """Render Load/Save buttons"""
-        # Load button
-        pygame.draw.rect(surface, (60, 100, 150), self.button_load)
-        pygame.draw.rect(surface, (150, 150, 150), self.button_load, 2)
-        load_text = self.font_label.render("Load", True, (255, 255, 255))
-        load_rect = load_text.get_rect(center=self.button_load.center)
-        surface.blit(load_text, load_rect)
-
-        # Save button
-        pygame.draw.rect(surface, (100, 150, 60), self.button_save)
-        pygame.draw.rect(surface, (150, 150, 150), self.button_save, 2)
-        save_text = self.font_label.render("Save", True, (255, 255, 255))
-        save_rect = save_text.get_rect(center=self.button_save.center)
-        surface.blit(save_text, save_rect)
-
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
         """
         Handle mouse click events
@@ -211,15 +193,6 @@ class PaletteEditor:
                 print(f"✓ Selected color {i}")
                 return
 
-        # Check button clicks
-        if self.button_load.collidepoint(mouse_x, mouse_y):
-            print("Load button clicked")
-            return
-
-        if self.button_save.collidepoint(mouse_x, mouse_y):
-            print("Save button clicked")
-            return
-
     def handle_slider_drag(self, mouse_x: int, mouse_y: int) -> None:
         """Handle color slider dragging"""
         if self.dragging_slider < 0:
@@ -240,6 +213,7 @@ class PaletteEditor:
             b = new_value
 
         self.palette.set_color(self.selected_index, r, g, b)
+        self.dirty = True
 
     def handle_drag_start(self, mouse_x: int, mouse_y: int) -> None:
         """Handle start of slider drag"""
@@ -262,7 +236,10 @@ class PaletteEditor:
 
     def save_palette(self, filepath: str) -> bool:
         """Save palette to file"""
-        return self.palette.save_raw(filepath)
+        result = self.palette.save_raw(filepath)
+        if result:
+            self.dirty = False
+        return result
 
     def load_palette(self, filepath: str) -> bool:
         """Load palette from file"""

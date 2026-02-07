@@ -33,17 +33,17 @@ class TilemapEditor:
 
     # Layout
     TILE_PICKER_X = 20
-    TILE_PICKER_Y = 120
+    TILE_PICKER_Y = 130
     TILE_PICKER_SWATCH = 20
     TILE_PICKER_SPACING = 1
 
-    MAP_VIEW_X = 280
-    MAP_VIEW_Y = 120
-    MAP_VIEW_WIDTH = 20 * 16  # 20 tiles wide
-    MAP_VIEW_HEIGHT = 12 * 16  # 12 tiles tall
+    MAP_VIEW_X = 210
+    MAP_VIEW_Y = 130
+    MAP_VIEW_WIDTH = 40 * 16  # 40 tiles wide
+    MAP_VIEW_HEIGHT = 14 * 16  # 14 tiles tall
 
-    ATTRS_X = 680
-    ATTRS_Y = 120
+    ATTRS_X = 860
+    ATTRS_Y = 130
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -76,6 +76,10 @@ class TilemapEditor:
         # View
         self.camera_x = 0
         self.camera_y = 0
+        self.zoom_level = 1.0
+        self.ZOOM_MIN = 0.5
+        self.ZOOM_MAX = 3.0
+        self.ZOOM_STEP = 0.25
 
         # Editing mode
         self.selected_attribute = self.TILE_SOLID
@@ -85,11 +89,12 @@ class TilemapEditor:
         self.font_small = pygame.font.Font(None, 16)
         self.font_label = pygame.font.Font(None, 14)
 
-        # Buttons
-        self.button_new = pygame.Rect(20, 450, 80, 30)
-        self.button_load = pygame.Rect(110, 450, 80, 30)
-        self.button_save = pygame.Rect(200, 450, 80, 30)
-        self.button_toggle_attrs = pygame.Rect(290, 450, 120, 30)
+        # Dirty flag (unsaved changes)
+        self.dirty = False
+
+        # Buttons (Toggle Attrs only)
+        btn_y = self.MAP_VIEW_Y + self.MAP_VIEW_HEIGHT + 20
+        self.button_toggle_attrs = pygame.Rect(20, btn_y, 120, 30)
 
     def load_tileset(self, filepath: str) -> bool:
         """Load tileset from file"""
@@ -116,7 +121,10 @@ class TilemapEditor:
             'tile_ids': self.tile_ids.copy(),
             'attributes': self.attributes.copy()
         }]
-        return TilemapFormat.save(filepath, self.map_width, self.map_height, layers)
+        result = TilemapFormat.save(filepath, self.map_width, self.map_height, layers)
+        if result:
+            self.dirty = False
+        return result
 
     def new_map(self, width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT) -> None:
         """Create new map"""
@@ -126,6 +134,7 @@ class TilemapEditor:
         self.attributes = np.zeros((height, width), dtype=np.uint8)
         self.camera_x = 0
         self.camera_y = 0
+        self.dirty = True
 
     def paint_tile(self, tile_x: int, tile_y: int, tile_id: int) -> bool:
         """Paint a tile on the map"""
@@ -133,6 +142,7 @@ class TilemapEditor:
             return False
 
         self.tile_ids[tile_y, tile_x] = tile_id
+        self.dirty = True
         return True
 
     def set_attribute(self, tile_x: int, tile_y: int, attr: int, enabled: bool) -> bool:
@@ -145,6 +155,7 @@ class TilemapEditor:
         else:
             self.attributes[tile_y, tile_x] &= ~attr
 
+        self.dirty = True
         return True
 
     def render(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
@@ -202,24 +213,36 @@ class TilemapEditor:
                 )
                 surface.blit(scaled, (x, y))
 
-            # Highlight selected tile
+            # Highlight selected tile (outside, blinking)
             if tile_id == self.selected_tile:
-                pygame.draw.rect(surface, self.COLOR_SELECTED, (x, y, self.TILE_PICKER_SWATCH, self.TILE_PICKER_SWATCH), 2)
+                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
+                sel_rect = pygame.Rect(x, y, self.TILE_PICKER_SWATCH, self.TILE_PICKER_SWATCH)
+                pygame.draw.rect(surface, sel_color, sel_rect.inflate(4, 4), 2)
 
     def _render_map_view(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
-        """Render tilemap viewport"""
-        # Title
-        title = self.font_small.render(f"Map: {self.map_width}x{self.map_height} tiles", True, self.COLOR_TEXT)
+        """Render tilemap viewport with zoom support"""
+        zoomed_tile = int(self.TILE_SIZE * self.zoom_level)
+
+        # Title with zoom info
+        title = self.font_small.render(
+            f"Map: {self.map_width}x{self.map_height} tiles | Zoom: {self.zoom_level:.1f}x | Arrows: scroll | Wheel: zoom",
+            True, self.COLOR_TEXT
+        )
         surface.blit(title, (self.MAP_VIEW_X, self.MAP_VIEW_Y - 25))
 
-        # Map background
+        # Map background (clip area)
         map_rect = pygame.Rect(self.MAP_VIEW_X - 2, self.MAP_VIEW_Y - 2, self.MAP_VIEW_WIDTH + 4, self.MAP_VIEW_HEIGHT + 4)
         pygame.draw.rect(surface, self.COLOR_TILE_BG, map_rect)
         pygame.draw.rect(surface, (80, 80, 80), map_rect, 2)
 
-        # Render visible tiles
-        tiles_x = self.MAP_VIEW_WIDTH // self.TILE_SIZE
-        tiles_y = self.MAP_VIEW_HEIGHT // self.TILE_SIZE
+        # Clip rendering to viewport
+        clip_rect = pygame.Rect(self.MAP_VIEW_X, self.MAP_VIEW_Y, self.MAP_VIEW_WIDTH, self.MAP_VIEW_HEIGHT)
+        old_clip = surface.get_clip()
+        surface.set_clip(clip_rect)
+
+        # Calculate visible tiles based on zoom
+        tiles_x = int(self.MAP_VIEW_WIDTH / zoomed_tile) + 1
+        tiles_y = int(self.MAP_VIEW_HEIGHT / zoomed_tile) + 1
 
         for screen_y in range(tiles_y):
             for screen_x in range(tiles_x):
@@ -241,17 +264,24 @@ class TilemapEditor:
                                 color = palette_colors[color_idx]
                                 tile_surface.set_at((tx, ty), color)
 
-                    screen_px = self.MAP_VIEW_X + screen_x * self.TILE_SIZE
-                    screen_py = self.MAP_VIEW_Y + screen_y * self.TILE_SIZE
+                    # Scale tile to zoom level
+                    if zoomed_tile != self.TILE_SIZE:
+                        tile_surface = pygame.transform.scale(tile_surface, (zoomed_tile, zoomed_tile))
+
+                    screen_px = self.MAP_VIEW_X + screen_x * zoomed_tile
+                    screen_py = self.MAP_VIEW_Y + screen_y * zoomed_tile
                     surface.blit(tile_surface, (screen_px, screen_py))
 
                     # Draw attribute overlay
                     if self.show_attributes and self.attributes[map_y, map_x] > 0:
                         for attr, color in self.ATTR_COLORS.items():
                             if self.attributes[map_y, map_x] & attr:
-                                attr_surface = pygame.Surface((self.TILE_SIZE, self.TILE_SIZE), pygame.SRCALPHA)
+                                attr_surface = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
                                 pygame.draw.rect(attr_surface, (*color, 100), attr_surface.get_rect(), 1)
                                 surface.blit(attr_surface, (screen_px, screen_py))
+
+        # Restore clip
+        surface.set_clip(old_clip)
 
     def _render_attributes_panel(self, surface: pygame.Surface) -> None:
         """Render tile attributes editing panel"""
@@ -270,16 +300,14 @@ class TilemapEditor:
             label_text = self.font_label.render(name, True, self.COLOR_TEXT)
             surface.blit(label_text, (self.ATTRS_X + 30, y + 3))
 
-            # Highlight selected attribute
+            # Highlight selected attribute (outside, blinking)
             if attr == self.selected_attribute:
-                pygame.draw.rect(surface, self.COLOR_SELECTED, checkbox_rect, 2)
+                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
+                pygame.draw.rect(surface, sel_color, checkbox_rect.inflate(4, 4), 2)
 
     def _render_buttons(self, surface: pygame.Surface) -> None:
         """Render control buttons"""
         buttons = [
-            (self.button_new, "New", (100, 100, 100)),
-            (self.button_load, "Load", (60, 100, 150)),
-            (self.button_save, "Save", (100, 150, 60)),
             (self.button_toggle_attrs, "Show Attrs", (150, 100, 60)),
         ]
 
@@ -303,14 +331,7 @@ class TilemapEditor:
         self._handle_attribute_click(mouse_x, mouse_y)
 
         # Check control buttons
-        if self.button_new.collidepoint(mouse_x, mouse_y):
-            self.new_map()
-            print("✓ New map created")
-        elif self.button_load.collidepoint(mouse_x, mouse_y):
-            print("Load button clicked")
-        elif self.button_save.collidepoint(mouse_x, mouse_y):
-            print("Save button clicked")
-        elif self.button_toggle_attrs.collidepoint(mouse_x, mouse_y):
+        if self.button_toggle_attrs.collidepoint(mouse_x, mouse_y):
             self.show_attributes = not self.show_attributes
             print(f"Attributes: {'shown' if self.show_attributes else 'hidden'}")
 
@@ -330,17 +351,17 @@ class TilemapEditor:
                 return
 
     def _handle_map_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle map viewport clicks"""
-        # Get relative position in map view
+        """Handle map viewport clicks (zoom-aware)"""
         rel_x = mouse_x - self.MAP_VIEW_X
         rel_y = mouse_y - self.MAP_VIEW_Y
 
         if not (0 <= rel_x < self.MAP_VIEW_WIDTH and 0 <= rel_y < self.MAP_VIEW_HEIGHT):
             return
 
-        # Convert to tile coordinates
-        screen_tile_x = rel_x // self.TILE_SIZE
-        screen_tile_y = rel_y // self.TILE_SIZE
+        # Convert to tile coordinates using zoom
+        zoomed_tile = int(self.TILE_SIZE * self.zoom_level)
+        screen_tile_x = rel_x // zoomed_tile
+        screen_tile_y = rel_y // zoomed_tile
 
         map_tile_x = self.camera_x + screen_tile_x
         map_tile_y = self.camera_y + screen_tile_y
@@ -362,3 +383,21 @@ class TilemapEditor:
     def handle_drag(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse drag (painting)"""
         self._handle_map_click(mouse_x, mouse_y)
+
+    def handle_scroll(self, direction: int) -> None:
+        """Handle mouse wheel zoom (direction: 1=up/zoom in, -1=down/zoom out)"""
+        if direction > 0:
+            self.zoom_level = min(self.ZOOM_MAX, self.zoom_level + self.ZOOM_STEP)
+        else:
+            self.zoom_level = max(self.ZOOM_MIN, self.zoom_level - self.ZOOM_STEP)
+
+    def handle_key(self, key: int) -> None:
+        """Handle keyboard input for camera scrolling"""
+        if key == pygame.K_LEFT:
+            self.camera_x = max(0, self.camera_x - 1)
+        elif key == pygame.K_RIGHT:
+            self.camera_x = min(self.map_width - 1, self.camera_x + 1)
+        elif key == pygame.K_UP:
+            self.camera_y = max(0, self.camera_y - 1)
+        elif key == pygame.K_DOWN:
+            self.camera_y = min(self.map_height - 1, self.camera_y + 1)
