@@ -7,8 +7,8 @@ LD = wlink
 LFLAGS = option quiet
 
 TARGET = build/game.exe
-SOURCES = src/main.c src/video.c src/keyboard.c src/tilemap.c
-OBJECTS = src/main.obj src/video.obj src/keyboard.obj src/tilemap.obj
+SOURCES = src/main.c src/video.c src/keyboard.c src/tilemap.c src/sprite.c
+OBJECTS = src/main.obj src/video.obj src/keyboard.obj src/tilemap.obj src/sprite.obj
 
 # Default target
 all: $(TARGET)

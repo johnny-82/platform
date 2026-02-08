@@ -40,20 +40,10 @@ if [ -f level01.map ]; then
   echo "  ✓ LEVEL01.MAP (tilemap level data)"
 fi
 
-# Copy background (legacy)
-mcopy -i platform.img assets/bg.raw "::ASSETS/BG.RAW"
-echo "  ✓ BG.RAW (1024x200 background - legacy)"
-
-# Copy sprite frames
-for i in 1 2 3 4; do
-  mcopy -i platform.img "assets/spr${i}.raw" "::ASSETS/SPR${i}.RAW"
-  echo "  ✓ SPR${i}.RAW (sprite frame $i)"
-done
-
-# Fallback background (320x200)
-if [ -f assets/bg320.raw ]; then
-  mcopy -i platform.img assets/bg320.raw "::ASSETS/BG320.RAW"
-  echo "  ✓ BG320.RAW (fallback 320x200)"
+# Copy player sprite (.spr format)
+if [ -f assets/player.spr ]; then
+  mcopy -i platform.img assets/player.spr "::ASSETS/PLAYER.SPR"
+  echo "  ✓ PLAYER.SPR (sprite sheet)"
 fi
 
 echo

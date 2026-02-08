@@ -4,38 +4,14 @@
 #include "tilemap.h"
 #include "video.h"
 
-/* Tileset chunked allocation (same as background system) */
+/* Tileset in 8 x 8KB chunks (near heap, compatible with fread) */
 #define TILESET_CHUNK_SIZE 8192
-#define TILESET_CHUNK_COUNT 8  /* 8 * 8KB = 64KB total */
+#define TILESET_CHUNK_COUNT 8
+/* Bit-shift constants for fast chunk indexing (no division!) */
+#define TILESET_SHIFT 13        /* 8192 = 2^13 */
+#define TILESET_MASK  0x1FFF    /* 8192 - 1 */
 
 static unsigned char far *tileset_chunks[TILESET_CHUNK_COUNT];
-
-/* Get far pointer to byte in chunked tileset buffer */
-static unsigned char far* get_tileset_ptr(int offset) {
-    int chunk_num = offset / TILESET_CHUNK_SIZE;
-    int chunk_offset = offset % TILESET_CHUNK_SIZE;
-
-    if (chunk_num >= TILESET_CHUNK_COUNT) {
-        return NULL;  /* Out of bounds */
-    }
-    return tileset_chunks[chunk_num] + chunk_offset;
-}
-
-/* Copy bytes from chunked tileset buffer, handling chunk boundaries */
-static void copy_tileset_scanline(unsigned char *dst, int src_offset, int count) {
-    int i = 0;
-    while (i < count) {
-        int chunk_num = (src_offset + i) / TILESET_CHUNK_SIZE;
-        int chunk_offset = (src_offset + i) % TILESET_CHUNK_SIZE;
-        int bytes_left_in_chunk = TILESET_CHUNK_SIZE - chunk_offset;
-        int bytes_to_copy = (count - i > bytes_left_in_chunk) ? bytes_left_in_chunk : (count - i);
-
-        unsigned char far *chunk_ptr = tileset_chunks[chunk_num] + chunk_offset;
-        memcpy(&dst[i], chunk_ptr, bytes_to_copy);
-
-        i += bytes_to_copy;
-    }
-}
 
 /* Load tilemap from MAP file and tileset from RAW file */
 Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
@@ -44,7 +20,7 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
     int i;
     long total_read;  /* Use long to avoid 16-bit int overflow */
     int map_size;
-    int chunk_num, chunk_offset, to_read, bytes_read;
+    int to_read, bytes_read;
     MapHeader header;
 
     /* Allocate tilemap structure */
@@ -128,17 +104,11 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
             return NULL;
         }
 
-        printf("[DEBUG] Layer %d loaded: %d bytes tile IDs, %d bytes attributes\n", i, map_size, map_size);
-        printf("[DEBUG] Last ground row (y=11): tile_id=%d attr=0x%02x\n",
-               map->layers[i].tile_ids[(header.height-1) * header.width],
-               map->layers[i].attributes[(header.height-1) * header.width]);
     }
 
     fclose(fp);
-    printf("[OK] Map loaded: %dx%d, %d layer(s)\n", header.width, header.height, header.layer_count);
 
-    /* Load tileset into chunked memory */
-    printf("[DEBUG] Allocating tileset chunks...\n");
+    /* Allocate tileset in 8 x 8KB chunks (near heap, works with fread) */
     for (i = 0; i < TILESET_CHUNK_COUNT; i++) {
         tileset_chunks[i] = (unsigned char far *)malloc(TILESET_CHUNK_SIZE);
         if (tileset_chunks[i] == NULL) {
@@ -147,74 +117,30 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
             return NULL;
         }
     }
-    printf("[DEBUG] Tileset chunks allocated\n");
 
-    printf("[DEBUG] Opening tileset file: %s\n", tileset_file);
     fp = fopen(tileset_file, "rb");
-
-    /* Try alternative path if first fails */
+    if (fp == NULL) fp = fopen("ASSETS\\TILESET.RAW", "rb");
+    if (fp == NULL) fp = fopen("ASSETS/TILESET.RAW", "rb");
     if (fp == NULL) {
-        printf("[DEBUG] First path failed, trying ASSETS\\TILESET.RAW\n");
-        fp = fopen("ASSETS\\TILESET.RAW", "rb");
-    }
-
-    if (fp == NULL) {
-        printf("[DEBUG] Second path failed, trying ASSETS/TILESET.RAW\n");
-        fp = fopen("ASSETS/TILESET.RAW", "rb");
-    }
-
-    if (fp == NULL) {
-        printf("[ERROR] Could not open tileset file\n");
+        printf("Could not open tileset file\n");
         free_tilemap(map);
         return NULL;
     }
-    printf("[DEBUG] Tileset file opened, reading...\n");
 
-    /* Read tileset in chunks (256x256 = 65536 bytes) */
+    /* Read tileset chunk by chunk */
     total_read = 0;
-    printf("[DEBUG] Starting to read tileset file...\n");
-
-    /* Try reading entire file in one go first */
-    bytes_read = fread(tileset_chunks[0], 1, 65536, fp);
-    printf("[DEBUG] fread() returned: %d bytes\n", bytes_read);
-
-    if (bytes_read > 0) {
-        total_read = bytes_read;
-    } else {
-        printf("[DEBUG] First fread failed, trying chunked read...\n");
-
-        /* Fallback: read in chunks */
-        total_read = 0;
-        while (total_read < 65536) {
-            unsigned char far *chunk_ptr;
-
-            chunk_num = total_read / TILESET_CHUNK_SIZE;
-            chunk_offset = total_read % TILESET_CHUNK_SIZE;
-            to_read = TILESET_CHUNK_SIZE - chunk_offset;
-
-            if (to_read > (65536 - total_read)) {
-                to_read = 65536 - total_read;
-            }
-
-            chunk_ptr = tileset_chunks[chunk_num] + chunk_offset;
-            bytes_read = fread(chunk_ptr, 1, to_read, fp);
-            printf("[DEBUG]   chunk %d: read %d bytes\n", chunk_num, bytes_read);
-
-            if (bytes_read <= 0) break;
-            total_read += bytes_read;
+    for (i = 0; i < TILESET_CHUNK_COUNT && total_read < 65536L; i++) {
+        to_read = TILESET_CHUNK_SIZE;
+        if ((long)to_read > 65536L - total_read) {
+            to_read = (int)(65536L - total_read);
         }
+        bytes_read = fread(tileset_chunks[i], 1, to_read, fp);
+        if (bytes_read <= 0) break;
+        total_read += bytes_read;
     }
-
     fclose(fp);
-    printf("[DEBUG] Tileset file closed. Total read: %ld bytes\n", total_read);
 
-    if (total_read != 65536) {
-        printf("[WARNING] Tileset incomplete: %ld/65536 bytes\n", total_read);
-    } else {
-        printf("[OK] Tileset loaded: 256x256 (65536 bytes)\n");
-    }
-
-    map->tileset = tileset_chunks[0];  /* For compatibility */
+    map->tileset = tileset_chunks[0];
 
     return map;
 }
@@ -251,20 +177,19 @@ void free_tilemap(Tilemap *map) {
 void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
                        int tile_id, int screen_x, int screen_y) {
     int tile_size = map->tile_size;
-    int tiles_per_row = 16;  /* Tileset is 256x256 (16x16 tile grid) */
-    int src_tx, src_ty, src_x, src_y;
+    int src_x, src_y;
     int draw_w, draw_h, dst_x, dst_y;
-    int row, src_offset, dst_offset;
+    int row;
+    unsigned long src_offset;
+    int dst_offset;
     unsigned char far *src_ptr;
-    static int tile_count = 0;
 
     if (tile_id == 0) return;  /* Skip empty tiles */
 
-    /* Calculate source position in tileset */
-    src_tx = tile_id % tiles_per_row;
-    src_ty = tile_id / tiles_per_row;
-    src_x = src_tx * tile_size;
-    src_y = src_ty * tile_size;
+    /* Calculate source position in tileset (16 tiles per row, 256px wide) */
+    /* Use bitwise ops: tile_id & 0x0F = % 16, tile_id >> 4 = / 16 */
+    src_x = (tile_id & 0x0F) * tile_size;
+    src_y = (tile_id >> 4) * tile_size;
 
     /* Clip to screen bounds */
     draw_w = tile_size;
@@ -291,29 +216,18 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
 
     if (draw_w <= 0 || draw_h <= 0) return;  /* Completely off-screen */
 
-    /* Debug disabled */
-    /* if (++tile_count <= 10) {
-        printf("[DEBUG] blit tile %d: src(%d,%d) dst(%d,%d) size(%dx%d)\n",
-               tile_id, src_x, src_y, dst_x, dst_y, draw_w, draw_h);
-    } */
-
-    /* Blit tile row by row */
+    /* Blit tile row by row — bit-shift chunk lookup (no division) */
     for (row = 0; row < draw_h; row++) {
-        /* Source offset in tileset (256 pixels wide) */
-        src_offset = ((src_y + row) * 256) + src_x;
-        /* Destination offset in buffer (320 pixels wide) */
+        /* Source: tileset is 256px wide, use shift instead of multiply */
+        src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
         dst_offset = ((dst_y + row) * 320) + dst_x;
 
-        /* Copy from chunked tileset buffer */
-        src_ptr = get_tileset_ptr(src_offset);
-        if (src_ptr == NULL) {
-            if (tile_count <= 10) {
-                printf("[DEBUG]   ERROR: get_tileset_ptr returned NULL for offset %d\n", src_offset);
-            }
-            break;
-        }
+        /* Fast chunk lookup: shift + mask instead of / and % */
+        src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
+                  + (unsigned int)(src_offset & TILESET_MASK);
 
-        copy_tileset_scanline(&buf[dst_offset], src_offset, draw_w);
+        /* Copy tile row from far tileset to buffer */
+        _fmemcpy(&buf[dst_offset], src_ptr, draw_w);
     }
 }
 
@@ -536,4 +450,94 @@ int check_platform_landing(Tilemap *map, int layer,
                            int x, int y, int w, int h,
                            int prev_y, int vy) {
     return (get_platform_landing_tile_y(map, layer, x, y, w, h, prev_y, vy) != -1) ? 1 : 0;
+}
+
+/* Draw foreground tiles from a layer, only within a screen rectangle.
+   Iterates only over tiles that overlap the given rect (max 3x3 tiles for a 32x32 sprite).
+   Used after drawing a sprite to let foreground tiles cover it. */
+void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
+                       int cam_x, int cam_y,
+                       int rect_x, int rect_y, int rect_w, int rect_h) {
+    int tile_size = map->tile_size;
+    int width = map->header.width;
+    int height = map->header.height;
+    int start_tx, start_ty, end_tx, end_ty;
+    int tx, ty, tile_idx, tile_id;
+    int screen_x, screen_y;
+    unsigned char *tile_ids;
+
+    if (layer >= map->header.layer_count) return;
+
+    /* Convert screen rect to world coords, then to tile range */
+    start_tx = (cam_x + rect_x) / tile_size;
+    start_ty = (cam_y + rect_y) / tile_size;
+    end_tx = (cam_x + rect_x + rect_w + tile_size - 1) / tile_size;
+    end_ty = (cam_y + rect_y + rect_h + tile_size - 1) / tile_size;
+
+    /* Clamp to map bounds */
+    if (start_tx < 0) start_tx = 0;
+    if (start_ty < 0) start_ty = 0;
+    if (end_tx > width) end_tx = width;
+    if (end_ty > height) end_ty = height;
+
+    tile_ids = map->layers[layer].tile_ids;
+
+    for (ty = start_ty; ty < end_ty; ty++) {
+        for (tx = start_tx; tx < end_tx; tx++) {
+            tile_idx = ty * width + tx;
+            tile_id = tile_ids[tile_idx];
+
+            if (tile_id == 0) continue;  /* Skip empty tiles */
+
+            screen_x = (tx * tile_size) - cam_x;
+            screen_y = (ty * tile_size) - cam_y;
+
+            draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+        }
+    }
+}
+
+/* Draw tiles from a layer only within a screen-space strip/rectangle.
+   Used for incremental scrolling: draws tiles that overlap the given
+   screen rectangle (strip_x, strip_y, strip_w, strip_h). */
+void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
+                        int cam_x, int cam_y,
+                        int strip_x, int strip_y, int strip_w, int strip_h) {
+    int tile_size = map->tile_size;
+    int width = map->header.width;
+    int height = map->header.height;
+    int start_tx, start_ty, end_tx, end_ty;
+    int tx, ty, tile_idx, tile_id;
+    int screen_x, screen_y;
+    unsigned char *tile_ids;
+
+    if (layer >= map->header.layer_count) return;
+
+    /* Convert screen strip to world coords, then to tile range */
+    start_tx = (cam_x + strip_x) / tile_size;
+    start_ty = (cam_y + strip_y) / tile_size;
+    end_tx = (cam_x + strip_x + strip_w + tile_size - 1) / tile_size;
+    end_ty = (cam_y + strip_y + strip_h + tile_size - 1) / tile_size;
+
+    /* Clamp to map bounds */
+    if (start_tx < 0) start_tx = 0;
+    if (start_ty < 0) start_ty = 0;
+    if (end_tx > width) end_tx = width;
+    if (end_ty > height) end_ty = height;
+
+    tile_ids = map->layers[layer].tile_ids;
+
+    for (ty = start_ty; ty < end_ty; ty++) {
+        for (tx = start_tx; tx < end_tx; tx++) {
+            tile_idx = ty * width + tx;
+            tile_id = tile_ids[tile_idx];
+
+            if (tile_id == 0) continue;
+
+            screen_x = (tx * tile_size) - cam_x;
+            screen_y = (ty * tile_size) - cam_y;
+
+            draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+        }
+    }
 }

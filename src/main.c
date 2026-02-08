@@ -7,6 +7,7 @@
 #include "video.h"
 #include "keyboard.h"
 #include "tilemap.h"
+#include "sprite.h"
 
 /* Sprite structure */
 struct Sprite {
@@ -25,6 +26,9 @@ struct Platform {
 #define GRAVITY 1           /* Accelerazione verso il basso (px/frame²) */
 #define TERMINAL_VELOCITY 8 /* Velocità massima caduta (px/frame) */
 #define JUMP_STRENGTH -8    /* Velocità iniziale salto (px/frame) */
+
+/* Sky color (palette index for empty tile areas) */
+#define SKY_COLOR 0
 
 /* Hardcoded platform array for test level */
 /* ALIGNED TO TILEMAP GRID: all platforms positioned at tile boundaries (multiples of 16) */
@@ -49,103 +53,26 @@ int on_ground = 0;          /* 1 se player è a terra, 0 se in aria */
 /* Tilemap */
 Tilemap *tilemap = NULL;
 
-/* Debug counters for landing and frame messages */
-int landing_count = 0;
-int frame_count = 0;
-int land_debug = 0;
+/* FPS tracking */
+int fps_display = 0;  /* Current displayed FPS value */
 
-/* Background buffer: 25 chunks of 8192 bytes instead of 1 large malloc */
-#define BG_CHUNK_SIZE 8192
-#define BG_CHUNK_COUNT 25
-unsigned char far *bg_chunks[BG_CHUNK_COUNT];
-
-/* Tile system for dirty rectangle tracking */
-#define TILE_WIDTH 16
-#define TILE_HEIGHT 16
-#define TILES_X (320 / TILE_WIDTH)      /* 20 tiles wide */
-#define TILES_Y ((200 + TILE_HEIGHT - 1) / TILE_HEIGHT)  /* 13 tiles tall */
-
-unsigned char dirty_tiles[TILES_X * TILES_Y];  /* Dirty tile flags */
-
-/* Copy bytes from chunked background buffer, handling chunk boundaries */
-void copy_scanline_from_bg(unsigned char *dst, long src_offset, int count) {
-    int i;
-    int chunk_num, chunk_offset, bytes_left_in_chunk, bytes_to_copy;
-    unsigned char far *chunk_ptr;
-
-    i = 0;
-    while (i < count) {
-        chunk_num = (src_offset + i) / BG_CHUNK_SIZE;
-        chunk_offset = (src_offset + i) % BG_CHUNK_SIZE;
-        bytes_left_in_chunk = BG_CHUNK_SIZE - chunk_offset;
-        bytes_to_copy = (count - i > bytes_left_in_chunk) ? bytes_left_in_chunk : (count - i);
-
-        chunk_ptr = bg_chunks[chunk_num] + chunk_offset;
-
-        /* Use memcpy for speed when copying from chunked far buffer */
-        memcpy(&dst[i], chunk_ptr, bytes_to_copy);
-
-        i += bytes_to_copy;
-    }
-}
-
-/* Get far pointer to byte in background buffer (chunked allocation) */
-unsigned char far * get_bg_ptr(long offset) {
-    int chunk_num = offset / BG_CHUNK_SIZE;
-    int chunk_offset = offset % BG_CHUNK_SIZE;
-
-    if (chunk_num >= BG_CHUNK_COUNT) {
-        return NULL;  /* Out of bounds */
-    }
-    return bg_chunks[chunk_num] + chunk_offset;
-}
-
-/* Mark a tile as dirty (needs redraw) */
-void invalidate_tile(int tx, int ty) {
-    if (tx >= 0 && tx < TILES_X && ty >= 0 && ty < TILES_Y) {
-        dirty_tiles[ty * TILES_X + tx] = 1;
-    }
-}
-
-/* Mark all tiles covering a rectangle as dirty */
-void invalidate_rect(int x, int y, int w, int h) {
-    int tx1 = x / TILE_WIDTH;
-    int ty1 = y / TILE_HEIGHT;
-    int tx2 = (x + w + TILE_WIDTH - 1) / TILE_WIDTH;
-    int ty2 = (y + h + TILE_HEIGHT - 1) / TILE_HEIGHT;
-    int tx, ty;
-
-    for (ty = ty1; ty < ty2 && ty < TILES_Y; ty++) {
-        for (tx = tx1; tx < tx2 && tx < TILES_X; tx++) {
-            invalidate_tile(tx, ty);
-        }
-    }
-}
-
-/* Draw background rect (for clearing sprite trails and scrolling) */
-void draw_background_rect(unsigned char *buf, int screen_x, int screen_y, int w, int h, int cam_x, int cam_y) {
-    int row;
-    long src_idx;
-    int y, dst_idx;
-    int bg_width = 1024;
-
-    if (buf == NULL) return;
-
-    /* Clamp to screen bounds */
-    if (screen_x < 0) screen_x = 0;
-    if (screen_y < 0) screen_y = 0;
-    if (screen_x + w > 320) w = 320 - screen_x;
-    if (screen_y + h > 200) h = 200 - screen_y;
-    if (w <= 0 || h <= 0) return;
+/* Copy rectangle from clean_bg to buffer (for erasing sprite trails) */
+void restore_rect(unsigned char *dst, unsigned char *src,
+                  int x, int y, int w, int h) {
+    int row, x1, x2, by, count;
 
     for (row = 0; row < h; row++) {
-        y = screen_y + row;
-        /* Calculate source offset in background (1024x200) */
-        src_idx = (long)(cam_y + y) * bg_width + (cam_x + screen_x);
-        dst_idx = y * 320 + screen_x;
+        by = y + row;
+        if (by < 0) continue;
+        if (by >= SCREEN_HEIGHT) break;
 
-        /* Copy scanline from background buffer, handling chunk boundaries safely */
-        copy_scanline_from_bg(&buf[dst_idx], src_idx, w);
+        x1 = (x < 0) ? 0 : x;
+        x2 = (x + w > SCREEN_WIDTH) ? SCREEN_WIDTH : x + w;
+        count = x2 - x1;
+        if (count <= 0) continue;
+
+        memcpy(&dst[by * SCREEN_WIDTH + x1],
+               &src[by * SCREEN_WIDTH + x1], count);
     }
 }
 
@@ -200,20 +127,14 @@ void draw_platforms_debug(unsigned char *buf, int cam_x, int cam_y) {
     }
 }
 
-/* Get executable file modification time - DISABLED for Open Watcom compatibility */
-void print_executable_time(void) {
-    printf("(Build info disabled for Open Watcom)\n");
-}
-
 /* Update player physics and movement (call once per frame) */
 void update_player_physics(struct Sprite *p, int player_speed) {
-    int prev_y;  /* Save Y before movement for landing detection */
-    int i;       /* Loop counter for platform collision */
-    struct Platform *landing_platform;  /* Track lowest landing platform */
-    int lowest_platform_y;  /* Y of lowest platform */
-    int sprite_center_x;  /* Center X of sprite for collision checks */
+    int prev_y;
+    int i;
+    struct Platform *landing_platform;
+    int lowest_platform_y;
+    int sprite_center_x;
 
-    /* Save previous Y position before any movement */
     prev_y = p->y;
 
     /* Apply gravity */
@@ -246,22 +167,17 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     /* Platform collision detection */
     on_ground = 0;
 
-    /* Find the LOWEST platform sprite is landing on (not the first one) */
-    /* Use sprite CENTER X for support check (not edges) */
     landing_platform = NULL;
     lowest_platform_y = -1;
-    sprite_center_x = p->x + p->w / 2;  /* Center of sprite */
+    sprite_center_x = p->x + p->w / 2;
 
     for (i = 0; i < platform_count; i++) {
         struct Platform *plat = &platforms[i];
-
-        /* Check if sprite center is horizontally over platform AND sprite collides vertically */
         int sprite_over_platform = (sprite_center_x >= plat->x && sprite_center_x < plat->x + plat->w);
         int vertical_collision = (p->y < plat->y + plat->h && p->y + p->h > plat->y);
 
         if (sprite_over_platform && vertical_collision) {
             if (is_landing_from_above(p, plat, prev_y)) {
-                /* Found a landing platform. Check if it's the LOWEST one */
                 if (plat->y > lowest_platform_y) {
                     landing_platform = plat;
                     lowest_platform_y = plat->y;
@@ -270,17 +186,10 @@ void update_player_physics(struct Sprite *p, int player_speed) {
         }
     }
 
-    /* Land on the lowest platform found */
     if (landing_platform != NULL) {
         p->y = landing_platform->y - p->h;
         p->vy = 0;
         on_ground = 1;
-
-        /* Debug: show where sprite lands */
-        if (land_debug++ < 5) {
-            printf("[LAND] Platform top=y%d | Sprite pos=y%d | Sprite bottom=y%d | Center_x=%d\n",
-                   landing_platform->y, p->y, p->y + p->h, sprite_center_x);
-        }
     }
 
     /* Screen bounds */
@@ -288,150 +197,51 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     if (p->x + p->w > 1024) p->x = 1024 - p->w;
     if (p->y < 0) {
         p->y = 0;
-        p->vy = 0;  /* Bonk head on ceiling */
+        p->vy = 0;
     }
 }
 
-/* Demo with background and animated sprite */
+/* Demo with tilemap and animated sprite */
 void demo_with_background(void) {
-    unsigned int frame;  /* FIXED: Use unsigned int for frame counter (frame goes up to 50000) */
-    int box_size, box_spacing, box_start_x, box_start_y;
-    int up_x, down_x, left_x, right_x;
-    int up_y, down_y, left_y, right_y;
-    int timeout_bar_x = 10;
-    int timeout_bar_y = 180;
-    int timeout_bar_h = 10;
-    int up_color, down_color, left_color, right_color;
-    union REGS regs;
-    int up_timer = 0, down_timer = 0, left_timer = 0, right_timer = 0;
-    int key_display_duration = 5;  /* 5 frames = ~100ms visual feedback after key release */
-    int game_timer = 300;  /* Countdown timer for performance testing */
+    unsigned int frame;
     struct Sprite player;
-    int player_speed = 2;  /* pixels per frame */
-    unsigned long start_ticks, end_ticks;
-    double elapsed_seconds, fps;
-    unsigned char far *background;  /* Use far pointer for >64KB buffer */
-    unsigned char *sprite_frames[4];
-    unsigned char palette[768];  /* VGA palette: 256 colors * 3 bytes (RGB) */
-    int sprite_width = 32, sprite_height = 32;
+    int player_speed = 2;
+    SpriteSheet *player_spr = NULL;
+    unsigned char palette[768];
+    unsigned char *clean_bg = NULL;  /* Pre-composed background (sky + tiles) */
     int current_frame = 0;
     int animation_counter = 0;
+    int anim_delay = 5;
     int last_player_x = 0, last_player_y = 0;
-    int dirty_x1, dirty_y1, dirty_x2, dirty_y2;
-    int camera_x = 0, camera_y = 0;  /* Camera position (top-left corner visible) */
-    int last_camera_x = -1, last_camera_y = -1;  /* Track camera movement (init to -1 to force first frame redraw) */
+    int camera_x = 0, camera_y = 0;
+    int last_camera_x = -1, last_camera_y = -1;
+    int old_screen_x = 0, old_screen_y = 0;  /* Previous frame sprite screen pos */
+    int spr_w = 32, spr_h = 32;              /* Sprite dimensions (cached) */
+    int bg_rebuild = 1;                       /* Force first-frame rebuild */
+    int clean_bg_valid = 0;                    /* 0 = clean_bg needs rebuild */
+    unsigned long fps_last_tick;               /* BIOS tick at last FPS update */
+    int fps_frame_count = 0;                   /* Frames since last FPS update */
+    unsigned long frame_tick;                  /* BIOS tick at start of frame */
     FILE *fp;
     int i, palette_loaded = 0;
 
-    /* Load background palette from file */
+    /* Try loading custom palette from file.
+       If not found, Mode 13h default VGA palette is used (all 256 colors). */
     memset(palette, 0, 768);
-    fp = fopen("BG_PAL.RAW", "rb");
+    fp = fopen("ASSETS\\BG_PAL.RAW", "rb");
+    if (fp == NULL) fp = fopen("ASSETS/BG_PAL.RAW", "rb");
+    if (fp == NULL) fp = fopen("assets/bg_pal.raw", "rb");
     if (fp != NULL) {
         int pal_bytes = fread(palette, 1, 768, fp);
         fclose(fp);
         if (pal_bytes == 768) {
             palette_loaded = 1;
-            printf("[OK] Palette loaded\n");
-        }
-    } else {
-        fp = fopen("assets/bg_pal.raw", "rb");
-        if (fp != NULL) {
-            int pal_bytes = fread(palette, 1, 768, fp);
-            fclose(fp);
-            palette_loaded = (pal_bytes == 768);
         }
     }
 
     /* Load tilemap from MAP file */
     if (tilemap == NULL) {
         tilemap = load_tilemap("level01.map", "assets/tileset.raw");
-        if (tilemap == NULL) {
-            printf("[WARNING] Could not load tilemap, will use legacy background\n");
-        } else {
-            printf("[OK] Tilemap loaded successfully\n");
-            printf("[DEBUG] Map: %dx%d, tile_size=%d, layers=%d\n",
-                   tilemap->header.width, tilemap->header.height,
-                   tilemap->tile_size, tilemap->header.layer_count);
-        }
-    }
-
-    /* Load background from file (1024x200 for scrolling) */
-    /* Use chunked allocation (25 x 8192 bytes) instead of single large malloc */
-    for (i = 0; i < BG_CHUNK_COUNT; i++) {
-        bg_chunks[i] = (unsigned char far *)malloc(BG_CHUNK_SIZE);
-        if (bg_chunks[i] == NULL) {
-            printf("[ERROR] Could not allocate background chunk %d\n", i);
-            break;
-        }
-    }
-    background = bg_chunks[0];  /* For compatibility, point to first chunk */
-
-    if (background != NULL) {
-        fp = fopen("ASSETS/BG.RAW", "rb");
-        if (fp != NULL) {
-            /* Read in 8KB chunks to avoid fread() limits on DOS */
-            long total_read = 0;
-            int chunk_size = 8192;
-            int to_read;
-            unsigned char far *chunk_ptr;
-            int bytes_read;
-
-            while (total_read < 204800) {
-                to_read = (204800 - total_read) > chunk_size ? chunk_size : (int)(204800 - total_read);
-                chunk_ptr = get_bg_ptr(total_read);
-                if (chunk_ptr == NULL) break;
-                bytes_read = fread(chunk_ptr, 1, to_read, fp);
-                if (bytes_read <= 0) break;
-                total_read += bytes_read;
-            }
-            fclose(fp);
-            printf("[OK] Background loaded: %ld bytes\n", total_read);
-        } else {
-            fp = fopen("ASSETS\\BG.RAW", "rb");
-            if (fp != NULL) {
-                int total_read = 0;
-                int chunk_size = 8192;
-                while (total_read < 204800) {
-                    int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
-                    int bytes_read = fread(background + total_read, 1, to_read, fp);
-                    if (bytes_read <= 0) break;
-                    total_read += bytes_read;
-                }
-                fclose(fp);
-            } else {
-                fp = fopen("assets/bg.raw", "rb");
-                if (fp != NULL) {
-                    int total_read = 0;
-                    int chunk_size = 8192;
-                    while (total_read < 204800) {
-                        int to_read = (204800 - total_read) > chunk_size ? chunk_size : (204800 - total_read);
-                        int bytes_read = fread(background + total_read, 1, to_read, fp);
-                        if (bytes_read <= 0) break;
-                        total_read += bytes_read;
-                    }
-                    fclose(fp);
-                } else {
-                    fp = fopen("ASSETS/BG320.RAW", "rb");
-                    if (fp != NULL) {
-                        int total_read = 0;
-                        int chunk_size = 8192;
-                        while (total_read < 64000) {
-                            int to_read = (64000 - total_read) > chunk_size ? chunk_size : (64000 - total_read);
-                            int bytes_read = fread(background + total_read, 1, to_read, fp);
-                            if (bytes_read <= 0) break;
-                            total_read += bytes_read;
-                        }
-                        fclose(fp);
-                        printf("[FALLBACK] Using BG320.RAW (320x200)\n");
-                    } else {
-                        printf("[ERROR] No background file found!\n");
-                        background = NULL;
-                    }
-                }
-            }
-        }
-    } else {
-        printf("[ERROR] Could not allocate 204800 bytes for background!\n");
     }
 
     /* Apply palette to VGA if loaded */
@@ -441,199 +251,330 @@ void demo_with_background(void) {
         }
     }
 
-    /* Load sprite frames from files */
-    for (i = 0; i < 4; i++) {
-        sprite_frames[i] = malloc(1024);  /* 32x32 = 1024 bytes */
-        if (sprite_frames[i] != NULL) {
-            char filename[32];
-            sprintf(filename, "assets/spr%d.raw", i + 1);
-            fp = fopen(filename, "rb");
-            if (fp != NULL) {
-                fread(sprite_frames[i], 1, 1024, fp);
-                fclose(fp);
-            } else {
-                printf("[ERROR] Could not load sprite frame %d\n", i + 1);
-                free(sprite_frames[i]);
-                sprite_frames[i] = NULL;
-            }
+    /* Load player sprite from .spr file */
+    player_spr = load_sprite("ASSETS/PLAYER.SPR");
+    if (player_spr == NULL) {
+        player_spr = load_sprite("assets/player.spr");
+    }
+    if (player_spr != NULL) {
+        if (player_spr->header.fps > 0) {
+            anim_delay = 18 / player_spr->header.fps;
+            if (anim_delay < 1) anim_delay = 1;
         }
     }
 
+    /* Allocate clean background buffer (64000 bytes = 320x200) */
+    clean_bg = (unsigned char *)malloc(64000u);
+    if (clean_bg != NULL) {
+        memset(clean_bg, SKY_COLOR, 64000u);
+    }
+
     /* Initialize player sprite - centered on screen */
-    player.x = 160 - 16;    /* Center X (320/2 - half width) */
-    player.y = 100 - 16;    /* Center Y (200/2 - half height) */
-    player.w = 32;          /* Width (sprite is 32x32) */
-    player.h = 32;          /* Height */
+    player.w = (player_spr != NULL) ? player_spr->header.width : 32;
+    player.h = (player_spr != NULL) ? player_spr->header.height : 32;
+    player.x = 160 - player.w / 2;
+    player.y = 100 - player.h / 2;
     player.vx = 0;
     player.vy = 0;
-    on_ground = 1;          /* Start on ground */
+    on_ground = 1;
     last_player_x = player.x;
     last_player_y = player.y;
-
-    printf("Starting demo with background scrolling...\n");
-    printf("Press ESC to exit, arrow keys to move\n");
-    getch();
+    spr_w = player.w;
+    spr_h = player.h;
 
     /* Install keyboard handler */
     init_keyboard();
     using_buffer = 1;
-    start_ticks = get_timer_ticks();
+    fps_last_tick = get_timer_ticks();
 
-    /* Mark all tiles as dirty initially for first-frame rendering */
-    for (i = 0; i < TILES_X * TILES_Y; i++) {
-        dirty_tiles[i] = 1;
-    }
+    /* Main game loop */
+    for (frame = 0; frame < 50000u; frame++) {
+        int screen_x, screen_y;
 
-    /* Main game loop - render with keyboard input */
-    for (frame = 0; frame < 5000; frame++) {  /* 5000 frames */
-        int old_using_buffer;
-
-        /* Check for ESC key to exit demo early */
         if (is_key_pressed(KEY_ESC)) break;
+
+        /* Record tick at frame start (for frame limiter) */
+        frame_tick = get_timer_ticks();
 
         /* Store old position to detect movement */
         last_player_x = player.x;
         last_player_y = player.y;
 
-        /* Update physics-based movement (gravity, jump, horizontal movement) */
+        /* Update physics */
         update_player_physics(&player, player_speed);
 
-        /* Update camera to follow player (keep player centered on screen) */
-        camera_x = player.x - 160 + player.w / 2;  /* Center X */
-        camera_y = player.y - 100 + player.h / 2;  /* Center Y */
+        /* Update camera to follow player (centered) */
+        camera_x = player.x - 160 + player.w / 2;
+        camera_y = player.y - 100 + player.h / 2;
 
-        /* Clamp camera to background bounds */
+        /* Clamp camera to tilemap bounds */
         if (camera_x < 0) camera_x = 0;
-        if (camera_x > 1024 - 320) camera_x = 1024 - 320;  /* Don't scroll past right edge */
+        if (camera_x > 1024 - 320) camera_x = 1024 - 320;
         if (camera_y < 0) camera_y = 0;
-        if (camera_y > 200 - 200) camera_y = 0;  /* No vertical scrolling (bg is exactly 200 tall) */
 
-        /* RENDERING: Draw background first (complete redraw every frame to clear artifacts) */
-        /* Always draw background as base - tilemap will render on top */
-        if (background != NULL) {
-            /* Draw entire background every frame (no memmove optimization to avoid sprite trails) */
-            draw_background_rect(buffer, 0, 0, 320, 200, camera_x, camera_y);
+        /* Player screen position (relative to camera) */
+        screen_x = player.x - camera_x;
+        screen_y = player.y - camera_y;
+
+        /* === RENDERING === */
+
+        if (camera_x != last_camera_x || camera_y != last_camera_y || bg_rebuild) {
+            int dx = camera_x - last_camera_x;
+            int dy = camera_y - last_camera_y;
+
+            if (bg_rebuild || abs(dx) >= 160 || abs(dy) >= 100) {
+                /* First frame or large jump: full redraw */
+                memset(buffer, SKY_COLOR, 64000u);
+                if (tilemap != NULL) {
+                    draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
+                }
+            } else {
+                /* Incremental scroll: shift buffer and draw new strip */
+                int row;
+
+                /* Erase old sprite BEFORE shifting (clear + restore tiles) */
+                {
+                    int ey, ex1, ex2;
+                    for (ey = 0; ey < spr_h; ey++) {
+                        int by = old_screen_y + ey;
+                        if (by < 0) continue;
+                        if (by >= 200) break;
+                        ex1 = (old_screen_x < 0) ? 0 : old_screen_x;
+                        ex2 = (old_screen_x + spr_w > 320) ? 320 : old_screen_x + spr_w;
+                        if (ex1 < ex2)
+                            memset(&buffer[by * 320 + ex1], SKY_COLOR, ex2 - ex1);
+                    }
+                }
+                if (tilemap != NULL) {
+                    draw_tilemap_strip(buffer, tilemap, 0,
+                                       last_camera_x, last_camera_y,
+                                       old_screen_x, old_screen_y, spr_w, spr_h);
+                }
+
+                /* (FPS area restored after shift, see below) */
+
+                if (dx != 0) {
+                    /* Horizontal shift */
+                    if (dx > 0) {
+                        /* Scrolling right: shift buffer left */
+                        for (row = 0; row < 200; row++) {
+                            memmove(&buffer[row * 320],
+                                    &buffer[row * 320 + dx],
+                                    320 - dx);
+                            /* Clear revealed strip on right */
+                            memset(&buffer[row * 320 + 320 - dx], SKY_COLOR, dx);
+                        }
+                    } else {
+                        /* Scrolling left: shift buffer right */
+                        int adx = -dx;
+                        for (row = 0; row < 200; row++) {
+                            memmove(&buffer[row * 320 + adx],
+                                    &buffer[row * 320],
+                                    320 - adx);
+                            /* Clear revealed strip on left */
+                            memset(&buffer[row * 320], SKY_COLOR, adx);
+                        }
+                    }
+                }
+
+                if (dy != 0) {
+                    /* Vertical shift */
+                    if (dy > 0) {
+                        /* Scrolling down: shift buffer up */
+                        memmove(buffer, &buffer[dy * 320],
+                                (unsigned)(200 - dy) * 320);
+                        /* Clear revealed strip at bottom */
+                        memset(&buffer[(200 - dy) * 320], SKY_COLOR,
+                               (unsigned)dy * 320);
+                    } else {
+                        /* Scrolling up: shift buffer down */
+                        int ady = -dy;
+                        memmove(&buffer[ady * 320], buffer,
+                                (unsigned)(200 - ady) * 320);
+                        /* Clear revealed strip at top */
+                        memset(buffer, SKY_COLOR, (unsigned)ady * 320);
+                    }
+                }
+
+                /* Redraw tiles in the newly revealed strips */
+                if (tilemap != NULL) {
+                    if (dx > 0) {
+                        /* New strip on the right edge */
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y,
+                                           320 - dx, 0, dx, 200);
+                    } else if (dx < 0) {
+                        /* New strip on the left edge */
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y,
+                                           0, 0, -dx, 200);
+                    }
+                    if (dy > 0) {
+                        /* New strip at the bottom */
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y,
+                                           0, 200 - dy, 320, dy);
+                    } else if (dy < 0) {
+                        /* New strip at the top */
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y,
+                                           0, 0, 320, -dy);
+                    }
+                }
+
+                /* Restore FPS area: clear shifted text, redraw tiles.
+                   Must cover y=0 to 14+|dy| to catch shifted fragments. */
+                {
+                    int fy;
+                    int fps_h = 14 + abs(dy);
+                    if (fps_h > 30) fps_h = 30;
+                    for (fy = 0; fy < fps_h; fy++) {
+                        memset(&buffer[fy * 320 + 280], SKY_COLOR, 40);
+                    }
+                    if (tilemap != NULL) {
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y,
+                                           280, 0, 40, fps_h);
+                    }
+                }
+            }
+
+            /* Draw sprite */
+            if (player_spr != NULL) {
+                draw_sprite(buffer, player_spr, current_frame, screen_x, screen_y);
+            }
+
+            /* Layer 1: foreground tiles OVER sprite (secret passages) */
+            if (tilemap != NULL && tilemap->header.layer_count >= 2) {
+                draw_tilemap_layer(buffer, tilemap, 1, camera_x, camera_y);
+            }
+
+            /* FPS counter */
+            draw_number(289, 5, fps_display, 0);
+            draw_number(288, 4, fps_display, 15);
+
+            /* Full screen flip */
+            flip_buffer();
+
+            last_camera_x = camera_x;
+            last_camera_y = camera_y;
+            bg_rebuild = 0;
+
+            /* Invalidate clean_bg (will rebuild when camera stops) */
+            clean_bg_valid = 0;
+
         } else {
-            /* No background loaded, clear to black */
-            memset(buffer, 0, 320 * 200);
+            /* Camera static: dirty rect optimization */
+
+            /* Rebuild clean_bg once when transitioning from scrolling to static */
+            if (!clean_bg_valid) {
+                memset(clean_bg, SKY_COLOR, 64000u);
+                if (tilemap != NULL) {
+                    draw_tilemap_layer(clean_bg, tilemap, 0, camera_x, camera_y);
+                    if (tilemap->header.layer_count >= 2) {
+                        draw_tilemap_layer(clean_bg, tilemap, 1, camera_x, camera_y);
+                    }
+                }
+                /* Copy clean_bg to buffer (one-time sync) */
+                memcpy(buffer, clean_bg, 64000u);
+                clean_bg_valid = 1;
+
+                /* Draw sprite + FPS for this transition frame */
+                if (player_spr != NULL) {
+                    draw_sprite(buffer, player_spr, current_frame, screen_x, screen_y);
+                }
+                if (tilemap != NULL && tilemap->header.layer_count >= 2) {
+                    draw_fg_over_rect(buffer, tilemap, 1, camera_x, camera_y,
+                                      screen_x, screen_y, spr_w, spr_h);
+                }
+                draw_number(289, 5, fps_display, 0);
+                draw_number(288, 4, fps_display, 15);
+                flip_buffer();
+            } else {
+                /* Normal dirty rect frame */
+
+                /* 1. Erase old sprite by restoring from clean_bg */
+                restore_rect(buffer, clean_bg, old_screen_x, old_screen_y, spr_w, spr_h);
+
+                /* 2. Erase old FPS counter area */
+                restore_rect(buffer, clean_bg, 288, 4, 32, 10);
+
+                /* 3. Draw sprite at new position */
+                if (player_spr != NULL) {
+                    draw_sprite(buffer, player_spr, current_frame, screen_x, screen_y);
+                }
+
+                /* 4. Draw foreground tiles over new sprite area */
+                if (tilemap != NULL && tilemap->header.layer_count >= 2) {
+                    draw_fg_over_rect(buffer, tilemap, 1, camera_x, camera_y,
+                                      screen_x, screen_y, spr_w, spr_h);
+                }
+
+                /* 5. Draw FPS counter */
+                draw_number(289, 5, fps_display, 0);
+                draw_number(288, 4, fps_display, 15);
+
+                /* 6. Partial flip: sprite dirty rect */
+                {
+                    int dx1, dy1, dx2, dy2;
+                    dx1 = (old_screen_x < screen_x) ? old_screen_x : screen_x;
+                    dy1 = (old_screen_y < screen_y) ? old_screen_y : screen_y;
+                    dx2 = (old_screen_x > screen_x) ? old_screen_x + spr_w : screen_x + spr_w;
+                    dy2 = (old_screen_y > screen_y) ? old_screen_y + spr_h : screen_y + spr_h;
+                    flip_buffer_dirty(dx1, dy1, dx2, dy2);
+                }
+
+                /* 7. Partial flip: FPS counter dirty rect */
+                flip_buffer_dirty(288, 4, 320, 14);
+            }
         }
 
-        /* Draw tilemap on top of background (tilemap tiles override background) */
-        if (tilemap != NULL) {
-            draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
-        }
+        /* Save sprite screen position for next frame */
+        old_screen_x = screen_x;
+        old_screen_y = screen_y;
 
         /* Animate sprite only if moving */
         if (player.x != last_player_x || player.y != last_player_y) {
             animation_counter++;
-            if (animation_counter >= 5) {  /* Change frame every 5 cycles */
+            if (animation_counter >= anim_delay) {
                 animation_counter = 0;
-                current_frame = (current_frame + 1) % 4;  /* Cycle through 4 frames */
+                if (player_spr != NULL) {
+                    current_frame = (current_frame + 1) % player_spr->header.frame_count;
+                }
             }
         } else {
-            /* Standing still - reset to frame 0 */
             current_frame = 0;
             animation_counter = 0;
         }
 
-        /* Draw animated sprite to buffer (with transparency - skip magenta pixels) */
-        /* Sprite is drawn at screen-relative coordinates (accounting for camera) */
-        if (sprite_frames[current_frame] != NULL && buffer != NULL) {
-            int sx, sy, bx, by, screen_x, screen_y;
-            unsigned char pixel;
-
-            /* Convert player world position to screen position (relative to camera) */
-            screen_x = player.x - camera_x;
-            screen_y = player.y - camera_y;
-
-            for (sy = 0; sy < sprite_height && screen_y + sy < 200; sy++) {
-                for (sx = 0; sx < sprite_width && screen_x + sx < 320; sx++) {
-                    if (screen_y + sy >= 0 && screen_x + sx >= 0) {
-                        bx = screen_x + sx;
-                        by = screen_y + sy;
-                        pixel = sprite_frames[current_frame][sy * sprite_width + sx];
-                        if (pixel != 255) {  /* Skip magenta (255) for transparency */
-                            buffer[by * 320 + bx] = pixel;
-                        }
-                    }
-                }
+        /* Update FPS counter (every ~1 second = 18 BIOS ticks) */
+        fps_frame_count++;
+        {
+            unsigned long now = get_timer_ticks();
+            if (now - fps_last_tick >= 18) {
+                fps_display = fps_frame_count;
+                fps_frame_count = 0;
+                fps_last_tick = now;
             }
         }
 
-        /* Draw timer LAST so it's always on top (not scrolled with background) */
-        if (game_timer > 0) {
-            draw_number(285, 13, game_timer, 255);  /* Shadow: true black (color 255), 1 pixel down */
-            draw_number(285, 12, game_timer, 15);   /* Text: white (color 15) on top */
+        /* Frame limiter: sync to BIOS timer (18.2 Hz) */
+        while (get_timer_ticks() == frame_tick) {
+            /* busy-wait until next BIOS tick (~55ms intervals) */
         }
-
-        /* Decrement timer each frame */
-        if (game_timer > 0) game_timer--;
-
-        /* Copy entire screen using fast assembly (rep movsw) */
-        flip_buffer();
     }
-
-    /* End timer and calculate FPS */
-    end_ticks = get_timer_ticks();
-    elapsed_seconds = (double)(end_ticks - start_ticks) / 18.2;
-    fps = (elapsed_seconds > 0) ? (double)frame / elapsed_seconds : 0;
-
-    printf("Frames: %u | Time: %.2f sec | FPS: %.1f\n", frame, elapsed_seconds, fps);
 
     /* Cleanup */
-    for (i = 0; i < BG_CHUNK_COUNT; i++) {
-        if (bg_chunks[i] != NULL) {
-            free(bg_chunks[i]);
-        }
-    }
-    for (i = 0; i < 4; i++) {
-        if (sprite_frames[i] != NULL) {
-            free(sprite_frames[i]);
-        }
-    }
-
-    /* Return to text mode to display stats clearly */
-    set_mode_text();
-
-    /* Print statistics to console */
-    printf("\n");
-    printf("========================================\n");
-    printf("       PERFORMANCE STATISTICS\n");
-    printf("========================================\n");
-    printf("\n");
-    printf("  Frames rendered: %u\n", frame);
-    printf("  Elapsed time:    %.2f seconds\n", elapsed_seconds);
-    printf("  Average FPS:     %.1f\n", fps);
-    printf("\n");
-    printf("========================================\n");
-    printf("\n");
-    printf("Press any key to exit...\n");
-
-    /* Wait for keypress using keyboard interrupt handler (keep it active) */
-    while (!is_key_pressed(KEY_ESC) &&
-           !is_key_pressed(KEY_SPACE) &&
-           !is_key_pressed(KEY_ENTER) &&
-           !is_key_pressed(KEY_1)) {
-        /* Busy-wait for key - will exit on ESC, SPACE, ENTER, or 1 */
-    }
-
-    /* Now cleanup keyboard after waiting for input */
     cleanup_keyboard();
+    if (clean_bg != NULL) free(clean_bg);
+    free_sprite(player_spr);
 }
 
 int main(void) {
-    printf("DOS Platformer Engine - Scrolling Demo\n");
-    printf("Background: 1024x200 | Sprite: 32x32\n");
-    printf("Assets: BG.RAW, SPR1-4.RAW, BG_PAL.RAW\n\n");
-
-    getch();
-
     set_mode_13h();
     init_buffer();
     demo_with_background();
     release_buffer();
     set_mode_text();
-
-    printf("Done!\n");
     return 0;
 }

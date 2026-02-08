@@ -46,6 +46,18 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
 void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
                        int tile_id, int screen_x, int screen_y);
 
+/* Draw foreground tiles from a layer, only within a screen rectangle.
+   Used to redraw foreground tiles over sprite area (secret passages). */
+void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
+                       int cam_x, int cam_y,
+                       int rect_x, int rect_y, int rect_w, int rect_h);
+
+/* Draw tiles from a layer only within a screen-space strip/rectangle.
+   Used for incremental scrolling (draw newly revealed tiles only). */
+void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
+                        int cam_x, int cam_y,
+                        int strip_x, int strip_y, int strip_w, int strip_h);
+
 /* Collision detection - tile queries */
 int get_tile_at_world(Tilemap *map, int layer, int world_x, int world_y);
 unsigned char get_tile_attribute(Tilemap *map, int layer, int world_x, int world_y);
