@@ -52,14 +52,6 @@ class TileEditor:
     TOOLS = ['Pencil', 'Fill', 'Eyedropper', 'Eraser']
 
     def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
-        """
-        Initialize tile editor
-
-        Args:
-            palette: VGAPalette instance
-            width: Editor width
-            height: Editor height
-        """
         self.palette = palette
         self.width = width
         self.height = height
@@ -73,8 +65,9 @@ class TileEditor:
         self.current_tool = self.TOOL_PENCIL
         self.current_color = 1  # Default to color 1
 
-        # Eyedropper preview
-        self.eyedropper_color = 0
+        # Tile thumbnail cache: list of 256 scaled pygame.Surface (or None)
+        self._tile_cache = [None] * self.TOTAL_TILES
+        self._cache_palette_id = None  # track palette changes
 
         # Font
         self.font_small = pygame.font.Font(None, 16)
@@ -83,11 +76,41 @@ class TileEditor:
         # Dirty flag (unsaved changes)
         self.dirty = False
 
+    def _invalidate_tile_cache(self, tile_id: int = -1):
+        """Invalidate tile cache. If tile_id=-1, invalidate all."""
+        if tile_id < 0:
+            self._tile_cache = [None] * self.TOTAL_TILES
+        elif 0 <= tile_id < self.TOTAL_TILES:
+            self._tile_cache[tile_id] = None
+
+    def _get_cached_tile(self, tile_id: int, palette_colors: list) -> Optional[pygame.Surface]:
+        """Get cached tile thumbnail, rendering it if needed."""
+        if self._tile_cache[tile_id] is not None:
+            return self._tile_cache[tile_id]
+
+        tile = RawTilesetFormat.get_tile(self.tileset_data, tile_id)
+        if tile is None:
+            return None
+
+        # Render tile to 16x16 surface using numpy for speed
+        mini_surface = pygame.Surface((self.TILE_SIZE, self.TILE_SIZE))
+        for ty in range(self.TILE_SIZE):
+            for tx in range(self.TILE_SIZE):
+                color_idx = tile[ty, tx]
+                if color_idx < len(palette_colors):
+                    mini_surface.set_at((tx, ty), palette_colors[color_idx])
+
+        # Scale to swatch size and cache
+        scaled = pygame.transform.scale(mini_surface, (self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE))
+        self._tile_cache[tile_id] = scaled
+        return scaled
+
     def load_tileset(self, filepath: str) -> bool:
         """Load tileset from file"""
         data = RawTilesetFormat.load(filepath)
         if data is not None:
             self.tileset_data = data.copy()
+            self._invalidate_tile_cache()
             self.select_tile(0)
             return True
         return False
@@ -100,40 +123,27 @@ class TileEditor:
         return result
 
     def select_tile(self, tile_id: int) -> bool:
-        """
-        Select a tile for editing
-
-        Args:
-            tile_id: Tile index (0-255)
-
-        Returns:
-            True if successful
-        """
         if not (0 <= tile_id < self.TOTAL_TILES):
             return False
-
         self.selected_tile_id = tile_id
-
-        # Extract tile from tileset
         tile_data = RawTilesetFormat.get_tile(self.tileset_data, tile_id)
         if tile_data is not None:
             self.canvas.load_data(tile_data)
-
         return True
 
     def update_selected_tile(self):
         """Save current canvas back to tileset"""
         tile_data = self.canvas.copy_data()
         RawTilesetFormat.set_tile(self.tileset_data, self.selected_tile_id, tile_data)
+        self._invalidate_tile_cache(self.selected_tile_id)
 
     def render(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
-        """
-        Render tile editor
+        # Check if palette changed — invalidate all cache
+        pal_id = id(palette_colors)
+        if pal_id != self._cache_palette_id:
+            self._invalidate_tile_cache()
+            self._cache_palette_id = pal_id
 
-        Args:
-            surface: pygame.Surface to render to
-            palette_colors: List of 256 RGB tuples (0-255)
-        """
         # Draw tile picker
         self._render_tile_picker(surface, palette_colors)
 
@@ -146,9 +156,8 @@ class TileEditor:
         # Draw mini palette
         self._render_mini_palette(surface, palette_colors)
 
-
     def _render_tile_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
-        """Render tileset picker grid"""
+        """Render tileset picker grid with cached thumbnails"""
         picker_width = (self.PICKER_SWATCH_SIZE + self.PICKER_SPACING) * self.TILES_PER_ROW + self.PICKER_SPACING
         picker_height = (self.PICKER_SWATCH_SIZE + self.PICKER_SPACING) * self.TILES_PER_ROW + self.PICKER_SPACING
         picker_rect = pygame.Rect(
@@ -165,7 +174,7 @@ class TileEditor:
         title = self.font_small.render("Tileset Picker (16x16 = 256 tiles)", True, self.COLOR_TEXT)
         surface.blit(title, (self.PICKER_X, self.PICKER_Y - 25))
 
-        # Draw tile swatches
+        # Draw tile swatches from cache
         for tile_id in range(self.TOTAL_TILES):
             row = tile_id // self.TILES_PER_ROW
             col = tile_id % self.TILES_PER_ROW
@@ -173,27 +182,15 @@ class TileEditor:
             x = self.PICKER_X + col * (self.PICKER_SWATCH_SIZE + self.PICKER_SPACING)
             y = self.PICKER_Y + row * (self.PICKER_SWATCH_SIZE + self.PICKER_SPACING)
 
-            # Get tile from tileset
-            tile = RawTilesetFormat.get_tile(self.tileset_data, tile_id)
-            if tile is not None:
-                # Render mini tile
-                mini_surface = pygame.Surface((self.TILE_SIZE, self.TILE_SIZE))
-                for ty in range(self.TILE_SIZE):
-                    for tx in range(self.TILE_SIZE):
-                        color_idx = tile[ty, tx]
-                        if color_idx < len(palette_colors):
-                            color = palette_colors[color_idx]
-                            mini_surface.set_at((tx, ty), color)
+            cached = self._get_cached_tile(tile_id, palette_colors)
+            if cached is not None:
+                surface.blit(cached, (x, y))
 
-                # Scale to swatch size
-                scaled = pygame.transform.scale(mini_surface, (self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE))
-                surface.blit(scaled, (x, y))
-
-            # Highlight selected tile (outside, blinking)
+            # Highlight selected tile
             if tile_id == self.selected_tile_id:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
                 sel_rect = pygame.Rect(x, y, self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE)
-                pygame.draw.rect(surface, sel_color, sel_rect.inflate(4, 4), 2)
+                pygame.draw.rect(surface, sel_color, sel_rect.inflate(2, 2), 1)
 
     def _render_canvas(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tile editing canvas"""
@@ -234,14 +231,14 @@ class TileEditor:
             if i < len(palette_colors):
                 pygame.draw.rect(surface, palette_colors[i], (x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH))
 
-            # Highlight selected (outside, blinking)
+            # Highlight selected
             if i == self.current_color:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
                 sel_rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
-                pygame.draw.rect(surface, sel_color, sel_rect.inflate(4, 4), 2)
+                pygame.draw.rect(surface, sel_color, sel_rect.inflate(2, 2), 1)
 
     def _render_toolbar(self, surface: pygame.Surface) -> None:
-        """Render tool buttons and color selector"""
+        """Render tool buttons"""
         toolbar_y = self.CANVAS_Y + 290
 
         # Tool buttons
@@ -263,17 +260,6 @@ class TileEditor:
             text = self.font_label.render(tool_name, True, (255, 255, 255))
             text_rect = text.get_rect(center=rect.center)
             surface.blit(text, text_rect)
-
-        # Current color preview
-        color_text = self.font_label.render(f"Color: {self.current_color}", True, self.COLOR_TEXT)
-        surface.blit(color_text, (self.CANVAS_X + 420, toolbar_y + 70))
-
-        if self.current_color < len(self.palette.colors):
-            color = self.palette.get_pygame_color(self.current_color)
-            if color:
-                color_rect = pygame.Rect(self.CANVAS_X + 480, toolbar_y + 70, 20, 20)
-                pygame.draw.rect(surface, color, color_rect)
-                pygame.draw.rect(surface, (200, 200, 200), color_rect, 1)
 
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse clicks"""
@@ -314,7 +300,6 @@ class TileEditor:
 
             if rect.collidepoint(mouse_x, mouse_y):
                 self.select_tile(tile_id)
-                print(f"✓ Selected tile {tile_id}")
                 return
 
     def _handle_tool_click(self, mouse_x: int, mouse_y: int) -> None:
@@ -327,7 +312,6 @@ class TileEditor:
 
             if rect.collidepoint(mouse_x, mouse_y):
                 self.current_tool = i
-                print(f"✓ Selected tool: {self.TOOLS[i]}")
                 return
 
     def _handle_canvas_click(self, mouse_x: int, mouse_y: int) -> None:
@@ -345,7 +329,6 @@ class TileEditor:
             color = self.canvas.get_pixel(pixel_x, pixel_y)
             if color >= 0:
                 self.current_color = color
-                print(f"✓ Picked color {color}")
         elif self.current_tool == self.TOOL_ERASER:
             self.canvas.set_pixel(pixel_x, pixel_y, 0)
 

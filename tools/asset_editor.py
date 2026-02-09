@@ -37,16 +37,16 @@ class AssetEditor:
 
     TABS = [
         ('Palette', 0),
-        ('Tiles', 1),
-        ('Sprites', 2),
+        ('Sprites', 1),
+        ('Tiles', 2),
         ('Tilemap', 3),
     ]
 
     # Default filenames per tab
     DEFAULT_FILENAMES = [
         'bg_pal.raw',
-        'tileset.raw',
         'spr1.raw',
+        'tileset.raw',
         'level01.map',
     ]
 
@@ -138,7 +138,7 @@ class AssetEditor:
 
     def _get_current_editor(self):
         """Get the editor instance for the current tab"""
-        editors = [self.palette_editor, self.tile_editor, self.sprite_editor, self.tilemap_editor]
+        editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor]
         return editors[self.current_tab]
 
     def _get_current_filename(self):
@@ -149,7 +149,7 @@ class AssetEditor:
         """Update sprite filename to match current sprite name"""
         s = self.sprite_editor._current_sprite_data()
         if s:
-            self.filenames[2] = f"{s['name']}.spr"
+            self.filenames[1] = f"{s['name']}.spr"
 
     def _get_filepath(self, filename=None):
         """Get full filepath for current tab"""
@@ -169,12 +169,12 @@ class AssetEditor:
                 print(f"✓ Palette saved: {filepath}")
                 return True
         elif self.current_tab == 1:
-            if self.tile_editor.save_tileset(filepath):
-                print(f"✓ Tileset saved: {filepath}")
-                return True
-        elif self.current_tab == 2:
             if self.sprite_editor.save_all(self.assets_path):
                 print(f"✓ All sprites saved")
+                return True
+        elif self.current_tab == 2:
+            if self.tile_editor.save_tileset(filepath):
+                print(f"✓ Tileset saved: {filepath}")
                 return True
         elif self.current_tab == 3:
             if self.tilemap_editor.save_map(filepath):
@@ -192,13 +192,13 @@ class AssetEditor:
                 print(f"✓ Palette loaded: {filepath}")
                 return True
         elif self.current_tab == 1:
-            if self.tile_editor.load_tileset(filepath):
-                print(f"✓ Tileset loaded: {filepath}")
-                return True
-        elif self.current_tab == 2:
             self.sprite_editor.load_sprites(self.assets_path)
             if self.sprite_editor.sprites:
                 print(f"✓ Sprites reloaded ({len(self.sprite_editor.sprites)} sprites)")
+                return True
+        elif self.current_tab == 2:
+            if self.tile_editor.load_tileset(filepath):
+                print(f"✓ Tileset loaded: {filepath}")
                 return True
         elif self.current_tab == 3:
             if self.tilemap_editor.load_map(filepath):
@@ -241,7 +241,7 @@ class AssetEditor:
                 pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
 
             # Dirty indicator
-            editors = [self.palette_editor, self.tile_editor, self.sprite_editor, self.tilemap_editor]
+            editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor]
             label = name
             if editors[i].dirty:
                 label = f"* {name}"
@@ -677,10 +677,10 @@ class AssetEditor:
             self.filename_cursor += 1
 
         # Update stored filename
-        if self.current_tab == 2:
+        if self.current_tab == 1:
             # For sprites, we don't store - it's dynamic from frame id
             # but allow override
-            self.filenames[2] = filename
+            self.filenames[1] = filename
         else:
             self.filenames[self.current_tab] = filename
 
@@ -753,7 +753,7 @@ class AssetEditor:
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button in (4, 5):  # Mouse wheel
                     direction = 1 if event.button == 4 else -1
-                    if self.current_tab == 2:
+                    if self.current_tab == 1:
                         self.sprite_editor.handle_scroll(direction)
                     elif self.current_tab == 3:
                         self.tilemap_editor.handle_scroll(direction)
@@ -776,9 +776,9 @@ class AssetEditor:
                             if not self.palette_editor.is_dragging():
                                 self.palette_editor.handle_click(event.pos[0], event.pos[1])
                         elif self.current_tab == 1:
-                            self.tile_editor.handle_click(event.pos[0], event.pos[1])
-                        elif self.current_tab == 2:
                             self.sprite_editor.handle_click(event.pos[0], event.pos[1])
+                        elif self.current_tab == 2:
+                            self.tile_editor.handle_click(event.pos[0], event.pos[1])
                         elif self.current_tab == 3:
                             self.tilemap_editor.handle_click(event.pos[0], event.pos[1])
                         self.mouse_dragging = True
@@ -794,9 +794,9 @@ class AssetEditor:
                     if self.current_tab == 0:
                         self.palette_editor.handle_slider_drag(event.pos[0], event.pos[1])
                     elif self.current_tab == 1:
-                        self.tile_editor.handle_drag(event.pos[0], event.pos[1])
-                    elif self.current_tab == 2:
                         self.sprite_editor.handle_drag(event.pos[0], event.pos[1])
+                    elif self.current_tab == 2:
+                        self.tile_editor.handle_drag(event.pos[0], event.pos[1])
                     elif self.current_tab == 3:
                         self.tilemap_editor.handle_drag(event.pos[0], event.pos[1])
 
@@ -807,7 +807,11 @@ class AssetEditor:
                     continue
 
                 # Forward to sprite editor for rename mode
-                if self.current_tab == 2 and self.sprite_editor.handle_key(event):
+                if self.current_tab == 1 and self.sprite_editor.handle_key(event):
+                    continue
+
+                # Forward to tilemap editor for resize text fields
+                if self.current_tab == 3 and self.tilemap_editor.handle_key_event(event):
                     continue
 
                 if event.key == pygame.K_ESCAPE:
@@ -821,19 +825,19 @@ class AssetEditor:
                         self.tilemap_editor.handle_key(event.key)
                     elif event.key == pygame.K_UP:
                         if self.current_tab == 1:
-                            self.tile_editor.increment_color(1)
-                        elif self.current_tab == 2:
                             self.sprite_editor.increment_color(1)
+                        elif self.current_tab == 2:
+                            self.tile_editor.increment_color(1)
                     elif event.key == pygame.K_DOWN:
                         if self.current_tab == 1:
-                            self.tile_editor.increment_color(-1)
-                        elif self.current_tab == 2:
                             self.sprite_editor.increment_color(-1)
+                        elif self.current_tab == 2:
+                            self.tile_editor.increment_color(-1)
                 elif event.key == pygame.K_DELETE:
                     if self.current_tab == 1:
-                        self.tile_editor.clear_tile()
-                    elif self.current_tab == 2:
                         self.sprite_editor.clear_frame()
+                    elif self.current_tab == 2:
+                        self.tile_editor.clear_tile()
 
     def _render(self):
         """Render one frame"""
@@ -850,9 +854,9 @@ class AssetEditor:
         if self.current_tab == 0:
             self._render_palette_editor()
         elif self.current_tab == 1:
-            self._render_tiles_editor()
-        elif self.current_tab == 2:
             self._render_sprites_editor()
+        elif self.current_tab == 2:
+            self._render_tiles_editor()
         elif self.current_tab == 3:
             self._render_tilemap_editor()
 
@@ -874,7 +878,7 @@ class AssetEditor:
 
     def update(self, dt: float):
         """Update game state (animations, etc.)"""
-        if self.current_tab == 2:
+        if self.current_tab == 1:
             self.sprite_editor.update_animation(dt)
 
     def run(self):

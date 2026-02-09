@@ -32,15 +32,13 @@ class PaletteEditor:
     COLOR_TRANSPARENT = (255, 0, 255)
     COLOR_TEXT = (200, 200, 200)
 
-    def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
-        """
-        Initialize palette editor
+    # Gradient states
+    GRAD_IDLE = 0
+    GRAD_SELECT_START = 1
+    GRAD_SELECT_END = 2
+    GRAD_READY = 3
 
-        Args:
-            palette: VGAPalette instance to edit
-            width: Editor width
-            height: Editor height
-        """
+    def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
         self.palette = palette
         self.width = width
         self.height = height
@@ -60,21 +58,20 @@ class PaletteEditor:
         self.preview_y = self.slider_y + 150
         self.preview_size = 80
 
+        # Gradient tool
+        self.gradient_state = self.GRAD_IDLE
+        self.gradient_start = -1
+        self.gradient_end = -1
+
         # Font
         self.font_small = pygame.font.Font(None, 16)
         self.font_label = pygame.font.Font(None, 14)
+        self.font_btn = pygame.font.Font(None, 18)
 
         # Dirty flag (unsaved changes)
         self.dirty = False
 
     def render(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
-        """
-        Render palette editor
-
-        Args:
-            surface: pygame.Surface to render to
-            palette_colors: List of 256 RGB tuples (0-255)
-        """
         # Draw grid background
         grid_width = (self.SWATCH_SIZE + self.SPACING) * self.GRID_COLS + self.SPACING
         grid_height = (self.SWATCH_SIZE + self.SPACING) * self.GRID_ROWS + self.SPACING
@@ -102,7 +99,23 @@ class PaletteEditor:
             # Highlight selected color (outside, blinking)
             if i == self.selected_index:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
-                pygame.draw.rect(surface, sel_color, rect.inflate(4, 4), 2)
+                pygame.draw.rect(surface, sel_color, rect.inflate(2, 2), 1)
+
+            # Gradient start/end markers
+            if i == self.gradient_start and self.gradient_state != self.GRAD_IDLE:
+                pygame.draw.rect(surface, (0, 255, 0), rect.inflate(4, 4), 1)
+            if i == self.gradient_end and self.gradient_state >= self.GRAD_READY:
+                pygame.draw.rect(surface, (255, 100, 0), rect.inflate(4, 4), 1)
+
+            # Gradient range highlight
+            if (self.gradient_state >= self.GRAD_READY and
+                self.gradient_start >= 0 and self.gradient_end >= 0):
+                lo = min(self.gradient_start, self.gradient_end)
+                hi = max(self.gradient_start, self.gradient_end)
+                if lo <= i <= hi:
+                    mark_surf = pygame.Surface((self.SWATCH_SIZE, self.SWATCH_SIZE), pygame.SRCALPHA)
+                    pygame.draw.rect(mark_surf, (255, 255, 255, 40), mark_surf.get_rect())
+                    surface.blit(mark_surf, (x, y))
 
             # Mark transparency index
             if i == self.palette.transparency_index:
@@ -115,6 +128,8 @@ class PaletteEditor:
         # Draw preview
         self._render_preview(surface, palette_colors)
 
+        # Draw gradient tool
+        self._render_gradient_tool(surface, palette_colors)
 
     def _render_color_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render RGB color picker sliders"""
@@ -172,13 +187,154 @@ class PaletteEditor:
         pygame.draw.rect(surface, color, preview_rect)
         pygame.draw.rect(surface, (100, 100, 100), preview_rect, 2)
 
-    def handle_click(self, mouse_x: int, mouse_y: int) -> None:
-        """
-        Handle mouse click events
+    def _render_gradient_tool(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
+        """Render gradient/shade tool UI"""
+        gx = self.slider_x
+        gy = self.preview_y + self.preview_size + 30
 
-        Args:
-            mouse_x, mouse_y: Mouse coordinates
-        """
+        # Title
+        title = self.font_small.render("Sfumatura", True, self.COLOR_TEXT)
+        surface.blit(title, (gx, gy - 20))
+
+        # Status message
+        state_msgs = {
+            self.GRAD_IDLE: "Clicca 'Da' per iniziare",
+            self.GRAD_SELECT_START: "Seleziona il colore di partenza...",
+            self.GRAD_SELECT_END: "Seleziona il colore di arrivo...",
+            self.GRAD_READY: "Pronto! Clicca 'Sfuma' per applicare",
+        }
+        msg_color = (150, 200, 150) if self.gradient_state == self.GRAD_READY else (150, 150, 150)
+        msg = self.font_label.render(state_msgs[self.gradient_state], True, msg_color)
+        surface.blit(msg, (gx, gy))
+
+        # "Da" (from) button + color preview
+        btn_w, btn_h = 50, 24
+        self.btn_grad_start = pygame.Rect(gx, gy + 20, btn_w, btn_h)
+        active = self.gradient_state == self.GRAD_SELECT_START
+        bg = (80, 150, 80) if active else (60, 90, 60)
+        pygame.draw.rect(surface, bg, self.btn_grad_start)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_grad_start, 1)
+        t = self.font_btn.render("Da", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_grad_start.center))
+
+        # Show start color
+        if self.gradient_start >= 0 and self.gradient_start < len(palette_colors):
+            sc = palette_colors[self.gradient_start]
+            cr = pygame.Rect(gx + btn_w + 8, gy + 20, btn_h, btn_h)
+            pygame.draw.rect(surface, sc, cr)
+            pygame.draw.rect(surface, (150, 150, 150), cr, 1)
+            idx_text = self.font_label.render(f"#{self.gradient_start}", True, self.COLOR_TEXT)
+            surface.blit(idx_text, (cr.right + 5, cr.y + 6))
+
+        # "A" (to) button + color preview
+        self.btn_grad_end = pygame.Rect(gx + 150, gy + 20, btn_w, btn_h)
+        active = self.gradient_state == self.GRAD_SELECT_END
+        bg = (150, 120, 50) if active else (90, 70, 40)
+        pygame.draw.rect(surface, bg, self.btn_grad_end)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_grad_end, 1)
+        t = self.font_btn.render("A", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_grad_end.center))
+
+        # Show end color
+        if self.gradient_end >= 0 and self.gradient_end < len(palette_colors):
+            ec = palette_colors[self.gradient_end]
+            cr = pygame.Rect(gx + 150 + btn_w + 8, gy + 20, btn_h, btn_h)
+            pygame.draw.rect(surface, ec, cr)
+            pygame.draw.rect(surface, (150, 150, 150), cr, 1)
+            idx_text = self.font_label.render(f"#{self.gradient_end}", True, self.COLOR_TEXT)
+            surface.blit(idx_text, (cr.right + 5, cr.y + 6))
+
+        # "Sfuma" button
+        self.btn_grad_apply = pygame.Rect(gx, gy + 55, 100, 28)
+        can_apply = self.gradient_state == self.GRAD_READY
+        bg = (100, 160, 100) if can_apply else (50, 50, 50)
+        pygame.draw.rect(surface, bg, self.btn_grad_apply)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_grad_apply, 1)
+        tc = (255, 255, 255) if can_apply else (100, 100, 100)
+        t = self.font_btn.render("Sfuma", True, tc)
+        surface.blit(t, t.get_rect(center=self.btn_grad_apply.center))
+
+        # "Reset" button
+        self.btn_grad_reset = pygame.Rect(gx + 110, gy + 55, 70, 28)
+        pygame.draw.rect(surface, (80, 60, 60), self.btn_grad_reset)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_grad_reset, 1)
+        t = self.font_btn.render("Reset", True, (200, 200, 200))
+        surface.blit(t, t.get_rect(center=self.btn_grad_reset.center))
+
+        # Preview gradient strip
+        if (self.gradient_state >= self.GRAD_READY and
+            self.gradient_start >= 0 and self.gradient_end >= 0):
+            strip_y = gy + 92
+            label = self.font_label.render("Anteprima:", True, self.COLOR_TEXT)
+            surface.blit(label, (gx, strip_y - 14))
+
+            lo = min(self.gradient_start, self.gradient_end)
+            hi = max(self.gradient_start, self.gradient_end)
+            count = hi - lo + 1
+            if count > 1:
+                r1, g1, b1 = self.palette.get_color(self.gradient_start)
+                r2, g2, b2 = self.palette.get_color(self.gradient_end)
+                strip_w = min(count * 12, 280)
+                cell_w = max(2, strip_w // count)
+                for j in range(count):
+                    t_val = j / (count - 1)
+                    r = int(r1 + (r2 - r1) * t_val)
+                    g = int(g1 + (g2 - g1) * t_val)
+                    b = int(b1 + (b2 - b1) * t_val)
+                    # Scale to pygame (0-255)
+                    pr = (r * 255) // 63 if r > 0 else 0
+                    pg = (g * 255) // 63 if g > 0 else 0
+                    pb = (b * 255) // 63 if b > 0 else 0
+                    cr = pygame.Rect(gx + j * cell_w, strip_y, cell_w, 16)
+                    pygame.draw.rect(surface, (pr, pg, pb), cr)
+
+    def _apply_gradient(self):
+        """Apply linear gradient between start and end colors"""
+        if self.gradient_start < 0 or self.gradient_end < 0:
+            return
+
+        lo = min(self.gradient_start, self.gradient_end)
+        hi = max(self.gradient_start, self.gradient_end)
+        count = hi - lo + 1
+        if count < 2:
+            return
+
+        r1, g1, b1 = self.palette.get_color(self.gradient_start)
+        r2, g2, b2 = self.palette.get_color(self.gradient_end)
+
+        for j in range(count):
+            t = j / (count - 1)
+            r = int(r1 + (r2 - r1) * t + 0.5)
+            g = int(g1 + (g2 - g1) * t + 0.5)
+            b = int(b1 + (b2 - b1) * t + 0.5)
+            idx = lo + j if self.gradient_start <= self.gradient_end else hi - j
+            self.palette.set_color(idx, r, g, b)
+
+        self.dirty = True
+        self.gradient_state = self.GRAD_IDLE
+        self.gradient_start = -1
+        self.gradient_end = -1
+        print(f"✓ Sfumatura applicata: colori {lo}-{hi}")
+
+    def handle_click(self, mouse_x: int, mouse_y: int) -> None:
+        # Check gradient buttons first
+        if hasattr(self, 'btn_grad_start') and self.btn_grad_start.collidepoint(mouse_x, mouse_y):
+            self.gradient_state = self.GRAD_SELECT_START
+            return
+        if hasattr(self, 'btn_grad_end') and self.btn_grad_end.collidepoint(mouse_x, mouse_y):
+            if self.gradient_start >= 0:
+                self.gradient_state = self.GRAD_SELECT_END
+            return
+        if hasattr(self, 'btn_grad_apply') and self.btn_grad_apply.collidepoint(mouse_x, mouse_y):
+            if self.gradient_state == self.GRAD_READY:
+                self._apply_gradient()
+            return
+        if hasattr(self, 'btn_grad_reset') and self.btn_grad_reset.collidepoint(mouse_x, mouse_y):
+            self.gradient_state = self.GRAD_IDLE
+            self.gradient_start = -1
+            self.gradient_end = -1
+            return
+
         # Check color grid clicks
         for i in range(self.palette.PALETTE_SIZE):
             row = i // self.GRID_COLS
@@ -190,7 +346,17 @@ class PaletteEditor:
 
             if rect.collidepoint(mouse_x, mouse_y):
                 self.selected_index = i
-                print(f"✓ Selected color {i}")
+
+                # Handle gradient selection states
+                if self.gradient_state == self.GRAD_SELECT_START:
+                    self.gradient_start = i
+                    self.gradient_state = self.GRAD_SELECT_END
+                    print(f"✓ Sfumatura: colore di partenza = {i}")
+                elif self.gradient_state == self.GRAD_SELECT_END:
+                    self.gradient_end = i
+                    self.gradient_state = self.GRAD_READY
+                    print(f"✓ Sfumatura: colore di arrivo = {i}")
+
                 return
 
     def handle_slider_drag(self, mouse_x: int, mouse_y: int) -> None:

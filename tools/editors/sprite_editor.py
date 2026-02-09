@@ -422,7 +422,7 @@ class SpriteEditor:
             # Selection indicator
             if idx == self.current_sprite:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
-                pygame.draw.rect(surface, sel_color, rect.inflate(4, 4), 2)
+                pygame.draw.rect(surface, sel_color, rect.inflate(2, 2), 1)
 
             # Name (or rename field)
             if idx == self.renaming_sprite:
@@ -524,7 +524,7 @@ class SpriteEditor:
             if i == self.current_color:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
                 sel_rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
-                pygame.draw.rect(surface, sel_color, sel_rect.inflate(4, 4), 2)
+                pygame.draw.rect(surface, sel_color, sel_rect.inflate(2, 2), 1)
 
     def _render_frame_strip(self, surface: pygame.Surface, palette_colors: list):
         """Render frame strip with action buttons"""
@@ -555,7 +555,7 @@ class SpriteEditor:
             # Selection indicator
             if idx == self.current_frame:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
-                pygame.draw.rect(surface, sel_color, rect.inflate(4, 4), 2)
+                pygame.draw.rect(surface, sel_color, rect.inflate(2, 2), 1)
 
             # Frame number
             num = self.font_label.render(str(idx + 1), True, self.COLOR_TEXT)
