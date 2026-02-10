@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core import DrawingCanvas, RawTilesetFormat, VGAPalette
+from core.image_import import open_file_dialog, import_image
 
 
 class TileEditor:
@@ -381,8 +382,55 @@ class TileEditor:
             text_rect = text.get_rect(center=rect.center)
             surface.blit(text, text_rect)
 
+        # Import image button
+        self.btn_import_img = pygame.Rect(self.CANVAS_X, toolbar_y + 110, 120, 28)
+        pygame.draw.rect(surface, (80, 100, 60), self.btn_import_img)
+        pygame.draw.rect(surface, (120, 120, 120), self.btn_import_img, 1)
+        t = self.font_btn.render("Importa IMG", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_import_img.center))
+
+    def _import_image(self):
+        """Import an image into the current tile(s)"""
+        filepath = open_file_dialog("Importa immagine per tile")
+        if not filepath:
+            return
+
+        # Get image dimensions to auto-size multi-tile grid
+        try:
+            surface = pygame.image.load(filepath)
+            iw, ih = surface.get_size()
+        except Exception as e:
+            print(f"Errore caricamento: {e}")
+            return
+
+        new_w = min(4, max(1, (iw + self.TILE_SIZE - 1) // self.TILE_SIZE))
+        new_h = min(4, max(1, (ih + self.TILE_SIZE - 1) // self.TILE_SIZE))
+
+        # Auto-expand multi-tile grid if needed
+        if new_w != self.multi_w or new_h != self.multi_h:
+            self.multi_w = new_w
+            self.multi_h = new_h
+            self.select_tile(self.selected_tile_id)
+
+        # Import at target size and quantize to palette
+        tw = self.TILE_SIZE * self.multi_w
+        th = self.TILE_SIZE * self.multi_h
+        indexed = import_image(filepath, self.palette, target_w=tw, target_h=th)
+        if indexed is None:
+            return
+
+        self.canvas.load_data(indexed)
+        self.update_selected_tile()
+        self.dirty = True
+        print(f"Immagine importata ({self.multi_w}x{self.multi_h} tile)")
+
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse clicks"""
+        # Check import button
+        if hasattr(self, 'btn_import_img') and self.btn_import_img.collidepoint(mouse_x, mouse_y):
+            self._import_image()
+            return
+
         # Check multi-tile size buttons
         self._handle_multi_size_click(mouse_x, mouse_y)
 

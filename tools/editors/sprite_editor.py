@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core import DrawingCanvas, SpriteFormat, VGAPalette
+from core.image_import import open_file_dialog, import_image
 
 
 class SpriteEditor:
@@ -607,6 +608,13 @@ class SpriteEditor:
         rv = self.font_btn.render(str(cur_rows), True, (255, 255, 255))
         surface.blit(rv, rv.get_rect(center=(mx + 46, my + 48)))
 
+        # Import image button
+        self.btn_import_img = pygame.Rect(mx, my + 68, 100, 26)
+        pygame.draw.rect(surface, (80, 100, 60), self.btn_import_img)
+        pygame.draw.rect(surface, (120, 120, 120), self.btn_import_img, 1)
+        t = self.font_btn.render("Importa IMG", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_import_img.center))
+
     def _render_mini_palette(self, surface: pygame.Surface, palette_colors: list):
         """Render mini color palette"""
         title = self.font_label.render("Palette:", True, self.COLOR_TEXT)
@@ -753,10 +761,59 @@ class SpriteEditor:
 
     # ── Click handling ──────────────────────────────────────────
 
+    def _import_image(self):
+        """Import an image as the current frame"""
+        filepath = open_file_dialog("Importa immagine per sprite")
+        if not filepath:
+            return
+
+        s = self._current_sprite_data()
+        if not s:
+            return
+
+        # Get image dimensions to auto-size block grid
+        try:
+            surface = pygame.image.load(filepath)
+            iw, ih = surface.get_size()
+        except Exception as e:
+            print(f"Errore caricamento: {e}")
+            return
+
+        new_cols = min(4, max(1, (iw + self.SPRITE_SIZE - 1) // self.SPRITE_SIZE))
+        new_rows = min(4, max(1, (ih + self.SPRITE_SIZE - 1) // self.SPRITE_SIZE))
+
+        cur_cols = s.get('cols', 1)
+        cur_rows = s.get('rows', 1)
+
+        # Auto-resize sprite blocks if needed
+        if new_cols != cur_cols or new_rows != cur_rows:
+            self._resize_sprite_frames(new_cols, new_rows)
+
+        # Import at exact target size with transparency
+        tw = new_cols * self.SPRITE_SIZE
+        th = new_rows * self.SPRITE_SIZE
+        indexed = import_image(filepath, self.palette, target_w=tw, target_h=th,
+                               use_alpha=True, transparent_idx=0xFF)
+        if indexed is None:
+            return
+
+        # Set as current frame
+        frames = self._current_frames()
+        if 0 <= self.current_frame < len(frames):
+            frames[self.current_frame] = indexed
+            self._sync_canvas_to_frame()
+            self.dirty = True
+            print(f"Immagine importata nel frame {self.current_frame + 1} ({new_cols}x{new_rows} blocchi)")
+
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
         # Rename mode: clicking outside finishes rename
         if self.renaming_sprite >= 0:
             self._finish_rename()
+
+        # Check import button
+        if hasattr(self, 'btn_import_img') and self.btn_import_img.collidepoint(mouse_x, mouse_y):
+            self._import_image()
+            return
 
         self._handle_block_size_click(mouse_x, mouse_y)
         self._handle_sprite_list_click(mouse_x, mouse_y)
