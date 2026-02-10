@@ -774,7 +774,7 @@ class AssetEditor:
                         if self.current_tab == 0:
                             self.palette_editor.handle_drag_start(event.pos[0], event.pos[1])
                             if not self.palette_editor.is_dragging():
-                                self.palette_editor.handle_click(event.pos[0], event.pos[1])
+                                self.palette_editor.handle_click(event.pos[0], event.pos[1], assets_path=str(self.assets_path))
                         elif self.current_tab == 1:
                             self.sprite_editor.handle_click(event.pos[0], event.pos[1])
                         elif self.current_tab == 2:

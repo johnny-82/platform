@@ -93,6 +93,7 @@ class SpriteEditor:
         # Font
         self.font_small = pygame.font.Font(None, 16)
         self.font_label = pygame.font.Font(None, 14)
+        self.font_btn = pygame.font.Font(None, 18)
 
         # Dirty flag
         self.dirty = False
@@ -114,8 +115,24 @@ class SpriteEditor:
             return frames[self.current_frame]
         return None
 
+    def _get_sprite_size(self) -> Tuple[int, int]:
+        """Get current sprite's pixel dimensions (w, h)"""
+        s = self._current_sprite_data()
+        if s:
+            cols = s.get('cols', 1)
+            rows = s.get('rows', 1)
+            return (cols * self.SPRITE_SIZE, rows * self.SPRITE_SIZE)
+        return (self.SPRITE_SIZE, self.SPRITE_SIZE)
+
+    def _calc_zoom(self, pw: int, ph: int) -> int:
+        """Calculate zoom to fit canvas in ~256px"""
+        return max(1, 256 // max(pw, ph))
+
     def _sync_canvas_to_frame(self):
         """Load current frame into canvas"""
+        pw, ph = self._get_sprite_size()
+        zoom = self._calc_zoom(pw, ph)
+        self.canvas = DrawingCanvas(pw, ph, zoom=zoom)
         frame = self._current_frame_data()
         if frame is not None:
             self.canvas.load_data(frame)
@@ -127,6 +144,27 @@ class SpriteEditor:
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
             frames[self.current_frame] = self.canvas.copy_data()
+
+    def _resize_sprite_frames(self, new_cols: int, new_rows: int):
+        """Resize all frames of current sprite to new block dimensions"""
+        s = self._current_sprite_data()
+        if not s:
+            return
+        self._sync_frame_from_canvas()
+        new_w = new_cols * self.SPRITE_SIZE
+        new_h = new_rows * self.SPRITE_SIZE
+        new_frames = []
+        for old_frame in s['frames']:
+            new_frame = np.full((new_h, new_w), 0xFF, dtype=np.uint8)
+            copy_h = min(old_frame.shape[0], new_h)
+            copy_w = min(old_frame.shape[1], new_w)
+            new_frame[:copy_h, :copy_w] = old_frame[:copy_h, :copy_w]
+            new_frames.append(new_frame)
+        s['frames'] = new_frames
+        s['cols'] = new_cols
+        s['rows'] = new_rows
+        self._sync_canvas_to_frame()
+        self.dirty = True
 
     # ── Sprite operations ───────────────────────────────────────
 
@@ -146,6 +184,8 @@ class SpriteEditor:
             'frames': [empty_frame],
             'fps': 10,
             'flags': 0,
+            'cols': 1,
+            'rows': 1,
         })
         self.current_sprite = len(self.sprites) - 1
         self.current_frame = 0
@@ -177,6 +217,8 @@ class SpriteEditor:
             'frames': new_frames,
             'fps': s['fps'],
             'flags': s['flags'],
+            'cols': s.get('cols', 1),
+            'rows': s.get('rows', 1),
         })
         self.current_sprite = len(self.sprites) - 1
         self.current_frame = 0
@@ -218,7 +260,8 @@ class SpriteEditor:
         frames = self._current_frames()
         if not frames:
             return
-        empty = np.full((self.SPRITE_SIZE, self.SPRITE_SIZE), 0xFF, dtype=np.uint8)
+        pw, ph = self._get_sprite_size()
+        empty = np.full((ph, pw), 0xFF, dtype=np.uint8)
         self._sync_frame_from_canvas()
         frames.insert(self.current_frame + 1, empty)
         self.current_frame += 1
@@ -294,11 +337,15 @@ class SpriteEditor:
         for spr_file in spr_files:
             data = SpriteFormat.load(str(spr_file))
             if data:
+                w = data.get('width', self.SPRITE_SIZE)
+                h = data.get('height', self.SPRITE_SIZE)
                 self.sprites.append({
                     'name': spr_file.stem,
                     'frames': data['frames'],
                     'fps': data['fps'],
                     'flags': data['flags'],
+                    'cols': max(1, w // self.SPRITE_SIZE),
+                    'rows': max(1, h // self.SPRITE_SIZE),
                 })
 
         if self.sprites:
@@ -330,6 +377,8 @@ class SpriteEditor:
             'frames': frames,
             'fps': 10,
             'flags': 0,
+            'cols': 1,
+            'rows': 1,
         })
         self.current_sprite = 0
         self.current_frame = 0
@@ -430,7 +479,10 @@ class SpriteEditor:
                 text = self.font_label.render(display, True, (255, 255, 100))
             else:
                 s = self.sprites[idx]
-                label = f"{s['name']} ({len(s['frames'])}f)"
+                bc = s.get('cols', 1)
+                br = s.get('rows', 1)
+                blk = f" {bc}x{br}" if bc > 1 or br > 1 else ""
+                label = f"{s['name']} ({len(s['frames'])}f{blk})"
                 text = self.font_label.render(label, True, (220, 220, 220))
             surface.blit(text, (rect.x + 5, rect.y + 5))
 
@@ -456,21 +508,38 @@ class SpriteEditor:
         s = self._current_sprite_data()
         name = s['name'] if s else '---'
         fc = len(s['frames']) if s else 0
-        title = self.font_small.render(
-            f"{name} - Frame {self.current_frame + 1}/{fc}",
-            True, self.COLOR_TEXT
-        )
+        cols = s.get('cols', 1) if s else 1
+        rows = s.get('rows', 1) if s else 1
+
+        if cols > 1 or rows > 1:
+            title_str = f"{name} - Frame {self.current_frame + 1}/{fc} [{cols}x{rows} blocchi]"
+        else:
+            title_str = f"{name} - Frame {self.current_frame + 1}/{fc}"
+        title = self.font_small.render(title_str, True, self.COLOR_TEXT)
         surface.blit(title, (self.CANVAS_X, self.CANVAS_Y - 25))
 
+        zoom = self.canvas.zoom
         canvas_surface = self.canvas.render(palette_colors)
         if canvas_surface:
             canvas_rect = canvas_surface.get_rect(topleft=(self.CANVAS_X, self.CANVAS_Y))
             surface.blit(canvas_surface, canvas_rect)
-            grid_canvas = self.canvas.render_grid(canvas_surface, self.CANVAS_ZOOM, (100, 100, 100), 100)
+            grid_canvas = self.canvas.render_grid(canvas_surface, zoom, (100, 100, 100), 100)
             surface.blit(grid_canvas, canvas_rect)
 
+            # Draw block separation lines for multi-block sprites
+            if cols > 1 or rows > 1:
+                sep_surface = pygame.Surface(canvas_surface.get_size(), pygame.SRCALPHA)
+                block_px = self.SPRITE_SIZE * zoom
+                for c in range(1, cols):
+                    x = c * block_px
+                    pygame.draw.line(sep_surface, (255, 255, 0, 200), (x, 0), (x, canvas_surface.get_height()), 2)
+                for r in range(1, rows):
+                    y = r * block_px
+                    pygame.draw.line(sep_surface, (255, 255, 0, 200), (0, y), (canvas_surface.get_width(), y), 2)
+                surface.blit(sep_surface, canvas_rect)
+
     def _render_toolbar(self, surface: pygame.Surface):
-        """Render tool buttons"""
+        """Render tool buttons and multi-frame controls"""
         tools_text = self.font_label.render("Tools:", True, self.COLOR_TEXT)
         surface.blit(tools_text, (self.TOOLBAR_X, self.TOOLBAR_Y))
 
@@ -500,6 +569,43 @@ class SpriteEditor:
                 cr = pygame.Rect(self.TOOLBAR_X + 60, color_y, 20, 20)
                 pygame.draw.rect(surface, color, cr)
                 pygame.draw.rect(surface, (200, 200, 200), cr, 1)
+
+        # Block size controls (per-sprite property)
+        s = self._current_sprite_data()
+        cur_cols = s.get('cols', 1) if s else 1
+        cur_rows = s.get('rows', 1) if s else 1
+
+        mx = self.TOOLBAR_X
+        my = color_y + 30
+        label = self.font_label.render("Blocchi:", True, self.COLOR_TEXT)
+        surface.blit(label, (mx, my))
+
+        btn_sz = 20
+        # C controls: [C: -] N [+]
+        cl = self.font_label.render("C:", True, self.COLOR_TEXT)
+        surface.blit(cl, (mx, my + 18))
+        self.btn_bc_minus = pygame.Rect(mx + 18, my + 16, btn_sz, btn_sz)
+        self.btn_bc_plus = pygame.Rect(mx + 58, my + 16, btn_sz, btn_sz)
+        for btn, lbl in [(self.btn_bc_minus, "-"), (self.btn_bc_plus, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(lbl, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        cv = self.font_btn.render(str(cur_cols), True, (255, 255, 255))
+        surface.blit(cv, cv.get_rect(center=(mx + 46, my + 26)))
+
+        # R controls: [R: -] N [+]
+        rl = self.font_label.render("R:", True, self.COLOR_TEXT)
+        surface.blit(rl, (mx, my + 40))
+        self.btn_br_minus = pygame.Rect(mx + 18, my + 38, btn_sz, btn_sz)
+        self.btn_br_plus = pygame.Rect(mx + 58, my + 38, btn_sz, btn_sz)
+        for btn, lbl in [(self.btn_br_minus, "-"), (self.btn_br_plus, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(lbl, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        rv = self.font_btn.render(str(cur_rows), True, (255, 255, 255))
+        surface.blit(rv, rv.get_rect(center=(mx + 46, my + 48)))
 
     def _render_mini_palette(self, surface: pygame.Surface, palette_colors: list):
         """Render mini color palette"""
@@ -542,8 +648,9 @@ class SpriteEditor:
             x = self.FRAME_STRIP_X + i * (self.FRAME_SIZE + self.FRAME_SPACING)
             y = self.FRAME_STRIP_Y
 
-            # Render frame thumbnail
-            fc = DrawingCanvas(self.SPRITE_SIZE, self.SPRITE_SIZE, zoom=1)
+            # Render frame thumbnail (use actual frame dimensions)
+            fh, fw = frames[idx].shape
+            fc = DrawingCanvas(fw, fh, zoom=1)
             fc.load_data(frames[idx])
             fs = fc.render(palette_colors)
             scaled = pygame.transform.scale(fs, (self.FRAME_SIZE, self.FRAME_SIZE))
@@ -607,11 +714,13 @@ class SpriteEditor:
         frames = s['frames']
         if frames:
             frame_idx = int(self.animation_frame) % len(frames)
-            fc = DrawingCanvas(self.SPRITE_SIZE, self.SPRITE_SIZE, zoom=1)
+            fh, fw = frames[frame_idx].shape
+            fc = DrawingCanvas(fw, fh, zoom=1)
             fc.load_data(frames[frame_idx])
             fs = fc.render(palette_colors)
-            preview_size = self.SPRITE_SIZE * 3
-            scaled = pygame.transform.scale(fs, (preview_size, preview_size))
+            # Scale to fit ~96px max dimension
+            scale = max(1, 96 // max(fw, fh))
+            scaled = pygame.transform.scale(fs, (fw * scale, fh * scale))
             surface.blit(scaled, (self.ANIM_X, self.ANIM_Y))
 
         # FPS display
@@ -649,6 +758,7 @@ class SpriteEditor:
         if self.renaming_sprite >= 0:
             self._finish_rename()
 
+        self._handle_block_size_click(mouse_x, mouse_y)
         self._handle_sprite_list_click(mouse_x, mouse_y)
         self._handle_canvas_click(mouse_x, mouse_y)
         self._handle_tool_click(mouse_x, mouse_y)
@@ -656,6 +766,24 @@ class SpriteEditor:
         self._handle_frame_strip_click(mouse_x, mouse_y)
         self._handle_frame_buttons_click(mouse_x, mouse_y)
         self._handle_anim_buttons_click(mouse_x, mouse_y)
+
+    def _handle_block_size_click(self, mx, my):
+        """Handle clicks on block size C/R buttons - resizes sprite frames"""
+        if not hasattr(self, 'btn_bc_minus'):
+            return
+        s = self._current_sprite_data()
+        if not s:
+            return
+        cur_cols = s.get('cols', 1)
+        cur_rows = s.get('rows', 1)
+        if self.btn_bc_minus.collidepoint(mx, my) and cur_cols > 1:
+            self._resize_sprite_frames(cur_cols - 1, cur_rows)
+        elif self.btn_bc_plus.collidepoint(mx, my) and cur_cols < 4:
+            self._resize_sprite_frames(cur_cols + 1, cur_rows)
+        elif self.btn_br_minus.collidepoint(mx, my) and cur_rows > 1:
+            self._resize_sprite_frames(cur_cols, cur_rows - 1)
+        elif self.btn_br_plus.collidepoint(mx, my) and cur_rows < 4:
+            self._resize_sprite_frames(cur_cols, cur_rows + 1)
 
     def _handle_sprite_list_click(self, mx, my):
         # Sprite buttons
@@ -767,7 +895,7 @@ class SpriteEditor:
     def handle_drag(self, mx, my):
         if self.current_tool in [self.TOOL_PENCIL, self.TOOL_ERASER]:
             pixel_x, pixel_y = self.canvas.screen_to_pixel(mx, my, self.CANVAS_X, self.CANVAS_Y)
-            if 0 <= pixel_x < self.SPRITE_SIZE and 0 <= pixel_y < self.SPRITE_SIZE:
+            if 0 <= pixel_x < self.canvas.width and 0 <= pixel_y < self.canvas.height:
                 color = self.current_color if self.current_tool == self.TOOL_PENCIL else 0xFF
                 self.canvas.set_pixel(pixel_x, pixel_y, color)
                 self._sync_frame_from_canvas()

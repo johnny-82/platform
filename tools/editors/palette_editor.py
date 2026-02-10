@@ -2,6 +2,7 @@
 
 import pygame
 import sys
+import os
 from typing import Optional, Tuple
 from pathlib import Path
 
@@ -68,6 +69,9 @@ class PaletteEditor:
         self.font_label = pygame.font.Font(None, 14)
         self.font_btn = pygame.font.Font(None, 18)
 
+        # Export button rect (initialized in render)
+        self.btn_export_gpl = None
+
         # Dirty flag (unsaved changes)
         self.dirty = False
 
@@ -130,6 +134,9 @@ class PaletteEditor:
 
         # Draw gradient tool
         self._render_gradient_tool(surface, palette_colors)
+
+        # Draw export GPL button
+        self._render_export_button(surface)
 
     def _render_color_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render RGB color picker sliders"""
@@ -288,6 +295,41 @@ class PaletteEditor:
                     cr = pygame.Rect(gx + j * cell_w, strip_y, cell_w, 16)
                     pygame.draw.rect(surface, (pr, pg, pb), cr)
 
+    def _render_export_button(self, surface: pygame.Surface) -> None:
+        """Render GPL export button below the gradient tool"""
+        gx = self.slider_x
+        gy = self.preview_y + self.preview_size + 30  # same base as gradient
+
+        # Position below gradient tool area (gradient uses ~110px)
+        btn_y = gy + 120
+        self.btn_export_gpl = pygame.Rect(gx, btn_y, 120, 28)
+        pygame.draw.rect(surface, (60, 80, 120), self.btn_export_gpl)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_export_gpl, 1)
+        t = self.font_btn.render("Esporta GPL", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_export_gpl.center))
+
+    def _export_gpl(self, filepath: str) -> bool:
+        """Export palette as GIMP Palette (.gpl) file"""
+        try:
+            name = Path(filepath).stem
+            with open(filepath, 'w') as f:
+                f.write("GIMP Palette\n")
+                f.write(f"Name: {name}\n")
+                f.write("Columns: 16\n")
+                f.write("#\n")
+                for i in range(self.palette.PALETTE_SIZE):
+                    r, g, b = self.palette.get_color(i)
+                    # Scale from VGA 6-bit (0-63) to 8-bit (0-255)
+                    r8 = (r * 255 // 63) if r > 0 else 0
+                    g8 = (g * 255 // 63) if g > 0 else 0
+                    b8 = (b * 255 // 63) if b > 0 else 0
+                    f.write(f"{r8:3d} {g8:3d} {b8:3d}\tIndex {i}\n")
+            print(f"✓ GPL esportato: {filepath}")
+            return True
+        except Exception as e:
+            print(f"Errore esportazione GPL: {e}")
+            return False
+
     def _apply_gradient(self):
         """Apply linear gradient between start and end colors"""
         if self.gradient_start < 0 or self.gradient_end < 0:
@@ -316,7 +358,14 @@ class PaletteEditor:
         self.gradient_end = -1
         print(f"✓ Sfumatura applicata: colori {lo}-{hi}")
 
-    def handle_click(self, mouse_x: int, mouse_y: int) -> None:
+    def handle_click(self, mouse_x: int, mouse_y: int, assets_path: str = None) -> None:
+        # Check export GPL button
+        if self.btn_export_gpl is not None and self.btn_export_gpl.collidepoint(mouse_x, mouse_y):
+            if assets_path:
+                gpl_path = os.path.join(assets_path, "bg_pal.gpl")
+                self._export_gpl(gpl_path)
+            return
+
         # Check gradient buttons first
         if hasattr(self, 'btn_grad_start') and self.btn_grad_start.collidepoint(mouse_x, mouse_y):
             self.gradient_state = self.GRAD_SELECT_START
