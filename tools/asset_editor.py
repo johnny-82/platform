@@ -756,7 +756,13 @@ class AssetEditor:
                     if self.current_tab == 1:
                         self.sprite_editor.handle_scroll(direction)
                     elif self.current_tab == 3:
-                        self.tilemap_editor.handle_scroll(direction)
+                        mods = pygame.key.get_mods()
+                        if mods & pygame.KMOD_SHIFT:
+                            self.tilemap_editor.handle_scroll_h(direction)
+                        elif mods & pygame.KMOD_CTRL:
+                            self.tilemap_editor.handle_scroll_v(direction)
+                        else:
+                            self.tilemap_editor.handle_scroll(direction, event.pos[0], event.pos[1])
                 elif event.button == 1:  # Left click
                     # Check toolbar first (title bar area y < 50)
                     if event.pos[1] < 50:
@@ -788,8 +794,16 @@ class AssetEditor:
                     self.mouse_dragging = False
                     if self.current_tab == 0:
                         self.palette_editor.handle_drag_end()
+                    elif self.current_tab == 2:
+                        self.tile_editor.handle_drag_end()
+                    elif self.current_tab == 3:
+                        self.tilemap_editor.handle_drag_end()
 
             elif event.type == pygame.MOUSEMOTION:
+                # Always track hover for tilemap tab (attribute display)
+                if self.current_tab == 3:
+                    self.tilemap_editor.handle_mouse_move(event.pos[0], event.pos[1])
+
                 if self.mouse_dragging:
                     if self.current_tab == 0:
                         self.palette_editor.handle_slider_drag(event.pos[0], event.pos[1])

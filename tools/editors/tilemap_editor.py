@@ -19,13 +19,13 @@ class TilemapEditor:
     DEFAULT_HEIGHT = 12
 
     # Tile attributes (original)
+    # Tile attributes (exclusive: one per tile, 0 = none)
+    TILE_NONE = 0x00
     TILE_SOLID = 0x01
     TILE_PLATFORM = 0x02
     TILE_DAMAGE = 0x04
     TILE_LADDER = 0x08
-    # New attributes
     TILE_BACKGROUND = 0x10
-    TILE_FOREGROUND = 0x20
     TILE_OBJECT = 0x40
 
     ATTRIBUTES = [
@@ -34,11 +34,10 @@ class TilemapEditor:
         ("Damage", TILE_DAMAGE),
         ("Ladder", TILE_LADDER),
         ("Background", TILE_BACKGROUND),
-        ("Foreground", TILE_FOREGROUND),
         ("Object", TILE_OBJECT),
     ]
 
-    # Editing modes
+    # Editing modes (can be combined)
     MODE_PAINT = 0
     MODE_ATTRIBUTES = 1
 
@@ -52,13 +51,13 @@ class TilemapEditor:
 
     # Attributes panel (below picker)
     ATTRS_X = 20
-    ATTRS_Y = 450
+    ATTRS_Y = 465
 
     # Map viewport (right of picker)
     MAP_VIEW_X = 340
     MAP_VIEW_Y = 130
     MAP_VIEW_WIDTH = 900
-    MAP_VIEW_HEIGHT = 280
+    MAP_VIEW_HEIGHT = 420
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -71,7 +70,6 @@ class TilemapEditor:
         TILE_DAMAGE: (220, 0, 0),
         TILE_LADDER: (200, 200, 0),
         TILE_BACKGROUND: (80, 80, 200),
-        TILE_FOREGROUND: (200, 120, 0),
         TILE_OBJECT: (200, 0, 200),
     }
 
@@ -85,24 +83,47 @@ class TilemapEditor:
         self.tileset_data = np.zeros((256, 256), dtype=np.uint8)
         self.selected_tile = 1
 
-        # Tilemap data
+        # Multi-tile brush selection
+        self.brush_w = 1  # columns
+        self.brush_h = 1  # rows
+        self.picker_drag_start = -1
+        self.picker_drag_end = -1
+        self._picker_dragging = False
+
+        # Tilemap data (2 layers: BG + FG)
         self.map_width = self.DEFAULT_WIDTH
         self.map_height = self.DEFAULT_HEIGHT
         self.tile_ids = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
         self.attributes = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
+        self.fg_tile_ids = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
 
-        # View
-        self.camera_x = 0
-        self.camera_y = 0
+        # Layer editing
+        self.LAYER_BG = 0
+        self.LAYER_FG = 1
+        self.active_layer = self.LAYER_BG
+        # FG visibility: 0=Off, 1=On (with dim/transparency), 2=Full (no effects)
+        self.FG_OFF = 0
+        self.FG_ON = 1
+        self.FG_FULL = 2
+        self.show_fg = self.FG_ON
+
+        # View (float camera for sub-tile precision)
+        self.camera_x = 0.0
+        self.camera_y = 0.0
         self.zoom_level = 1.0
         self.ZOOM_MIN = 0.5
         self.ZOOM_MAX = 3.0
         self.ZOOM_STEP = 0.25
+        self.SCROLL_SPEED = 3
 
-        # Editing mode
-        self.edit_mode = self.MODE_PAINT
+        # Editing mode (both can be active)
+        self.paint_tiles = True
+        self.paint_attributes = False
         self.selected_attribute = self.TILE_SOLID
-        self.show_attributes = False
+
+        # Hover state for attribute display
+        self.hover_attribute = 0
+        self.hover_map_pos = (-1, -1)  # (map_x, map_y) under cursor
 
         # Tile cache for rendering
         self._tile_cache = {}  # (tile_id, zoom) -> pygame.Surface
@@ -129,10 +150,89 @@ class TilemapEditor:
         """Clear all cached tile surfaces"""
         self._tile_cache.clear()
 
-    def _get_cached_tile(self, tile_id: int, zoom_level: float, palette_colors: list) -> Optional[pygame.Surface]:
-        """Get a cached rendered tile at given zoom level."""
+    def _clamp_camera(self):
+        """Clamp camera to valid range based on current zoom"""
+        zoomed_tile = self.TILE_SIZE * self.zoom_level
+        visible_x = self.MAP_VIEW_WIDTH / zoomed_tile
+        visible_y = self.MAP_VIEW_HEIGHT / zoomed_tile
+        max_x = max(0.0, self.map_width - visible_x)
+        max_y = max(0.0, self.map_height - visible_y)
+        self.camera_x = max(0.0, min(self.camera_x, max_x))
+        self.camera_y = max(0.0, min(self.camera_y, max_y))
+
+    # ── Picker multi-tile helpers ─────────────────────────────
+
+    def _picker_tile_at(self, mx: int, my: int) -> int:
+        """Return tile id under mouse in picker, or -1."""
+        sw = self.TILE_PICKER_SWATCH
+        sp = self.TILE_PICKER_SPACING
+        col = (mx - self.TILE_PICKER_X) // (sw + sp)
+        row = (my - self.TILE_PICKER_Y) // (sw + sp)
+        if 0 <= col < self.TILE_PICKER_COLS and 0 <= row < self.TILE_PICKER_ROWS:
+            rx = (mx - self.TILE_PICKER_X) % (sw + sp)
+            ry = (my - self.TILE_PICKER_Y) % (sw + sp)
+            if rx < sw and ry < sw:
+                return row * self.TILE_PICKER_COLS + col
+        return -1
+
+    def _get_picker_drag_rect(self) -> Tuple[int, int, int, int]:
+        """Return (min_col, min_row, max_col, max_row) from drag."""
+        if self.picker_drag_start < 0:
+            return (0, 0, 0, 0)
+        sr = self.picker_drag_start // self.TILE_PICKER_COLS
+        sc = self.picker_drag_start % self.TILE_PICKER_COLS
+        er = self.picker_drag_end // self.TILE_PICKER_COLS
+        ec = self.picker_drag_end % self.TILE_PICKER_COLS
+        return (min(sc, ec), min(sr, er), max(sc, ec), max(sr, er))
+
+    def _get_picker_drag_ids(self) -> set:
+        min_c, min_r, max_c, max_r = self._get_picker_drag_rect()
+        ids = set()
+        for r in range(min_r, max_r + 1):
+            for c in range(min_c, max_c + 1):
+                ids.add(r * self.TILE_PICKER_COLS + c)
+        return ids
+
+    def _finalize_picker_drag(self):
+        if self.picker_drag_start < 0:
+            return
+        min_c, min_r, max_c, max_r = self._get_picker_drag_rect()
+        self.brush_w = max_c - min_c + 1
+        self.brush_h = max_r - min_r + 1
+        self.selected_tile = min_r * self.TILE_PICKER_COLS + min_c
+        self.picker_drag_start = -1
+        self.picker_drag_end = -1
+
+    def _get_brush_tile_ids(self) -> list:
+        """Return 2D list of tile IDs for current brush selection."""
+        base_row = self.selected_tile // self.TILE_PICKER_COLS
+        base_col = self.selected_tile % self.TILE_PICKER_COLS
+        result = []
+        for r in range(self.brush_h):
+            row_ids = []
+            for c in range(self.brush_w):
+                tr = base_row + r
+                tc = base_col + c
+                if tr < self.TILE_PICKER_ROWS and tc < self.TILE_PICKER_COLS:
+                    row_ids.append(tr * self.TILE_PICKER_COLS + tc)
+                else:
+                    row_ids.append(0)
+            result.append(row_ids)
+        return result
+
+    def _get_brush_highlight_ids(self) -> set:
+        """Set of all tile IDs in the current brush selection."""
+        ids = set()
+        for row in self._get_brush_tile_ids():
+            ids.update(row)
+        return ids
+
+    def _get_cached_tile(self, tile_id: int, zoom_level: float, palette_colors: list,
+                         alpha: bool = False) -> Optional[pygame.Surface]:
+        """Get a cached rendered tile at given zoom level.
+        If alpha=True, color index 0 is transparent (for FG layer)."""
         zoomed_tile = int(self.TILE_SIZE * zoom_level)
-        key = (tile_id, zoomed_tile)
+        key = (tile_id, zoomed_tile, alpha)
         if key in self._tile_cache:
             return self._tile_cache[key]
 
@@ -140,12 +240,22 @@ class TilemapEditor:
         if tile is None:
             return None
 
-        tile_surface = pygame.Surface((self.TILE_SIZE, self.TILE_SIZE))
-        for ty in range(self.TILE_SIZE):
-            for tx in range(self.TILE_SIZE):
-                color_idx = tile[ty, tx]
-                if color_idx < len(palette_colors):
-                    tile_surface.set_at((tx, ty), palette_colors[color_idx])
+        if alpha:
+            tile_surface = pygame.Surface((self.TILE_SIZE, self.TILE_SIZE), pygame.SRCALPHA)
+            for ty in range(self.TILE_SIZE):
+                for tx in range(self.TILE_SIZE):
+                    color_idx = tile[ty, tx]
+                    if color_idx == 0:
+                        continue  # transparent
+                    if color_idx < len(palette_colors):
+                        tile_surface.set_at((tx, ty), palette_colors[color_idx])
+        else:
+            tile_surface = pygame.Surface((self.TILE_SIZE, self.TILE_SIZE))
+            for ty in range(self.TILE_SIZE):
+                for tx in range(self.TILE_SIZE):
+                    color_idx = tile[ty, tx]
+                    if color_idx < len(palette_colors):
+                        tile_surface.set_at((tx, ty), palette_colors[color_idx])
 
         if zoomed_tile != self.TILE_SIZE:
             tile_surface = pygame.transform.scale(tile_surface, (zoomed_tile, zoomed_tile))
@@ -184,13 +294,17 @@ class TilemapEditor:
         return False
 
     def load_map(self, filepath: str) -> bool:
-        """Load tilemap from file"""
+        """Load tilemap from file (supports 1 or 2 layers)"""
         data = TilemapFormat.load(filepath)
         if data is not None:
             self.map_width = data['width']
             self.map_height = data['height']
             self.tile_ids = data['layers'][0]['tile_ids'].copy()
             self.attributes = data['layers'][0]['attributes'].copy()
+            if data['layer_count'] >= 2:
+                self.fg_tile_ids = data['layers'][1]['tile_ids'].copy()
+            else:
+                self.fg_tile_ids = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
             self.current_map_file = filepath
             self.resize_w_text = str(self.map_width)
             self.resize_h_text = str(self.map_height)
@@ -199,11 +313,12 @@ class TilemapEditor:
         return False
 
     def save_map(self, filepath: str) -> bool:
-        """Save tilemap to file"""
-        layers = [{
-            'tile_ids': self.tile_ids.copy(),
-            'attributes': self.attributes.copy()
-        }]
+        """Save tilemap to file (always 2 layers: BG + FG)"""
+        layers = [
+            {'tile_ids': self.tile_ids.copy(), 'attributes': self.attributes.copy()},
+            {'tile_ids': self.fg_tile_ids.copy(),
+             'attributes': np.zeros_like(self.fg_tile_ids)},
+        ]
         result = TilemapFormat.save(filepath, self.map_width, self.map_height, layers)
         if result:
             self.dirty = False
@@ -216,8 +331,9 @@ class TilemapEditor:
         self.map_height = height
         self.tile_ids = np.zeros((height, width), dtype=np.uint8)
         self.attributes = np.zeros((height, width), dtype=np.uint8)
-        self.camera_x = 0
-        self.camera_y = 0
+        self.fg_tile_ids = np.zeros((height, width), dtype=np.uint8)
+        self.camera_x = 0.0
+        self.camera_y = 0.0
         self.resize_w_text = str(width)
         self.resize_h_text = str(height)
         self.dirty = True
@@ -229,19 +345,20 @@ class TilemapEditor:
 
         new_tiles = np.zeros((new_height, new_width), dtype=np.uint8)
         new_attrs = np.zeros((new_height, new_width), dtype=np.uint8)
+        new_fg = np.zeros((new_height, new_width), dtype=np.uint8)
 
-        # Copy existing data
         copy_h = min(self.map_height, new_height)
         copy_w = min(self.map_width, new_width)
         new_tiles[:copy_h, :copy_w] = self.tile_ids[:copy_h, :copy_w]
         new_attrs[:copy_h, :copy_w] = self.attributes[:copy_h, :copy_w]
+        new_fg[:copy_h, :copy_w] = self.fg_tile_ids[:copy_h, :copy_w]
 
         self.tile_ids = new_tiles
         self.attributes = new_attrs
+        self.fg_tile_ids = new_fg
         self.map_width = new_width
         self.map_height = new_height
-        self.camera_x = min(self.camera_x, max(0, new_width - 1))
-        self.camera_y = min(self.camera_y, max(0, new_height - 1))
+        self._clamp_camera()
         self.dirty = True
         print(f"✓ Mappa ridimensionata: {new_width}x{new_height}")
 
@@ -252,18 +369,42 @@ class TilemapEditor:
             self.map_files = sorted([f.name for f in map_dir.glob('*.map')])
 
     def paint_tile(self, tile_x: int, tile_y: int, tile_id: int) -> bool:
-        """Paint a tile on the map"""
+        """Paint a single tile on the active layer"""
         if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
             return False
-        self.tile_ids[tile_y, tile_x] = tile_id
+        if self.active_layer == self.LAYER_FG:
+            self.fg_tile_ids[tile_y, tile_x] = tile_id
+        else:
+            self.tile_ids[tile_y, tile_x] = tile_id
         self.dirty = True
         return True
 
+    def paint_brush(self, tile_x: int, tile_y: int) -> None:
+        """Paint the full multi-tile brush at map position (snapped to brush grid)."""
+        brush = self._get_brush_tile_ids()
+        for r, row in enumerate(brush):
+            for c, tid in enumerate(row):
+                mx = tile_x + c
+                my = tile_y + r
+                if 0 <= mx < self.map_width and 0 <= my < self.map_height:
+                    self.paint_tile(mx, my, tid)
+
     def toggle_attribute(self, tile_x: int, tile_y: int, attr: int) -> bool:
-        """Toggle tile attribute"""
+        """Toggle tile attribute - single click: set if different, clear if same"""
         if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
             return False
-        self.attributes[tile_y, tile_x] ^= attr
+        if self.attributes[tile_y, tile_x] == attr:
+            self.attributes[tile_y, tile_x] = self.TILE_NONE
+        else:
+            self.attributes[tile_y, tile_x] = attr
+        self.dirty = True
+        return True
+
+    def set_attribute(self, tile_x: int, tile_y: int, attr: int) -> bool:
+        """Set tile attribute (unconditional) - used for drag painting"""
+        if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
+            return False
+        self.attributes[tile_y, tile_x] = attr
         self.dirty = True
         return True
 
@@ -289,7 +430,11 @@ class TilemapEditor:
 
     def _render_tile_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tileset tile picker - all 256 tiles in 16x16 grid"""
-        title = self.font_small.render("Tile Picker (256)", True, self.COLOR_TEXT)
+        if self.brush_w > 1 or self.brush_h > 1:
+            picker_title = f"Tile Picker - Brush {self.brush_w}x{self.brush_h} da #{self.selected_tile}"
+        else:
+            picker_title = f"Tile Picker - #{self.selected_tile}"
+        title = self.font_small.render(picker_title, True, self.COLOR_TEXT)
         surface.blit(title, (self.TILE_PICKER_X, self.TILE_PICKER_Y - 20))
 
         sw = self.TILE_PICKER_SWATCH
@@ -305,6 +450,12 @@ class TilemapEditor:
         pygame.draw.rect(surface, self.COLOR_TILE_BG, picker_rect)
         pygame.draw.rect(surface, (80, 80, 80), picker_rect, 1)
 
+        # Determine highlighted tiles: drag preview or current brush
+        if self._picker_dragging and self.picker_drag_start >= 0:
+            highlight_ids = self._get_picker_drag_ids()
+        else:
+            highlight_ids = self._get_brush_highlight_ids()
+
         for tile_id in range(256):
             row = tile_id // cols
             col = tile_id % cols
@@ -315,7 +466,7 @@ class TilemapEditor:
             if cached is not None:
                 surface.blit(cached, (x, y))
 
-            if tile_id == self.selected_tile:
+            if tile_id in highlight_ids:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
                 sel_rect = pygame.Rect(x, y, sw, sw)
                 pygame.draw.rect(surface, sel_color, sel_rect.inflate(2, 2), 1)
@@ -344,6 +495,11 @@ class TilemapEditor:
             label_text = self.font_label.render(name, True, self.COLOR_TEXT)
             surface.blit(label_text, (x + 22, y + 2))
 
+            # Underline if hovered tile has this attribute
+            if self.hover_attribute == attr:
+                label_w = label_text.get_width()
+                pygame.draw.line(surface, attr_color, (x + 22, y + 14), (x + 22 + label_w, y + 14), 2)
+
             # Highlight selected attribute
             if attr == self.selected_attribute:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
@@ -354,9 +510,15 @@ class TilemapEditor:
         zoomed_tile = int(self.TILE_SIZE * self.zoom_level)
 
         # Title with info
-        mode_str = "Tile" if self.edit_mode == self.MODE_PAINT else "Attributi"
+        modes = []
+        if self.paint_tiles:
+            modes.append("Tile")
+        if self.paint_attributes:
+            modes.append("Attr")
+        mode_str = "+".join(modes) if modes else "---"
+        layer_str = "FG" if self.active_layer == self.LAYER_FG else "BG"
         title = self.font_small.render(
-            f"Mappa: {self.map_width}x{self.map_height} | Zoom: {self.zoom_level:.1f}x | Modo: {mode_str} | Frecce: scroll | Rotella: zoom",
+            f"Mappa: {self.map_width}x{self.map_height} | Zoom: {self.zoom_level:.1f}x | Layer: {layer_str} | Modo: {mode_str}",
             True, self.COLOR_TEXT
         )
         surface.blit(title, (self.MAP_VIEW_X, self.MAP_VIEW_Y - 20))
@@ -373,38 +535,63 @@ class TilemapEditor:
         old_clip = surface.get_clip()
         surface.set_clip(clip_rect)
 
-        # Calculate visible tiles
-        tiles_x = int(self.MAP_VIEW_WIDTH / zoomed_tile) + 2
-        tiles_y = int(self.MAP_VIEW_HEIGHT / zoomed_tile) + 2
+        # Float camera: integer tile + pixel offset
+        cam_tile_x = int(self.camera_x)
+        cam_tile_y = int(self.camera_y)
+        offset_px_x = -int((self.camera_x - cam_tile_x) * zoomed_tile)
+        offset_px_y = -int((self.camera_y - cam_tile_y) * zoomed_tile)
+
+        # Calculate visible tiles (+2 for partial tiles at edges)
+        tiles_x = int(self.MAP_VIEW_WIDTH / zoomed_tile) + 3
+        tiles_y = int(self.MAP_VIEW_HEIGHT / zoomed_tile) + 3
 
         for screen_y in range(tiles_y):
             for screen_x in range(tiles_x):
-                map_x = self.camera_x + screen_x
-                map_y = self.camera_y + screen_y
+                map_x = cam_tile_x + screen_x
+                map_y = cam_tile_y + screen_y
 
                 if not (0 <= map_x < self.map_width and 0 <= map_y < self.map_height):
                     continue
 
-                tile_id = self.tile_ids[map_y, map_x]
+                screen_px = self.MAP_VIEW_X + screen_x * zoomed_tile + offset_px_x
+                screen_py = self.MAP_VIEW_Y + screen_y * zoomed_tile + offset_px_y
 
-                # Use cached tile surface
-                tile_surface = self._get_cached_tile(tile_id, self.zoom_level, palette_colors)
-                if tile_surface is not None:
-                    screen_px = self.MAP_VIEW_X + screen_x * zoomed_tile
-                    screen_py = self.MAP_VIEW_Y + screen_y * zoomed_tile
-                    surface.blit(tile_surface, (screen_px, screen_py))
+                # BG layer
+                bg_id = self.tile_ids[map_y, map_x]
+                bg_surf = self._get_cached_tile(bg_id, self.zoom_level, palette_colors)
+                if bg_surf is not None:
+                    surface.blit(bg_surf, (screen_px, screen_py))
 
-                    # Draw attribute overlay
-                    if self.show_attributes and self.attributes[map_y, map_x] > 0:
-                        attr_val = self.attributes[map_y, map_x]
-                        # Draw colored border for each active attribute
-                        for attr, color in self.ATTR_COLORS.items():
-                            if attr_val & attr:
-                                attr_surface = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
-                                pygame.draw.rect(attr_surface, (*color, 80), attr_surface.get_rect())
-                                pygame.draw.rect(attr_surface, (*color, 180), attr_surface.get_rect(), 1)
-                                surface.blit(attr_surface, (screen_px, screen_py))
-                                break  # Show only the highest priority attribute overlay
+                # Dim BG when editing FG (only in FG_ON mode)
+                if self.active_layer == self.LAYER_FG and self.show_fg == self.FG_ON and bg_surf is not None:
+                    dim = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
+                    dim.fill((0, 0, 0, 40))
+                    surface.blit(dim, (screen_px, screen_py))
+
+                # FG layer (tile 0 = empty, rendered with alpha)
+                if self.show_fg != self.FG_OFF:
+                    fg_id = self.fg_tile_ids[map_y, map_x]
+                    if fg_id > 0:
+                        fg_surf = self._get_cached_tile(fg_id, self.zoom_level, palette_colors, alpha=True)
+                        if fg_surf is not None:
+                            # FG_ON + editing BG: 50% transparency; FG_FULL or editing FG: 100%
+                            if self.show_fg == self.FG_ON and self.active_layer == self.LAYER_BG:
+                                fg_surf = fg_surf.copy()
+                                fg_surf.set_alpha(128)
+                            surface.blit(fg_surf, (screen_px, screen_py))
+
+                # Hover effects
+                if (map_x, map_y) == self.hover_map_pos:
+                    pygame.draw.rect(surface, (255, 255, 255),
+                                     pygame.Rect(screen_px, screen_py, zoomed_tile, zoomed_tile), 1)
+
+                    attr_val = self.attributes[map_y, map_x]
+                    if attr_val > 0:
+                        color = self.ATTR_COLORS.get(attr_val, (150, 150, 150))
+                        attr_surface = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
+                        pygame.draw.rect(attr_surface, (*color, 80), attr_surface.get_rect())
+                        pygame.draw.rect(attr_surface, (*color, 180), attr_surface.get_rect(), 1)
+                        surface.blit(attr_surface, (screen_px, screen_py))
 
         # Restore clip
         surface.set_clip(old_clip)
@@ -420,28 +607,45 @@ class TilemapEditor:
         self.btn_mode_paint = pygame.Rect(self.MAP_VIEW_X + 45, ctrl_y, 70, 24)
         self.btn_mode_attrs = pygame.Rect(self.MAP_VIEW_X + 120, ctrl_y, 80, 24)
 
-        for btn, label, mode in [
-            (self.btn_mode_paint, "Tile", self.MODE_PAINT),
-            (self.btn_mode_attrs, "Attributi", self.MODE_ATTRIBUTES),
+        for btn, label, active in [
+            (self.btn_mode_paint, "Tile", self.paint_tiles),
+            (self.btn_mode_attrs, "Attributi", self.paint_attributes),
         ]:
-            active = self.edit_mode == mode
             bg = (100, 150, 255) if active else (60, 60, 60)
             pygame.draw.rect(surface, bg, btn)
             pygame.draw.rect(surface, (150, 150, 150), btn, 1)
             t = self.font_label.render(label, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=btn.center))
 
-        # Show Attributes toggle
-        self.btn_show_attrs = pygame.Rect(self.MAP_VIEW_X + 220, ctrl_y, 110, 24)
-        bg = (150, 120, 60) if self.show_attributes else (70, 60, 50)
-        pygame.draw.rect(surface, bg, self.btn_show_attrs)
-        pygame.draw.rect(surface, (150, 150, 150), self.btn_show_attrs, 1)
-        label = "Mostra Attr" if not self.show_attributes else "Nascondi Attr"
-        t = self.font_label.render(label, True, (255, 255, 255))
-        surface.blit(t, t.get_rect(center=self.btn_show_attrs.center))
+        # Layer selector
+        layer_x = self.MAP_VIEW_X + 210
+        layer_label = self.font_label.render("Layer:", True, self.COLOR_TEXT)
+        surface.blit(layer_label, (layer_x, ctrl_y + 4))
+
+        self.btn_layer_bg = pygame.Rect(layer_x + 45, ctrl_y, 40, 24)
+        self.btn_layer_fg = pygame.Rect(layer_x + 90, ctrl_y, 40, 24)
+        self.btn_show_fg = pygame.Rect(layer_x + 140, ctrl_y, 60, 24)
+
+        for btn, label, active in [
+            (self.btn_layer_bg, "BG", self.active_layer == self.LAYER_BG),
+            (self.btn_layer_fg, "FG", self.active_layer == self.LAYER_FG),
+        ]:
+            bg = (100, 150, 255) if active else (60, 60, 60)
+            pygame.draw.rect(surface, bg, btn)
+            pygame.draw.rect(surface, (150, 150, 150), btn, 1)
+            t = self.font_label.render(label, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+
+        # FG visibility toggle (3 states)
+        fg_labels = {self.FG_OFF: "FG Off", self.FG_ON: "FG On", self.FG_FULL: "FG Full"}
+        fg_colors = {self.FG_OFF: (60, 50, 40), self.FG_ON: (150, 120, 60), self.FG_FULL: (60, 150, 60)}
+        pygame.draw.rect(surface, fg_colors[self.show_fg], self.btn_show_fg)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_show_fg, 1)
+        t = self.font_label.render(fg_labels[self.show_fg], True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_show_fg.center))
 
         # Resize section
-        resize_x = self.MAP_VIEW_X + 370
+        resize_x = layer_x + 220
         resize_label = self.font_label.render("Dimensioni:", True, self.COLOR_TEXT)
         surface.blit(resize_label, (resize_x, ctrl_y + 4))
 
@@ -518,42 +722,56 @@ class TilemapEditor:
         self._handle_controls_click(mouse_x, mouse_y)
 
     def _handle_picker_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle tile picker clicks (16x16 grid, all 256 tiles)"""
-        sw = self.TILE_PICKER_SWATCH
-        sp = self.TILE_PICKER_SPACING
-        cols = self.TILE_PICKER_COLS
+        """Handle tile picker clicks - start drag selection"""
+        tile_id = self._picker_tile_at(mouse_x, mouse_y)
+        if tile_id >= 0:
+            self._picker_dragging = True
+            self.picker_drag_start = tile_id
+            self.picker_drag_end = tile_id
 
-        for tile_id in range(256):
-            row = tile_id // cols
-            col = tile_id % cols
-            x = self.TILE_PICKER_X + col * (sw + sp)
-            y = self.TILE_PICKER_Y + row * (sw + sp)
-            rect = pygame.Rect(x, y, sw, sw)
-
-            if rect.collidepoint(mouse_x, mouse_y):
-                self.selected_tile = tile_id
-                return
-
-    def _handle_map_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle map viewport clicks (zoom-aware)"""
+    def _map_coords_at(self, mouse_x: int, mouse_y: int) -> Tuple[int, int]:
+        """Convert screen coords to map tile coords. Returns (-1,-1) if outside."""
         rel_x = mouse_x - self.MAP_VIEW_X
         rel_y = mouse_y - self.MAP_VIEW_Y
-
         if not (0 <= rel_x < self.MAP_VIEW_WIDTH and 0 <= rel_y < self.MAP_VIEW_HEIGHT):
+            return (-1, -1)
+        zoomed_tile = self.TILE_SIZE * self.zoom_level
+        mx = int(self.camera_x + rel_x / zoomed_tile)
+        my = int(self.camera_y + rel_y / zoomed_tile)
+        if 0 <= mx < self.map_width and 0 <= my < self.map_height:
+            return (mx, my)
+        return (-1, -1)
+
+    def _snap_to_brush(self, mx: int, my: int) -> Tuple[int, int]:
+        """Snap map coordinates to brush grid."""
+        base_col = self.selected_tile % self.TILE_PICKER_COLS
+        base_row = self.selected_tile // self.TILE_PICKER_COLS
+        # Snap relative to brush origin so tiles align correctly
+        sx = (mx // self.brush_w) * self.brush_w if self.brush_w > 1 else mx
+        sy = (my // self.brush_h) * self.brush_h if self.brush_h > 1 else my
+        return (sx, sy)
+
+    def _handle_map_click(self, mouse_x: int, mouse_y: int) -> None:
+        """Handle single click on map: paint brush + toggle attribute"""
+        mx, my = self._map_coords_at(mouse_x, mouse_y)
+        if mx < 0:
             return
+        if self.paint_tiles:
+            sx, sy = self._snap_to_brush(mx, my)
+            self.paint_brush(sx, sy)
+        if self.paint_attributes:
+            self.toggle_attribute(mx, my, self.selected_attribute)
 
-        zoomed_tile = int(self.TILE_SIZE * self.zoom_level)
-        screen_tile_x = rel_x // zoomed_tile
-        screen_tile_y = rel_y // zoomed_tile
-
-        map_tile_x = self.camera_x + screen_tile_x
-        map_tile_y = self.camera_y + screen_tile_y
-
-        if 0 <= map_tile_x < self.map_width and 0 <= map_tile_y < self.map_height:
-            if self.edit_mode == self.MODE_PAINT:
-                self.paint_tile(map_tile_x, map_tile_y, self.selected_tile)
-            else:
-                self.toggle_attribute(map_tile_x, map_tile_y, self.selected_attribute)
+    def _handle_map_drag(self, mouse_x: int, mouse_y: int) -> None:
+        """Handle drag on map: paint brush + SET attribute (no toggle)"""
+        mx, my = self._map_coords_at(mouse_x, mouse_y)
+        if mx < 0:
+            return
+        if self.paint_tiles:
+            sx, sy = self._snap_to_brush(mx, my)
+            self.paint_brush(sx, sy)
+        if self.paint_attributes:
+            self.set_attribute(mx, my, self.selected_attribute)
 
     def _handle_attribute_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle attribute panel clicks"""
@@ -570,18 +788,23 @@ class TilemapEditor:
 
     def _handle_controls_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle control button clicks"""
-        # Mode buttons
+        # Mode buttons (toggle independently)
         if hasattr(self, 'btn_mode_paint') and self.btn_mode_paint.collidepoint(mouse_x, mouse_y):
-            self.edit_mode = self.MODE_PAINT
+            self.paint_tiles = not self.paint_tiles
             return
         if hasattr(self, 'btn_mode_attrs') and self.btn_mode_attrs.collidepoint(mouse_x, mouse_y):
-            self.edit_mode = self.MODE_ATTRIBUTES
-            self.show_attributes = True
+            self.paint_attributes = not self.paint_attributes
             return
 
-        # Show attrs toggle
-        if hasattr(self, 'btn_show_attrs') and self.btn_show_attrs.collidepoint(mouse_x, mouse_y):
-            self.show_attributes = not self.show_attributes
+        # Layer buttons
+        if hasattr(self, 'btn_layer_bg') and self.btn_layer_bg.collidepoint(mouse_x, mouse_y):
+            self.active_layer = self.LAYER_BG
+            return
+        if hasattr(self, 'btn_layer_fg') and self.btn_layer_fg.collidepoint(mouse_x, mouse_y):
+            self.active_layer = self.LAYER_FG
+            return
+        if hasattr(self, 'btn_show_fg') and self.btn_show_fg.collidepoint(mouse_x, mouse_y):
+            self.show_fg = (self.show_fg + 1) % 3  # Off → On → Full → Off
             return
 
         # Resize fields
@@ -617,15 +840,75 @@ class TilemapEditor:
                     return
 
     def handle_drag(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle mouse drag (painting)"""
-        self._handle_map_click(mouse_x, mouse_y)
+        """Handle mouse drag (painting or picker selection)"""
+        if self._picker_dragging:
+            tile_id = self._picker_tile_at(mouse_x, mouse_y)
+            if tile_id >= 0:
+                self.picker_drag_end = tile_id
+        else:
+            self._handle_map_drag(mouse_x, mouse_y)
 
-    def handle_scroll(self, direction: int) -> None:
-        """Handle mouse wheel zoom"""
+    def handle_drag_end(self) -> None:
+        """Finalize picker drag selection"""
+        if self._picker_dragging:
+            self._finalize_picker_drag()
+            self._picker_dragging = False
+
+    def handle_scroll(self, direction: int, mouse_x: int = -1, mouse_y: int = -1) -> None:
+        """Handle mouse wheel zoom, anchored to mouse position"""
+        old_zoom = self.zoom_level
         if direction > 0:
             self.zoom_level = min(self.ZOOM_MAX, self.zoom_level + self.ZOOM_STEP)
         else:
             self.zoom_level = max(self.ZOOM_MIN, self.zoom_level - self.ZOOM_STEP)
+
+        if self.zoom_level == old_zoom:
+            return
+
+        # Anchor zoom to mouse position so tile under cursor stays put
+        rel_x = mouse_x - self.MAP_VIEW_X
+        rel_y = mouse_y - self.MAP_VIEW_Y
+        if 0 <= rel_x < self.MAP_VIEW_WIDTH and 0 <= rel_y < self.MAP_VIEW_HEIGHT:
+            old_zoomed = self.TILE_SIZE * old_zoom
+            map_x = self.camera_x + rel_x / old_zoomed
+            map_y = self.camera_y + rel_y / old_zoomed
+
+            new_zoomed = self.TILE_SIZE * self.zoom_level
+            self.camera_x = map_x - rel_x / new_zoomed
+            self.camera_y = map_y - rel_y / new_zoomed
+
+        self._clamp_camera()
+
+    def handle_scroll_h(self, direction: int) -> None:
+        """Handle horizontal scrolling (Shift+wheel)"""
+        self.camera_x -= direction * self.SCROLL_SPEED
+        self._clamp_camera()
+
+    def handle_scroll_v(self, direction: int) -> None:
+        """Handle vertical scrolling (Ctrl+wheel)"""
+        self.camera_y -= direction * self.SCROLL_SPEED
+        self._clamp_camera()
+
+    def handle_mouse_move(self, mouse_x: int, mouse_y: int) -> None:
+        """Update hover state based on mouse position over the map"""
+        rel_x = mouse_x - self.MAP_VIEW_X
+        rel_y = mouse_y - self.MAP_VIEW_Y
+
+        if not (0 <= rel_x < self.MAP_VIEW_WIDTH and 0 <= rel_y < self.MAP_VIEW_HEIGHT):
+            self.hover_attribute = 0
+            self.hover_map_pos = (-1, -1)
+            return
+
+        zoomed_tile = self.TILE_SIZE * self.zoom_level
+        map_x = int(self.camera_x + rel_x / zoomed_tile)
+        map_y = int(self.camera_y + rel_y / zoomed_tile)
+
+        if 0 <= map_x < self.map_width and 0 <= map_y < self.map_height:
+            self.hover_attribute = int(self.attributes[map_y, map_x])
+            self.hover_map_pos = (map_x, map_y)
+        else:
+            self.hover_attribute = 0
+            self.hover_map_pos = (-1, -1)
 
     def handle_key(self, key: int) -> None:
         """Handle keyboard input"""
@@ -634,13 +917,16 @@ class TilemapEditor:
             return  # handled by handle_key_event
 
         if key == pygame.K_LEFT:
-            self.camera_x = max(0, self.camera_x - 1)
+            self.camera_x -= 1
         elif key == pygame.K_RIGHT:
-            self.camera_x = min(self.map_width - 1, self.camera_x + 1)
+            self.camera_x += 1
         elif key == pygame.K_UP:
-            self.camera_y = max(0, self.camera_y - 1)
+            self.camera_y -= 1
         elif key == pygame.K_DOWN:
-            self.camera_y = min(self.map_height - 1, self.camera_y + 1)
+            self.camera_y += 1
+        else:
+            return
+        self._clamp_camera()
 
     def handle_key_event(self, event) -> bool:
         """Handle full key event for text fields. Returns True if consumed."""

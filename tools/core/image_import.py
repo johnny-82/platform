@@ -10,9 +10,11 @@ class _FilePicker:
 
     EXTENSIONS = {'.png', '.bmp', '.gif', '.jpg', '.jpeg', '.tga', '.pcx'}
 
-    def __init__(self, screen, title, start_dir=None):
+    def __init__(self, screen, title, start_dir=None, extensions=None):
         self.screen = screen
         self.title = title
+        if extensions is not None:
+            self.EXTENSIONS = extensions
         sw, sh = screen.get_size()
         self.dw, self.dh = min(620, sw - 40), min(500, sh - 40)
         self.dx = (sw - self.dw) // 2
@@ -253,8 +255,13 @@ class _FilePicker:
         pygame.display.flip()
 
 
-def open_file_dialog(title="Importa immagine", start_dir=None):
-    """Open an in-app file browser to select an image file.
+def open_file_dialog(title="Importa immagine", start_dir=None, extensions=None):
+    """Open an in-app file browser to select a file.
+
+    Args:
+        title: Dialog title
+        start_dir: Starting directory (default: user home)
+        extensions: Set of extensions to filter (default: image extensions)
 
     Returns:
         File path string, or empty string if cancelled.
@@ -262,7 +269,7 @@ def open_file_dialog(title="Importa immagine", start_dir=None):
     screen = pygame.display.get_surface()
     if screen is None:
         return ""
-    picker = _FilePicker(screen, title, start_dir)
+    picker = _FilePicker(screen, title, start_dir, extensions=extensions)
     return picker.run()
 
 

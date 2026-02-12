@@ -9,6 +9,7 @@ from pathlib import Path
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core import VGAPalette
+from core.image_import import open_file_dialog
 
 
 class PaletteEditor:
@@ -69,8 +70,9 @@ class PaletteEditor:
         self.font_label = pygame.font.Font(None, 14)
         self.font_btn = pygame.font.Font(None, 18)
 
-        # Export button rect (initialized in render)
+        # Export/Import button rects (initialized in render)
         self.btn_export_gpl = None
+        self.btn_import_gpl = None
 
         # Dirty flag (unsaved changes)
         self.dirty = False
@@ -296,7 +298,7 @@ class PaletteEditor:
                     pygame.draw.rect(surface, (pr, pg, pb), cr)
 
     def _render_export_button(self, surface: pygame.Surface) -> None:
-        """Render GPL export button below the gradient tool"""
+        """Render GPL export and import buttons below the gradient tool"""
         gx = self.slider_x
         gy = self.preview_y + self.preview_size + 30  # same base as gradient
 
@@ -307,6 +309,12 @@ class PaletteEditor:
         pygame.draw.rect(surface, (150, 150, 150), self.btn_export_gpl, 1)
         t = self.font_btn.render("Esporta GPL", True, (255, 255, 255))
         surface.blit(t, t.get_rect(center=self.btn_export_gpl.center))
+
+        self.btn_import_gpl = pygame.Rect(gx + 130, btn_y, 120, 28)
+        pygame.draw.rect(surface, (80, 100, 60), self.btn_import_gpl)
+        pygame.draw.rect(surface, (150, 150, 150), self.btn_import_gpl, 1)
+        t = self.font_btn.render("Importa GPL", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_import_gpl.center))
 
     def _export_gpl(self, filepath: str) -> bool:
         """Export palette as GIMP Palette (.gpl) file"""
@@ -328,6 +336,44 @@ class PaletteEditor:
             return True
         except Exception as e:
             print(f"Errore esportazione GPL: {e}")
+            return False
+
+    def _import_gpl(self, filepath: str) -> bool:
+        """Import palette from GIMP Palette (.gpl) file"""
+        try:
+            with open(filepath, 'r') as f:
+                lines = f.readlines()
+
+            color_index = 0
+            for line in lines:
+                line = line.strip()
+                # Skip header lines and comments
+                if not line or line.startswith('GIMP Palette') or line.startswith('Name:') \
+                   or line.startswith('Columns:') or line.startswith('#'):
+                    continue
+
+                # Parse RGB values (space-separated, possibly with tab-separated comment)
+                parts = line.split()
+                if len(parts) >= 3:
+                    try:
+                        r8 = int(parts[0])
+                        g8 = int(parts[1])
+                        b8 = int(parts[2])
+                        # Convert 8-bit (0-255) to 6-bit VGA (0-63)
+                        r6 = r8 * 63 // 255
+                        g6 = g8 * 63 // 255
+                        b6 = b8 * 63 // 255
+                        if color_index < self.palette.PALETTE_SIZE:
+                            self.palette.set_color(color_index, r6, g6, b6)
+                            color_index += 1
+                    except ValueError:
+                        continue
+
+            self.dirty = True
+            print(f"✓ GPL importato: {filepath} ({color_index} colori)")
+            return True
+        except Exception as e:
+            print(f"Errore importazione GPL: {e}")
             return False
 
     def _apply_gradient(self):
@@ -364,6 +410,13 @@ class PaletteEditor:
             if assets_path:
                 gpl_path = os.path.join(assets_path, "bg_pal.gpl")
                 self._export_gpl(gpl_path)
+            return
+
+        # Check import GPL button
+        if self.btn_import_gpl is not None and self.btn_import_gpl.collidepoint(mouse_x, mouse_y):
+            filepath = open_file_dialog("Importa palette GPL", extensions={'.gpl'})
+            if filepath:
+                self._import_gpl(filepath)
             return
 
         # Check gradient buttons first
