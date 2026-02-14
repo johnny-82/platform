@@ -824,13 +824,39 @@ class AssetEditor:
                 if self.current_tab == 1 and self.sprite_editor.handle_key(event):
                     continue
 
+                # Forward to tile editor for text tool input
+                if self.current_tab == 2 and self.tile_editor.handle_key_event(event):
+                    continue
+
                 # Forward to tilemap editor for resize text fields
                 if self.current_tab == 3 and self.tilemap_editor.handle_key_event(event):
                     continue
 
+                # Tilemap shortcuts (Ctrl+Z/Y/C/X/V, ESC)
                 if event.key == pygame.K_ESCAPE:
+                    if self.current_tab == 3 and self.tilemap_editor.cancel_selection():
+                        continue
                     self.running = False
-                elif event.key == pygame.K_s and pygame.key.get_mods() & pygame.KMOD_CTRL:
+                    continue
+
+                if self.current_tab == 3 and pygame.key.get_mods() & pygame.KMOD_CTRL:
+                    if event.key == pygame.K_z:
+                        self.tilemap_editor.undo()
+                        continue
+                    elif event.key == pygame.K_y:
+                        self.tilemap_editor.redo()
+                        continue
+                    elif event.key == pygame.K_c:
+                        self.tilemap_editor.copy_selection()
+                        continue
+                    elif event.key == pygame.K_x:
+                        self.tilemap_editor.cut_selection()
+                        continue
+                    elif event.key == pygame.K_v:
+                        self.tilemap_editor.start_paste()
+                        continue
+
+                if event.key == pygame.K_s and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     self._save_current()
                 elif event.key == pygame.K_o and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     self._try_action_with_confirm(self._load_current)

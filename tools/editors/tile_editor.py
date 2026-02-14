@@ -48,8 +48,31 @@ class TileEditor:
     TOOL_FILL = 1
     TOOL_EYEDROPPER = 2
     TOOL_ERASER = 3
+    TOOL_LINE = 4
+    TOOL_RECT = 5
+    TOOL_BOX = 6
+    TOOL_TEXT = 7
 
-    TOOLS = ['Pencil', 'Fill', 'Eyedropper', 'Eraser']
+    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box', 'Text']
+
+    # 3x5 pixel font — each char is 5 rows of 3 bits (bit2=left, bit0=right)
+    _FONT_3x5 = {
+        'A': (2,5,7,5,5), 'B': (6,5,6,5,6), 'C': (3,4,4,4,3), 'D': (6,5,5,5,6),
+        'E': (7,4,6,4,7), 'F': (7,4,6,4,4), 'G': (3,4,5,5,3), 'H': (5,5,7,5,5),
+        'I': (7,2,2,2,7), 'J': (1,1,1,5,2), 'K': (5,6,4,6,5), 'L': (4,4,4,4,7),
+        'M': (5,7,5,5,5), 'N': (5,7,7,5,5), 'O': (2,5,5,5,2), 'P': (6,5,6,4,4),
+        'Q': (2,5,5,7,3), 'R': (6,5,6,5,5), 'S': (3,4,2,1,6), 'T': (7,2,2,2,2),
+        'U': (5,5,5,5,2), 'V': (5,5,5,2,2), 'W': (5,5,5,7,5), 'X': (5,5,2,5,5),
+        'Y': (5,5,2,2,2), 'Z': (7,1,2,4,7),
+        '0': (2,5,5,5,2), '1': (2,6,2,2,7), '2': (6,1,2,4,7), '3': (6,1,2,1,6),
+        '4': (5,5,7,1,1), '5': (7,4,6,1,6), '6': (3,4,6,5,2), '7': (7,1,2,2,2),
+        '8': (2,5,2,5,2), '9': (2,5,3,1,6),
+        ' ': (0,0,0,0,0), '.': (0,0,0,0,2), ',': (0,0,0,2,4),
+        '!': (2,2,2,0,2), '?': (6,1,2,0,2), '-': (0,0,7,0,0),
+        ':': (0,2,0,2,0), '/': (1,1,2,4,4), '+': (0,2,7,2,0),
+        '*': (0,5,2,5,0), '=': (0,7,0,7,0), '_': (0,0,0,0,7),
+        '(': (1,2,2,2,1), ')': (4,2,2,2,4), '#': (5,7,5,7,5),
+    }
 
     def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
         self.palette = palette
@@ -73,6 +96,16 @@ class TileEditor:
         self.canvas = DrawingCanvas(self.TILE_SIZE, self.TILE_SIZE, zoom=self._calc_canvas_zoom())
         self.current_tool = self.TOOL_PENCIL
         self.current_color = 1
+        self.tool_size = 1  # brush size / line thickness / border width
+        self._prev_tool = self.TOOL_PENCIL
+        self._shape_start = None
+        self._shape_snapshot = None
+
+        # Text tool state
+        self._text_active = False
+        self._text_pos = None  # (px, py) on canvas
+        self._text_input = ""
+        self._text_snapshot = None
 
         # Picker drag selection
         self.picker_drag_start = -1
@@ -89,7 +122,6 @@ class TileEditor:
 
         # Dynamic layout positions (set in render)
         self._mini_pal_x = self.CANVAS_X + self.CANVAS_TARGET + 20
-        self._tools_x = self._mini_pal_x + 257 + 10
 
         # Font
         self.font_small = pygame.font.Font(None, 16)
@@ -98,13 +130,9 @@ class TileEditor:
 
         # Button rects (set in render)
         self.tool_btn_rects = []
-        self.btn_copy = None
-        self.btn_paste = None
-        self.btn_swap = None
-        self.btn_move = None
-        self.btn_clear = None
-        self.btn_import_img = None
-        self.btn_tiling = None
+        self._tile_op_rects = []
+        self.btn_size_minus = None
+        self.btn_size_plus = None
 
         # Dirty flag
         self.dirty = False
@@ -334,9 +362,10 @@ class TileEditor:
             self._cache_palette_id = pal_id
 
         self._render_tile_picker(surface, palette_colors)
+        self._render_tile_ops(surface)
         self._render_canvas(surface, palette_colors)
         self._render_mini_palette(surface, palette_colors)
-        self._render_toolbar(surface)
+        self._render_tools(surface)
 
     def _render_tile_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         picker_width = (self.PICKER_SWATCH_SIZE + self.PICKER_SPACING) * self.TILES_PER_ROW + self.PICKER_SPACING
@@ -477,8 +506,6 @@ class TileEditor:
         grid_w = self.MINI_PAL_COLS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
         grid_h = self.MINI_PAL_ROWS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
 
-        self._tools_x = pal_x + grid_w + 10
-
         # Title
         title = self.font_small.render(f"Color: {self.current_color}", True, self.COLOR_TEXT)
         surface.blit(title, (pal_x, self.MINI_PAL_Y - 25))
@@ -502,106 +529,116 @@ class TileEditor:
                 sel_rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
                 pygame.draw.rect(surface, sel_color, sel_rect.inflate(2, 2), 1)
 
-    def _render_toolbar(self, surface: pygame.Surface) -> None:
-        """Render tools column to the right of the palette"""
-        tx = self._tools_x
-        btn_w = 100
-        btn_h = 25
-        gap = 5
+    def _render_tile_ops(self, surface: pygame.Surface) -> None:
+        """Render tile operation buttons in a row below the picker"""
+        picker_h = (self.PICKER_SWATCH_SIZE + self.PICKER_SPACING) * self.TILES_PER_ROW + self.PICKER_SPACING
+        ops_y = self.PICKER_Y + picker_h + 8
 
-        # ── Drawing tools ──
+        # Clipboard status
+        if self.clipboard_tile is not None:
+            clip_text = self.font_label.render(f"Clip:#{self.clipboard_source_id}", True, (200, 200, 100))
+        else:
+            clip_text = self.font_label.render("Clip:---", True, (100, 100, 100))
+        surface.blit(clip_text, (self.PICKER_X, ops_y + 3))
+
+        btn_w = 55
+        btn_h = 22
+        gap = 3
+        start_x = self.PICKER_X + 60
+        has_clip = self.clipboard_tile is not None
+
+        op_buttons = [
+            ("Copia", (60, 100, 60), True),
+            ("Incolla", (60, 80, 120), has_clip),
+            ("Scambia", (120, 100, 60), has_clip),
+            ("Sposta", (100, 80, 60), has_clip),
+            ("Cancella", (120, 60, 60), True),
+            ("Import", (80, 100, 60), True),
+            ("Tiling", (60, 140, 140) if self.tiling_preview else (60, 60, 60), True),
+        ]
+
+        self._tile_op_rects = []
+        for i, (label, color, enabled) in enumerate(op_buttons):
+            x = start_x + i * (btn_w + gap)
+            rect = pygame.Rect(x, ops_y, btn_w, btn_h)
+            self._tile_op_rects.append(rect)
+
+            if not enabled:
+                pygame.draw.rect(surface, (45, 45, 45), rect)
+                pygame.draw.rect(surface, (70, 70, 70), rect, 1)
+                t = self.font_label.render(label, True, (90, 90, 90))
+            else:
+                pygame.draw.rect(surface, color, rect)
+                pygame.draw.rect(surface, (120, 120, 120), rect, 1)
+                t = self.font_label.render(label, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=rect.center))
+
+    def _render_tools(self, surface: pygame.Surface) -> None:
+        """Render tools grid and size selector below the color palette"""
+        pal_x = self._mini_pal_x
+        grid_h = self.MINI_PAL_ROWS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
+        base_y = self.MINI_PAL_Y + grid_h + 12
+
         label = self.font_label.render("Tools:", True, self.COLOR_TEXT)
-        surface.blit(label, (tx, self.CANVAS_Y))
+        surface.blit(label, (pal_x, base_y))
+
+        btn_w = 62
+        btn_h = 24
+        gap_x = 4
+        gap_y = 4
+        start_y = base_y + 16
+
+        # Tool grid: 2 columns, 4 rows
+        tool_layout = [
+            (0, 0, 'Pencil', self.TOOL_PENCIL),
+            (0, 1, 'Fill', self.TOOL_FILL),
+            (1, 0, 'Eraser', self.TOOL_ERASER),
+            (1, 1, 'Eyedrop', self.TOOL_EYEDROPPER),
+            (2, 0, 'Line', self.TOOL_LINE),
+            (2, 1, 'Rect', self.TOOL_RECT),
+            (3, 0, 'Box', self.TOOL_BOX),
+            (3, 1, 'Text', self.TOOL_TEXT),
+        ]
 
         self.tool_btn_rects = []
-        for i, tool_name in enumerate(self.TOOLS):
-            y = self.CANVAS_Y + 18 + i * (btn_h + gap)
-            rect = pygame.Rect(tx, y, btn_w, btn_h)
-            self.tool_btn_rects.append(rect)
+        for row, col, name, tool_id in tool_layout:
+            x = pal_x + col * (btn_w + gap_x)
+            y = start_y + row * (btn_h + gap_y)
+            rect = pygame.Rect(x, y, btn_w, btn_h)
+            self.tool_btn_rects.append((rect, tool_id))
 
-            if i == self.current_tool:
+            if tool_id == self.current_tool:
                 pygame.draw.rect(surface, (100, 150, 255), rect)
                 pygame.draw.rect(surface, (200, 200, 200), rect, 2)
             else:
                 pygame.draw.rect(surface, (60, 60, 60), rect)
                 pygame.draw.rect(surface, (100, 100, 100), rect, 1)
 
-            text = self.font_label.render(tool_name, True, (255, 255, 255))
-            surface.blit(text, text.get_rect(center=rect.center))
-
-        # ── Current color ──
-        color_y = self.CANVAS_Y + 18 + len(self.TOOLS) * (btn_h + gap) + 12
-        color_text = self.font_label.render(f"Color: {self.current_color}", True, self.COLOR_TEXT)
-        surface.blit(color_text, (tx, color_y))
-
-        if self.current_color < len(self.palette.colors):
-            pc = self.palette.get_pygame_color(self.current_color)
-            if pc:
-                cr = pygame.Rect(tx + 60, color_y, 20, 16)
-                pygame.draw.rect(surface, pc, cr)
-                pygame.draw.rect(surface, (200, 200, 200), cr, 1)
-
-        # ── Tile operations ──
-        ops_y = color_y + 30
-        ops_label = self.font_label.render("Tile:", True, self.COLOR_TEXT)
-        surface.blit(ops_label, (tx, ops_y))
-
-        # Clipboard status
-        if self.clipboard_tile is not None:
-            clip_text = self.font_label.render(f"Clip: #{self.clipboard_source_id}", True, (200, 200, 100))
-        else:
-            clip_text = self.font_label.render("Clip: ---", True, (100, 100, 100))
-        surface.blit(clip_text, (tx + 35, ops_y))
-
-        op_buttons = [
-            ("Copia", (60, 100, 60)),
-            ("Incolla", (60, 80, 120)),
-            ("Scambia", (120, 100, 60)),
-            ("Sposta", (100, 80, 60)),
-        ]
-        op_rects = []
-        for i, (op_label, color) in enumerate(op_buttons):
-            y = ops_y + 18 + i * (btn_h + gap)
-            rect = pygame.Rect(tx, y, btn_w, btn_h)
-            op_rects.append(rect)
-
-            # Dim buttons that need clipboard
-            has_clip = self.clipboard_tile is not None
-            if i > 0 and not has_clip:
-                pygame.draw.rect(surface, (45, 45, 45), rect)
-                pygame.draw.rect(surface, (70, 70, 70), rect, 1)
-                t = self.font_label.render(op_label, True, (90, 90, 90))
-            else:
-                pygame.draw.rect(surface, color, rect)
-                pygame.draw.rect(surface, (120, 120, 120), rect, 1)
-                t = self.font_label.render(op_label, True, (255, 255, 255))
+            t = self.font_label.render(name, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=rect.center))
 
-        self.btn_copy, self.btn_paste, self.btn_swap, self.btn_move = op_rects
+        # Size selector (unified brush/line/border size)
+        size_y = start_y + 4 * (btn_h + gap_y) + 8
+        size_label = self.font_label.render("Dim:", True, self.COLOR_TEXT)
+        surface.blit(size_label, (pal_x, size_y + 3))
 
-        # ── Clear and Import ──
-        extra_y = ops_y + 18 + len(op_buttons) * (btn_h + gap) + 10
+        self.btn_size_minus = pygame.Rect(pal_x + 35, size_y, 22, 20)
+        self.btn_size_plus = pygame.Rect(pal_x + 87, size_y, 22, 20)
 
-        self.btn_clear = pygame.Rect(tx, extra_y, btn_w, btn_h)
-        pygame.draw.rect(surface, (120, 60, 60), self.btn_clear)
-        pygame.draw.rect(surface, (120, 120, 120), self.btn_clear, 1)
-        t = self.font_label.render("Cancella", True, (255, 255, 255))
-        surface.blit(t, t.get_rect(center=self.btn_clear.center))
+        for btn, text in [(self.btn_size_minus, "-"), (self.btn_size_plus, "+")]:
+            pygame.draw.rect(surface, (70, 70, 70), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(text, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
 
-        self.btn_import_img = pygame.Rect(tx, extra_y + btn_h + gap + 5, btn_w, btn_h + 3)
-        pygame.draw.rect(surface, (80, 100, 60), self.btn_import_img)
-        pygame.draw.rect(surface, (120, 120, 120), self.btn_import_img, 1)
-        t = self.font_btn.render("Importa IMG", True, (255, 255, 255))
-        surface.blit(t, t.get_rect(center=self.btn_import_img.center))
+        size_text = self.font_small.render(str(self.tool_size), True, (255, 255, 255))
+        surface.blit(size_text, size_text.get_rect(center=(pal_x + 70, size_y + 10)))
 
-        # Tiling preview toggle
-        tiling_y = extra_y + (btn_h + gap) * 2 + 10
-        self.btn_tiling = pygame.Rect(tx, tiling_y, btn_w, btn_h)
-        bg = (60, 140, 140) if self.tiling_preview else (60, 60, 60)
-        pygame.draw.rect(surface, bg, self.btn_tiling)
-        pygame.draw.rect(surface, (120, 120, 120), self.btn_tiling, 1)
-        t = self.font_label.render("Tiling", True, (255, 255, 255))
-        surface.blit(t, t.get_rect(center=self.btn_tiling.center))
+        # Text input indicator
+        if self._text_active:
+            ty = size_y + 26
+            txt = self.font_label.render(f'Testo: "{self._text_input}_"', True, (200, 200, 100))
+            surface.blit(txt, (pal_x, ty))
 
     # ── Image import ───────────────────────────────────────────
 
@@ -636,9 +673,123 @@ class TileEditor:
         self.dirty = True
         print(f"Immagine importata ({self.multi_w}x{self.multi_h} tile)")
 
+    # ── Drawing helpers ────────────────────────────────────────
+
+    def _stamp_brush(self, px: int, py: int, color: int) -> None:
+        """Draw a square brush stamp of tool_size at (px, py)"""
+        if self.tool_size <= 1:
+            self.canvas.set_pixel(px, py, color)
+        else:
+            r = self.tool_size // 2
+            self.canvas.fill_rect(px - r, py - r, self.tool_size, self.tool_size, color)
+
+    def _draw_thick_line(self, x1: int, y1: int, x2: int, y2: int, color: int, thickness: int) -> None:
+        """Draw a line with given thickness using Bresenham + stamp"""
+        dx = abs(x2 - x1)
+        dy = abs(y2 - y1)
+        sx = 1 if x1 < x2 else -1
+        sy = 1 if y1 < y2 else -1
+        err = dx - dy
+        x, y = x1, y1
+        r = thickness // 2
+        while True:
+            if thickness <= 1:
+                self.canvas.set_pixel(x, y, color)
+            else:
+                self.canvas.fill_rect(x - r, y - r, thickness, thickness, color)
+            if x == x2 and y == y2:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+
+    def _draw_shape(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        """Draw the current shape tool from (x1,y1) to (x2,y2)"""
+        color = self.current_color
+        t = self.tool_size
+        if self.current_tool == self.TOOL_LINE:
+            self._draw_thick_line(x1, y1, x2, y2, color, t)
+        elif self.current_tool == self.TOOL_RECT:
+            sx, sy = min(x1, x2), min(y1, y2)
+            ex, ey = max(x1, x2), max(y1, y2)
+            self._draw_thick_line(sx, sy, ex, sy, color, t)  # top
+            self._draw_thick_line(sx, ey, ex, ey, color, t)  # bottom
+            self._draw_thick_line(sx, sy, sx, ey, color, t)  # left
+            self._draw_thick_line(ex, sy, ex, ey, color, t)  # right
+        elif self.current_tool == self.TOOL_BOX:
+            sx, sy = min(x1, x2), min(y1, y2)
+            w = abs(x2 - x1) + 1
+            h = abs(y2 - y1) + 1
+            self.canvas.fill_rect(sx, sy, w, h, color)
+
+    # ── Text tool ──────────────────────────────────────────────
+
+    def _render_text_on_canvas(self, text: str, start_x: int, start_y: int, color: int) -> None:
+        """Render text on the canvas using the 3x5 pixel font"""
+        cx = start_x
+        for ch in text.upper():
+            glyph = self._FONT_3x5.get(ch)
+            if glyph is None:
+                cx += 4
+                continue
+            for row_idx, row_bits in enumerate(glyph):
+                for col in range(3):
+                    if row_bits & (4 >> col):
+                        self.canvas.set_pixel(cx + col, start_y + row_idx, color)
+            cx += 4  # 3px char + 1px spacing
+
+    def _finalize_text(self) -> None:
+        """Commit current text input to the canvas"""
+        if self._text_active:
+            self.update_selected_tile()
+            self.dirty = True
+            self._text_active = False
+            self._text_pos = None
+            self._text_input = ""
+            self._text_snapshot = None
+
+    def handle_key_event(self, event) -> bool:
+        """Handle keyboard input for text tool. Returns True if consumed."""
+        if not self._text_active:
+            return False
+
+        if event.key == pygame.K_RETURN or event.key == pygame.K_ESCAPE:
+            self._finalize_text()
+            return True
+        elif event.key == pygame.K_BACKSPACE:
+            if self._text_input:
+                self._text_input = self._text_input[:-1]
+                # Redraw from snapshot
+                if self._text_snapshot is not None:
+                    self.canvas.load_data(self._text_snapshot)
+                    if self._text_input:
+                        self._render_text_on_canvas(
+                            self._text_input, self._text_pos[0], self._text_pos[1],
+                            self.current_color)
+            return True
+        elif event.unicode and event.unicode.isprintable():
+            self._text_input += event.unicode
+            # Redraw from snapshot
+            if self._text_snapshot is not None:
+                self.canvas.load_data(self._text_snapshot)
+                self._render_text_on_canvas(
+                    self._text_input, self._text_pos[0], self._text_pos[1],
+                    self.current_color)
+            return True
+
+        return True  # consume all keys while text active
+
     # ── Click handling ─────────────────────────────────────────
 
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
+        # Finalize any active text input before handling new click
+        if self._text_active:
+            self._finalize_text()
+
         # Check button clicks first (no drag)
         if self._handle_button_clicks(mouse_x, mouse_y):
             self._drag_mode = 'none'
@@ -668,35 +819,39 @@ class TileEditor:
 
     def _handle_button_clicks(self, mx: int, my: int) -> bool:
         """Check all toolbar buttons. Returns True if a button was clicked."""
-        # Tool buttons
-        for i, rect in enumerate(self.tool_btn_rects):
+        # Tool buttons (list of (rect, tool_id) tuples)
+        for rect, tool_id in self.tool_btn_rects:
             if rect.collidepoint(mx, my):
-                self.current_tool = i
+                if self._text_active:
+                    self._finalize_text()
+                if tool_id == self.TOOL_EYEDROPPER and self.current_tool != self.TOOL_EYEDROPPER:
+                    self._prev_tool = self.current_tool
+                self.current_tool = tool_id
                 return True
 
-        # Tile operations
-        if self.btn_copy and self.btn_copy.collidepoint(mx, my):
-            self.copy_tile()
+        # Size +/-
+        if self.btn_size_minus and self.btn_size_minus.collidepoint(mx, my):
+            self.tool_size = max(1, self.tool_size - 1)
             return True
-        if self.btn_paste and self.btn_paste.collidepoint(mx, my):
-            self.paste_tile()
+        if self.btn_size_plus and self.btn_size_plus.collidepoint(mx, my):
+            self.tool_size = min(8, self.tool_size + 1)
             return True
-        if self.btn_swap and self.btn_swap.collidepoint(mx, my):
-            self.swap_tiles()
-            return True
-        if self.btn_move and self.btn_move.collidepoint(mx, my):
-            self.move_tile()
-            return True
-        if self.btn_clear and self.btn_clear.collidepoint(mx, my):
-            self.clear_tile()
-            return True
-        if self.btn_import_img and self.btn_import_img.collidepoint(mx, my):
-            self._import_image()
-            return True
-        if self.btn_tiling and self.btn_tiling.collidepoint(mx, my):
-            self.tiling_preview = not self.tiling_preview
-            self.select_tile(self.selected_tile_id)  # rebuild canvas with new zoom
-            return True
+
+        # Tile operation buttons (below picker)
+        tile_ops = [
+            self.copy_tile,
+            self.paste_tile,
+            self.swap_tiles,
+            self.move_tile,
+            self.clear_tile,
+            self._import_image,
+            lambda: (setattr(self, 'tiling_preview', not self.tiling_preview),
+                     self.select_tile(self.selected_tile_id)),
+        ]
+        for i, rect in enumerate(self._tile_op_rects):
+            if rect.collidepoint(mx, my):
+                tile_ops[i]()
+                return True
 
         return False
 
@@ -716,15 +871,27 @@ class TileEditor:
 
     def _do_canvas_draw(self, pixel_x: int, pixel_y: int) -> None:
         if self.current_tool == self.TOOL_PENCIL:
-            self.canvas.set_pixel(pixel_x, pixel_y, self.current_color)
+            self._stamp_brush(pixel_x, pixel_y, self.current_color)
         elif self.current_tool == self.TOOL_FILL:
             self.canvas.fill(pixel_x, pixel_y, self.current_color)
         elif self.current_tool == self.TOOL_EYEDROPPER:
             color = self.canvas.get_pixel(pixel_x, pixel_y)
             if color >= 0:
                 self.current_color = color
+            self.current_tool = self._prev_tool
+            return
         elif self.current_tool == self.TOOL_ERASER:
-            self.canvas.set_pixel(pixel_x, pixel_y, 0)
+            self._stamp_brush(pixel_x, pixel_y, 0)
+        elif self.current_tool in (self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX):
+            self._shape_start = (pixel_x, pixel_y)
+            self._shape_snapshot = self.canvas.copy_data()
+            return  # don't update tile yet
+        elif self.current_tool == self.TOOL_TEXT:
+            self._text_active = True
+            self._text_pos = (pixel_x, pixel_y)
+            self._text_input = ""
+            self._text_snapshot = self.canvas.copy_data()
+            return  # wait for keyboard input
 
         self.update_selected_tile()
         self.dirty = True
@@ -737,17 +904,27 @@ class TileEditor:
             if tile_id >= 0:
                 self.picker_drag_end = tile_id
         elif self._drag_mode == 'canvas':
-            if self.current_tool in [self.TOOL_PENCIL, self.TOOL_ERASER]:
-                pixel_x, pixel_y = self.canvas.screen_to_pixel(mouse_x, mouse_y, self._canvas_draw_x, self._canvas_draw_y)
-                if 0 <= pixel_x < self.canvas.width and 0 <= pixel_y < self.canvas.height:
+            pixel_x, pixel_y = self.canvas.screen_to_pixel(mouse_x, mouse_y, self._canvas_draw_x, self._canvas_draw_y)
+            if 0 <= pixel_x < self.canvas.width and 0 <= pixel_y < self.canvas.height:
+                if self.current_tool in (self.TOOL_PENCIL, self.TOOL_ERASER):
                     color = self.current_color if self.current_tool == self.TOOL_PENCIL else 0
-                    self.canvas.set_pixel(pixel_x, pixel_y, color)
+                    self._stamp_brush(pixel_x, pixel_y, color)
                     self.update_selected_tile()
                     self.dirty = True
+                elif self.current_tool in (self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX):
+                    if self._shape_start is not None and self._shape_snapshot is not None:
+                        self.canvas.load_data(self._shape_snapshot)
+                        self._draw_shape(self._shape_start[0], self._shape_start[1], pixel_x, pixel_y)
 
     def handle_drag_end(self) -> None:
         if self._drag_mode == 'picker':
             self._finalize_picker_selection()
+        elif self._drag_mode == 'canvas':
+            if self._shape_start is not None:
+                self.update_selected_tile()
+                self.dirty = True
+                self._shape_start = None
+                self._shape_snapshot = None
         self._drag_mode = 'none'
 
     # ── Other ──────────────────────────────────────────────────
