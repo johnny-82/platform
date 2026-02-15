@@ -55,24 +55,26 @@ class TileEditor:
 
     TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box', 'Text']
 
-    # 3x5 pixel font — each char is 5 rows of 3 bits (bit2=left, bit0=right)
-    _FONT_3x5 = {
-        'A': (2,5,7,5,5), 'B': (6,5,6,5,6), 'C': (3,4,4,4,3), 'D': (6,5,5,5,6),
-        'E': (7,4,6,4,7), 'F': (7,4,6,4,4), 'G': (3,4,5,5,3), 'H': (5,5,7,5,5),
-        'I': (7,2,2,2,7), 'J': (1,1,1,5,2), 'K': (5,6,4,6,5), 'L': (4,4,4,4,7),
-        'M': (5,7,5,5,5), 'N': (5,7,7,5,5), 'O': (2,5,5,5,2), 'P': (6,5,6,4,4),
-        'Q': (2,5,5,7,3), 'R': (6,5,6,5,5), 'S': (3,4,2,1,6), 'T': (7,2,2,2,2),
-        'U': (5,5,5,5,2), 'V': (5,5,5,2,2), 'W': (5,5,5,7,5), 'X': (5,5,2,5,5),
-        'Y': (5,5,2,2,2), 'Z': (7,1,2,4,7),
-        '0': (2,5,5,5,2), '1': (2,6,2,2,7), '2': (6,1,2,4,7), '3': (6,1,2,1,6),
-        '4': (5,5,7,1,1), '5': (7,4,6,1,6), '6': (3,4,6,5,2), '7': (7,1,2,2,2),
-        '8': (2,5,2,5,2), '9': (2,5,3,1,6),
-        ' ': (0,0,0,0,0), '.': (0,0,0,0,2), ',': (0,0,0,2,4),
-        '!': (2,2,2,0,2), '?': (6,1,2,0,2), '-': (0,0,7,0,0),
-        ':': (0,2,0,2,0), '/': (1,1,2,4,4), '+': (0,2,7,2,0),
-        '*': (0,5,2,5,0), '=': (0,7,0,7,0), '_': (0,0,0,0,7),
-        '(': (1,2,2,2,1), ')': (4,2,2,2,4), '#': (5,7,5,7,5),
-    }
+    # Font size range for text tool (controlled by Dim selector)
+    _FONT_SIZE_MAP = {1: 8, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 24}
+
+    # Available fonts for text tool
+    _TEXT_FONTS = [
+        ('Default', None),
+        ('PerfectDOS', 'perfectdosvga437'),
+        ('Retro', 'retrogaming'),
+        ('Minecraftia', 'minecraftia'),
+        ('ComputerFont', 'computerfont'),
+        ('Digital7', 'digital7'),
+        ('DejaVu Sans', 'dejavusans'),
+        ('DejaVu Mono', 'dejavusansmono'),
+        ('DejaVu Serif', 'dejavuserif'),
+        ('Liberation Mono', 'liberationmono'),
+        ('Liberation Sans', 'liberationsans'),
+        ('Ubuntu Mono', 'ubuntumono'),
+        ('Noto Sans', 'notosans'),
+        ('Noto Mono', 'notomono'),
+    ]
 
     def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
         self.palette = palette
@@ -106,6 +108,7 @@ class TileEditor:
         self._text_pos = None  # (px, py) on canvas
         self._text_input = ""
         self._text_snapshot = None
+        self._text_font_idx = 0  # index into _TEXT_FONTS
 
         # Picker drag selection
         self.picker_drag_start = -1
@@ -132,6 +135,8 @@ class TileEditor:
         self.tool_btn_rects = []
         self._tile_op_rects = []
         self.btn_size_minus = None
+        self.btn_font_prev = None
+        self.btn_font_next = None
         self.btn_size_plus = None
 
         # Dirty flag
@@ -468,6 +473,21 @@ class TileEditor:
             if self.tiling_preview:
                 pygame.draw.rect(surface, (200, 200, 0), canvas_rect, 1)
 
+            # Text tool preview: render text at mouse position
+            if self._text_active and self._text_input:
+                mx, my = pygame.mouse.get_pos()
+                px, py = self.canvas.screen_to_pixel(mx, my, draw_x, draw_y)
+                if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                    font_size = self._FONT_SIZE_MAP.get(self.tool_size, 8)
+                    font = self._get_text_font(font_size)
+                    preview_color = palette_colors[self.current_color] if self.current_color < len(palette_colors) else (255, 255, 255)
+                    preview_surf = font.render(self._text_input, False, preview_color)
+                    preview_surf = pygame.transform.scale(
+                        preview_surf,
+                        (preview_surf.get_width() * zoom, preview_surf.get_height() * zoom))
+                    preview_surf.set_alpha(180)
+                    surface.blit(preview_surf, (draw_x + px * zoom, draw_y + py * zoom))
+
     def _render_tiling_preview(self, surface: pygame.Surface,
                                 canvas_surface: pygame.Surface,
                                 cx: int, cy: int) -> None:
@@ -634,9 +654,28 @@ class TileEditor:
         size_text = self.font_small.render(str(self.tool_size), True, (255, 255, 255))
         surface.blit(size_text, size_text.get_rect(center=(pal_x + 70, size_y + 10)))
 
+        # Font selector (below size selector)
+        font_y = size_y + 26
+        font_label = self.font_label.render("Font:", True, self.COLOR_TEXT)
+        surface.blit(font_label, (pal_x, font_y + 3))
+
+        self.btn_font_prev = pygame.Rect(pal_x + 35, font_y, 22, 20)
+        self.btn_font_next = pygame.Rect(pal_x + 127, font_y, 22, 20)
+
+        for btn, text in [(self.btn_font_prev, "<"), (self.btn_font_next, ">")]:
+            pygame.draw.rect(surface, (70, 70, 70), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(text, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+
+        font_name = self._TEXT_FONTS[self._text_font_idx][0]
+        font_text = self.font_label.render(font_name, True, (255, 255, 255))
+        font_text_rect = font_text.get_rect(center=(pal_x + 92, font_y + 10))
+        surface.blit(font_text, font_text_rect)
+
         # Text input indicator
         if self._text_active:
-            ty = size_y + 26
+            ty = font_y + 26
             txt = self.font_label.render(f'Testo: "{self._text_input}_"', True, (200, 200, 100))
             surface.blit(txt, (pal_x, ty))
 
@@ -728,57 +767,48 @@ class TileEditor:
 
     # ── Text tool ──────────────────────────────────────────────
 
+    def _get_text_font(self, size: int) -> pygame.font.Font:
+        """Get the pygame font for the current text tool settings"""
+        _, font_name = self._TEXT_FONTS[self._text_font_idx]
+        if font_name is None:
+            return pygame.font.Font(None, size)
+        return pygame.font.SysFont(font_name, size)
+
     def _render_text_on_canvas(self, text: str, start_x: int, start_y: int, color: int) -> None:
-        """Render text on the canvas using the 3x5 pixel font"""
-        cx = start_x
-        for ch in text.upper():
-            glyph = self._FONT_3x5.get(ch)
-            if glyph is None:
-                cx += 4
-                continue
-            for row_idx, row_bits in enumerate(glyph):
-                for col in range(3):
-                    if row_bits & (4 >> col):
-                        self.canvas.set_pixel(cx + col, start_y + row_idx, color)
-            cx += 4  # 3px char + 1px spacing
+        """Render text on the canvas using pygame.font (no antialias)"""
+        if not text:
+            return
+        font_size = self._FONT_SIZE_MAP.get(self.tool_size, 8)
+        font = self._get_text_font(font_size)
+        surf = font.render(text, False, (255, 255, 255), (0, 0, 0)).convert(24)
+        pixels = pygame.surfarray.pixels3d(surf)
+        w, h = surf.get_size()
+        for x in range(w):
+            for y in range(h):
+                if pixels[x, y, 0] > 128:
+                    self.canvas.set_pixel(start_x + x, start_y + y, color)
 
     def _finalize_text(self) -> None:
-        """Commit current text input to the canvas"""
-        if self._text_active:
-            self.update_selected_tile()
-            self.dirty = True
-            self._text_active = False
-            self._text_pos = None
-            self._text_input = ""
-            self._text_snapshot = None
+        """End text mode without placing"""
+        self._text_active = False
+        self._text_pos = None
+        self._text_input = ""
+        self._text_snapshot = None
 
     def handle_key_event(self, event) -> bool:
         """Handle keyboard input for text tool. Returns True if consumed."""
         if not self._text_active:
             return False
 
-        if event.key == pygame.K_RETURN or event.key == pygame.K_ESCAPE:
+        if event.key == pygame.K_ESCAPE:
             self._finalize_text()
             return True
         elif event.key == pygame.K_BACKSPACE:
             if self._text_input:
                 self._text_input = self._text_input[:-1]
-                # Redraw from snapshot
-                if self._text_snapshot is not None:
-                    self.canvas.load_data(self._text_snapshot)
-                    if self._text_input:
-                        self._render_text_on_canvas(
-                            self._text_input, self._text_pos[0], self._text_pos[1],
-                            self.current_color)
             return True
         elif event.unicode and event.unicode.isprintable():
             self._text_input += event.unicode
-            # Redraw from snapshot
-            if self._text_snapshot is not None:
-                self.canvas.load_data(self._text_snapshot)
-                self._render_text_on_canvas(
-                    self._text_input, self._text_pos[0], self._text_pos[1],
-                    self.current_color)
             return True
 
         return True  # consume all keys while text active
@@ -786,10 +816,6 @@ class TileEditor:
     # ── Click handling ─────────────────────────────────────────
 
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
-        # Finalize any active text input before handling new click
-        if self._text_active:
-            self._finalize_text()
-
         # Check button clicks first (no drag)
         if self._handle_button_clicks(mouse_x, mouse_y):
             self._drag_mode = 'none'
@@ -827,6 +853,12 @@ class TileEditor:
                 if tool_id == self.TOOL_EYEDROPPER and self.current_tool != self.TOOL_EYEDROPPER:
                     self._prev_tool = self.current_tool
                 self.current_tool = tool_id
+                # Activate text input immediately when Text tool is selected
+                if tool_id == self.TOOL_TEXT:
+                    self._text_active = True
+                    self._text_input = ""
+                    self._text_pos = None
+                    self._text_snapshot = None
                 return True
 
         # Size +/-
@@ -835,6 +867,14 @@ class TileEditor:
             return True
         if self.btn_size_plus and self.btn_size_plus.collidepoint(mx, my):
             self.tool_size = min(8, self.tool_size + 1)
+            return True
+
+        # Font prev/next
+        if self.btn_font_prev and self.btn_font_prev.collidepoint(mx, my):
+            self._text_font_idx = (self._text_font_idx - 1) % len(self._TEXT_FONTS)
+            return True
+        if self.btn_font_next and self.btn_font_next.collidepoint(mx, my):
+            self._text_font_idx = (self._text_font_idx + 1) % len(self._TEXT_FONTS)
             return True
 
         # Tile operation buttons (below picker)
@@ -887,11 +927,15 @@ class TileEditor:
             self._shape_snapshot = self.canvas.copy_data()
             return  # don't update tile yet
         elif self.current_tool == self.TOOL_TEXT:
-            self._text_active = True
-            self._text_pos = (pixel_x, pixel_y)
-            self._text_input = ""
-            self._text_snapshot = self.canvas.copy_data()
-            return  # wait for keyboard input
+            if self._text_active and self._text_input:
+                # Place text definitively at mouse position
+                self._render_text_on_canvas(
+                    self._text_input, pixel_x, pixel_y, self.current_color)
+                self.update_selected_tile()
+                self.dirty = True
+                # Reset for next text placement
+                self._text_input = ""
+            return
 
         self.update_selected_tile()
         self.dirty = True

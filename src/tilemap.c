@@ -231,6 +231,51 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
     }
 }
 
+/* Draw single tile with transparency (pixel 0 = skip).
+   Used for foreground layer so BG and sprites show through. */
+void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
+                                   int tile_id, int screen_x, int screen_y) {
+    int tile_size = map->tile_size;
+    int src_x, src_y;
+    int draw_w, draw_h, dst_x, dst_y;
+    int row, col;
+    unsigned long src_offset;
+    int dst_offset;
+    unsigned char far *src_ptr;
+    unsigned char pixel;
+
+    if (tile_id == 0) return;
+
+    src_x = (tile_id & 0x0F) * tile_size;
+    src_y = (tile_id >> 4) * tile_size;
+
+    draw_w = tile_size;
+    draw_h = tile_size;
+    dst_x = screen_x;
+    dst_y = screen_y;
+
+    if (dst_x < 0) { src_x -= dst_x; draw_w += dst_x; dst_x = 0; }
+    if (dst_y < 0) { src_y -= dst_y; draw_h += dst_y; dst_y = 0; }
+    if (dst_x + draw_w > 320) draw_w = 320 - dst_x;
+    if (dst_y + draw_h > 200) draw_h = 200 - dst_y;
+    if (draw_w <= 0 || draw_h <= 0) return;
+
+    for (row = 0; row < draw_h; row++) {
+        src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
+        dst_offset = ((dst_y + row) * 320) + dst_x;
+
+        src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
+                  + (unsigned int)(src_offset & TILESET_MASK);
+
+        for (col = 0; col < draw_w; col++) {
+            pixel = src_ptr[col];
+            if (pixel != 0) {
+                buf[dst_offset + col] = pixel;
+            }
+        }
+    }
+}
+
 /* Render tilemap layer to buffer with camera offset */
 void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
                         int cam_x, int cam_y) {
@@ -287,7 +332,11 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
                        tile_id, screen_x, screen_y, tx*tile_size, ty*tile_size);
             } */
 
-            draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+            if (layer >= 1) {
+                draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
+            } else {
+                draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+            }
         }
     }
 }
@@ -492,7 +541,8 @@ void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
 
-            draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+            /* FG layer always uses transparent draw */
+            draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
         }
     }
 }
@@ -537,7 +587,11 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
 
-            draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+            if (layer >= 1) {
+                draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
+            } else {
+                draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+            }
         }
     }
 }

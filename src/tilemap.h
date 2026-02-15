@@ -46,6 +46,11 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
 void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
                        int tile_id, int screen_x, int screen_y);
 
+/* Draw tile with transparency (pixel 0 = transparent, not drawn).
+   Used for foreground layer overlay so BG/sprites show through. */
+void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
+                                   int tile_id, int screen_x, int screen_y);
+
 /* Draw foreground tiles from a layer, only within a screen rectangle.
    Used to redraw foreground tiles over sprite area (secret passages). */
 void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,

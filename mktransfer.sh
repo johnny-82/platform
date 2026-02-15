@@ -46,6 +46,12 @@ if [ -f assets/player.spr ]; then
   echo "  ✓ PLAYER.SPR (sprite sheet)"
 fi
 
+# Copy bitmap font (.fnt format)
+if [ -f assets/font.fnt ]; then
+  mcopy -i platform.img assets/font.fnt "::ASSETS/FONT.FNT"
+  echo "  ✓ FONT.FNT (bitmap font)"
+fi
+
 echo
 echo "✓ All files copied successfully"
 echo

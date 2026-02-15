@@ -12,7 +12,7 @@ echo "Memory Model: Large (-ml)"
 echo "Optimization: Size (-os)"
 echo ""
 
-bash -i -c "wcl -I/home/giovanni/watcom/h -ml -0 -os -s -fe=game.exe src/keyboard.c src/main.c src/video.c src/tilemap.c src/sprite.c"
+bash -i -c "wcl -I/home/giovanni/watcom/h -ml -0 -os -s -fe=game.exe src/keyboard.c src/main.c src/video.c src/tilemap.c src/sprite.c src/font.c src/entity.c"
 
 if [ $? -eq 0 ]; then
     echo ""

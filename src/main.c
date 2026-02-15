@@ -8,53 +8,25 @@
 #include "keyboard.h"
 #include "tilemap.h"
 #include "sprite.h"
-
-/* Sprite structure */
-struct Sprite {
-    int x, y;
-    int vx, vy;
-    int w, h;
-};
-
-/* Platform structure */
-struct Platform {
-    int x, y;  /* World coordinates (top-left corner) */
-    int w, h;  /* Dimensions in pixels */
-};
+#include "font.h"
+#include "entity.h"
 
 /* Physics constants */
-#define GRAVITY 1           /* Accelerazione verso il basso (px/frame²) */
-#define TERMINAL_VELOCITY 8 /* Velocità massima caduta (px/frame) */
-#define JUMP_STRENGTH -8    /* Velocità iniziale salto (px/frame) */
+#define GRAVITY 2            /* Downward acceleration (px/frame^2) */
+#define TERMINAL_VELOCITY 10 /* Max fall speed (px/frame) */
+#define JUMP_STRENGTH -11    /* Initial jump velocity (odd = no zero-stall at peak) */
 
-/* Sky color (palette index for empty tile areas) */
+/* Sky color (palette index for empty areas) */
 #define SKY_COLOR 0
-
-/* Hardcoded platform array for test level */
-/* ALIGNED TO TILEMAP GRID: all platforms positioned at tile boundaries (multiples of 16) */
-#define MAX_PLATFORMS 10
-struct Platform platforms[MAX_PLATFORMS] = {
-    {0, 176, 1024, 32},     /* Ground platform - full width (tile Y=11, y=176) */
-    {80, 160, 80, 16},      /* Low platform (tile Y=10, y=160) - tiles 5-10 */
-    {176, 144, 80, 16},     /* Mid platform (tile Y=9, y=144) - tiles 11-16 */
-    {304, 128, 80, 16},     /* High platform (tile Y=8, y=128) - tiles 19-24 */
-    {416, 160, 64, 16},     /* Gap left (tile Y=10, y=160) - tiles 26-30, 64px wide */
-    {496, 160, 64, 16},     /* Gap right (tile Y=10, y=160) - tiles 31-35, 64px wide */
-    {576, 144, 64, 16},     /* Staircase step 1 (tile Y=9, y=144) - tiles 36-40 */
-    {656, 128, 64, 16},     /* Staircase step 2 (tile Y=8, y=128) - tiles 41-45 */
-    {720, 112, 80, 16},     /* Staircase step 3 (tile Y=7, y=112) - tiles 45-50 */
-    {0, 0, 0, 0}            /* Unused */
-};
-int platform_count = 9;
-
-/* Player physics state */
-int on_ground = 0;          /* 1 se player è a terra, 0 se in aria */
 
 /* Tilemap */
 Tilemap *tilemap = NULL;
 
+/* Font */
+BitmapFont *game_font = NULL;
+
 /* FPS tracking */
-int fps_display = 0;  /* Current displayed FPS value */
+int fps_display = 0;
 
 /* Copy rectangle from clean_bg to buffer (for erasing sprite trails) */
 void restore_rect(unsigned char *dst, unsigned char *src,
@@ -81,64 +53,59 @@ unsigned long get_timer_ticks(void) {
     union REGS regs;
     unsigned long ticks;
 
-    regs.h.ah = 0x00;  /* Read system clock */
+    regs.h.ah = 0x00;
     int86(0x1a, &regs, &regs);
     ticks = ((unsigned long)regs.w.cx << 16) | regs.w.dx;
     return ticks;
 }
 
-/* AABB collision detection between sprite and platform */
-int check_platform_collision(struct Sprite *s, struct Platform *p) {
-    return (s->x < p->x + p->w &&
-            s->x + s->w > p->x &&
-            s->y < p->y + p->h &&
-            s->y + s->h > p->y);
-}
+/* Draw FPS counter using bitmap font (with shadow) */
+void draw_fps(unsigned char *buf, int fps_val) {
+    char fps_str[16];
+    int len, i;
 
-/* Detect landing from above (not from below or sides) */
-int is_landing_from_above(struct Sprite *s, struct Platform *p, int prev_y) {
-    int player_bottom = s->y + s->h;
-    int prev_bottom = prev_y + s->h;
-    int platform_top = p->y;
-
-    return (s->vy >= 0 &&
-            prev_bottom <= platform_top &&
-            player_bottom >= platform_top);
-}
-
-/* Draw platforms for debugging visualization (top edge only) */
-void draw_platforms_debug(unsigned char *buf, int cam_x, int cam_y) {
-    int i;
-
-    for (i = 0; i < platform_count; i++) {
-        struct Platform *p = &platforms[i];
-        int screen_x = p->x - cam_x;
-        int screen_y = p->y - cam_y;
-        int screen_x2 = screen_x + p->w;
-
-        /* Skip off-screen platforms */
-        if (screen_x2 < 0 || screen_x >= 320 ||
-            screen_y < 0 || screen_y >= 200) {
-            continue;
+    /* Convert number to string */
+    if (fps_val <= 0) {
+        fps_str[0] = '0';
+        fps_str[1] = '\0';
+    } else {
+        len = 0;
+        i = fps_val;
+        while (i > 0) {
+            fps_str[len++] = '0' + (i % 10);
+            i /= 10;
         }
+        fps_str[len] = '\0';
+        /* Reverse */
+        for (i = 0; i < len / 2; i++) {
+            char tmp = fps_str[i];
+            fps_str[i] = fps_str[len - 1 - i];
+            fps_str[len - 1 - i] = tmp;
+        }
+    }
 
-        /* Draw top edge line only (fast!) */
-        draw_line(screen_x, screen_y, screen_x2, screen_y, 208);
+    if (game_font != NULL) {
+        draw_font_text(buf, game_font, 289, 5, fps_str, 0);   /* Shadow */
+        draw_font_text(buf, game_font, 288, 4, fps_str, 15);  /* White */
     }
 }
 
-/* Update player physics and movement (call once per frame) */
-void update_player_physics(struct Sprite *p, int player_speed) {
+/* Update player physics with tilemap-based collisions */
+void update_player_physics(Entity *p, int player_speed) {
     int prev_y;
-    int i;
-    struct Platform *landing_platform;
-    int lowest_platform_y;
-    int sprite_center_x;
+    int tile_size;
+    int world_w, world_h;
+
+    if (tilemap == NULL) return;
+
+    tile_size = tilemap->tile_size;
+    world_w = tilemap->header.width * tile_size;
+    world_h = tilemap->header.height * tile_size;
 
     prev_y = p->y;
 
     /* Apply gravity */
-    if (!on_ground) {
+    if (!p->on_ground) {
         p->vy += GRAVITY;
         if (p->vy > TERMINAL_VELOCITY) {
             p->vy = TERMINAL_VELOCITY;
@@ -148,85 +115,107 @@ void update_player_physics(struct Sprite *p, int player_speed) {
     /* Horizontal movement from input */
     if (is_key_pressed(KEY_LEFT) && p->x > 0) {
         p->vx = -player_speed;
-    } else if (is_key_pressed(KEY_RIGHT) && p->x + p->w < 1024) {
+        p->facing = 1;
+    } else if (is_key_pressed(KEY_RIGHT) && p->x + p->w < world_w) {
         p->vx = player_speed;
+        p->facing = 0;
     } else {
         p->vx = 0;
     }
 
     /* Jump */
-    if (is_key_pressed(KEY_SPACE) && on_ground) {
+    if (is_key_pressed(KEY_SPACE) && p->on_ground) {
         p->vy = JUMP_STRENGTH;
-        on_ground = 0;
+        p->on_ground = 0;
     }
 
-    /* Apply velocity */
+    /* === Horizontal movement + collision === */
     p->x += p->vx;
+
+    if (p->vx != 0 && check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+        /* Push back to tile boundary */
+        if (p->vx > 0) {
+            /* Moving right: snap left edge of blocking tile */
+            p->x = ((p->x + p->w) / tile_size) * tile_size - p->w;
+        } else {
+            /* Moving left: snap right edge of blocking tile */
+            p->x = ((p->x / tile_size) + 1) * tile_size;
+        }
+        p->vx = 0;
+    }
+
+    /* === Vertical movement + collision === */
     p->y += p->vy;
+    p->on_ground = 0;
 
-    /* Platform collision detection */
-    on_ground = 0;
+    if (p->vy >= 0) {
+        /* Falling or stationary: check SOLID landing */
+        if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+            /* Snap to top of solid tile */
+            p->y = ((p->y + p->h) / tile_size) * tile_size - p->h;
+            p->vy = 0;
+            p->on_ground = 1;
+        }
+        /* Check PLATFORM landing: only if sprite bottom actually overlaps a
+           PLATFORM tile AND previous bottom was above that tile's top edge */
+        else if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_PLATFORM)) {
+            int bottom_ty = (p->y + p->h - 1) / tile_size;
+            int platform_top = bottom_ty * tile_size;
+            int prev_bottom = prev_y + p->h;
 
-    landing_platform = NULL;
-    lowest_platform_y = -1;
-    sprite_center_x = p->x + p->w / 2;
-
-    for (i = 0; i < platform_count; i++) {
-        struct Platform *plat = &platforms[i];
-        int sprite_over_platform = (sprite_center_x >= plat->x && sprite_center_x < plat->x + plat->w);
-        int vertical_collision = (p->y < plat->y + plat->h && p->y + p->h > plat->y);
-
-        if (sprite_over_platform && vertical_collision) {
-            if (is_landing_from_above(p, plat, prev_y)) {
-                if (plat->y > lowest_platform_y) {
-                    landing_platform = plat;
-                    lowest_platform_y = plat->y;
-                }
+            /* Only land if previous bottom was at or above the platform top */
+            if (prev_bottom <= platform_top) {
+                p->y = platform_top - p->h;
+                p->vy = 0;
+                p->on_ground = 1;
             }
+        }
+    } else {
+        /* Jumping up: check ceiling (SOLID only) */
+        if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+            /* Push down to bottom of ceiling tile */
+            p->y = ((p->y / tile_size) + 1) * tile_size;
+            p->vy = 0;
         }
     }
 
-    if (landing_platform != NULL) {
-        p->y = landing_platform->y - p->h;
-        p->vy = 0;
-        on_ground = 1;
-    }
-
-    /* Screen bounds */
+    /* World bounds */
     if (p->x < 0) p->x = 0;
-    if (p->x + p->w > 1024) p->x = 1024 - p->w;
+    if (p->x + p->w > world_w) p->x = world_w - p->w;
     if (p->y < 0) {
         p->y = 0;
         p->vy = 0;
     }
+    if (p->y + p->h > world_h) {
+        p->y = world_h - p->h;
+        p->vy = 0;
+        p->on_ground = 1;
+    }
 }
 
-/* Demo with tilemap and animated sprite */
+/* Main game demo */
 void demo_with_background(void) {
     unsigned int frame;
-    struct Sprite player;
+    Entity *player;
     int player_speed = 2;
     SpriteSheet *player_spr = NULL;
     unsigned char palette[768];
-    unsigned char *clean_bg = NULL;  /* Pre-composed background (sky + tiles) */
-    int current_frame = 0;
-    int animation_counter = 0;
-    int anim_delay = 5;
+    unsigned char *clean_bg = NULL;
     int last_player_x = 0, last_player_y = 0;
     int camera_x = 0, camera_y = 0;
     int last_camera_x = -1, last_camera_y = -1;
-    int old_screen_x = 0, old_screen_y = 0;  /* Previous frame sprite screen pos */
-    int spr_w = 32, spr_h = 32;              /* Sprite dimensions (cached) */
-    int bg_rebuild = 1;                       /* Force first-frame rebuild */
-    int clean_bg_valid = 0;                    /* 0 = clean_bg needs rebuild */
-    unsigned long fps_last_tick;               /* BIOS tick at last FPS update */
-    int fps_frame_count = 0;                   /* Frames since last FPS update */
-    unsigned long frame_tick;                  /* BIOS tick at start of frame */
+    int old_screen_x = 0, old_screen_y = 0;
+    int spr_w = 32, spr_h = 32;
+    int bg_rebuild = 1;
+    int clean_bg_valid = 0;
+    unsigned long fps_last_tick;
+    int fps_frame_count = 0;
+    unsigned long frame_tick;
     FILE *fp;
     int i, palette_loaded = 0;
+    int world_w, world_h;
 
-    /* Try loading custom palette from file.
-       If not found, Mode 13h default VGA palette is used (all 256 colors). */
+    /* Try loading custom palette */
     memset(palette, 0, 768);
     fp = fopen("ASSETS\\BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("ASSETS/BG_PAL.RAW", "rb");
@@ -239,48 +228,58 @@ void demo_with_background(void) {
         }
     }
 
-    /* Load tilemap from MAP file */
+    /* Load tilemap */
     if (tilemap == NULL) {
         tilemap = load_tilemap("level01.map", "assets/tileset.raw");
     }
 
-    /* Apply palette to VGA if loaded */
+    /* Apply palette */
     if (palette_loaded) {
         for (i = 0; i < 256; i++) {
             set_palette_entry(i, palette[i*3], palette[i*3+1], palette[i*3+2]);
         }
     }
 
-    /* Load player sprite from .spr file */
+    /* Load font */
+    game_font = load_font("ASSETS/FONT.FNT");
+    if (game_font == NULL) {
+        game_font = load_font("assets/font.fnt");
+    }
+
+    /* Load player sprite */
     player_spr = load_sprite("ASSETS/PLAYER.SPR");
     if (player_spr == NULL) {
         player_spr = load_sprite("assets/player.spr");
     }
-    if (player_spr != NULL) {
-        if (player_spr->header.fps > 0) {
-            anim_delay = 18 / player_spr->header.fps;
-            if (anim_delay < 1) anim_delay = 1;
-        }
+
+    /* Initialize entity system */
+    init_entities();
+
+    /* Spawn player as entity 0 */
+    player = spawn_entity(ENT_PLAYER, 160, 100, player_spr);
+    if (player != NULL) {
+        spr_w = player->w;
+        spr_h = player->h;
+        player->on_ground = 1;
+        /* Center player on screen */
+        player->x = 160 - player->w / 2;
+        player->y = 100 - player->h / 2;
     }
 
-    /* Allocate clean background buffer (64000 bytes = 320x200) */
+    /* Calculate world bounds from tilemap */
+    if (tilemap != NULL) {
+        world_w = tilemap->header.width * tilemap->tile_size;
+        world_h = tilemap->header.height * tilemap->tile_size;
+    } else {
+        world_w = 1024;
+        world_h = 200;
+    }
+
+    /* Allocate clean background buffer */
     clean_bg = (unsigned char *)malloc(64000u);
     if (clean_bg != NULL) {
         memset(clean_bg, SKY_COLOR, 64000u);
     }
-
-    /* Initialize player sprite - centered on screen */
-    player.w = (player_spr != NULL) ? player_spr->header.width : 32;
-    player.h = (player_spr != NULL) ? player_spr->header.height : 32;
-    player.x = 160 - player.w / 2;
-    player.y = 100 - player.h / 2;
-    player.vx = 0;
-    player.vy = 0;
-    on_ground = 1;
-    last_player_x = player.x;
-    last_player_y = player.y;
-    spr_w = player.w;
-    spr_h = player.h;
 
     /* Install keyboard handler */
     init_keyboard();
@@ -292,29 +291,37 @@ void demo_with_background(void) {
         int screen_x, screen_y;
 
         if (is_key_pressed(KEY_ESC)) break;
+        if (player == NULL) break;
 
-        /* Record tick at frame start (for frame limiter) */
         frame_tick = get_timer_ticks();
 
-        /* Store old position to detect movement */
-        last_player_x = player.x;
-        last_player_y = player.y;
+        /* Store old position */
+        last_player_x = player->x;
+        last_player_y = player->y;
 
         /* Update physics */
-        update_player_physics(&player, player_speed);
+        update_player_physics(player, player_speed);
 
-        /* Update camera to follow player (centered) */
-        camera_x = player.x - 160 + player.w / 2;
-        camera_y = player.y - 100 + player.h / 2;
+        /* Update animation for all entities */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            if (entities[i].type != ENT_NONE && entities[i].active) {
+                update_entity_animation(&entities[i]);
+            }
+        }
 
-        /* Clamp camera to tilemap bounds */
+        /* Camera follows player */
+        camera_x = player->x - 160 + player->w / 2;
+        camera_y = player->y - 100 + player->h / 2;
+
+        /* Clamp camera to world bounds */
         if (camera_x < 0) camera_x = 0;
-        if (camera_x > 1024 - 320) camera_x = 1024 - 320;
+        if (camera_x > world_w - 320) camera_x = world_w - 320;
         if (camera_y < 0) camera_y = 0;
+        if (camera_y > world_h - 200) camera_y = world_h - 200;
 
-        /* Player screen position (relative to camera) */
-        screen_x = player.x - camera_x;
-        screen_y = player.y - camera_y;
+        /* Player screen position */
+        screen_x = player->x - camera_x;
+        screen_y = player->y - camera_y;
 
         /* === RENDERING === */
 
@@ -323,16 +330,19 @@ void demo_with_background(void) {
             int dy = camera_y - last_camera_y;
 
             if (bg_rebuild || abs(dx) >= 160 || abs(dy) >= 100) {
-                /* First frame or large jump: full redraw */
+                /* Full redraw: BG + FG composited */
                 memset(buffer, SKY_COLOR, 64000u);
                 if (tilemap != NULL) {
                     draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
+                    if (tilemap->header.layer_count >= 2) {
+                        draw_tilemap_layer(buffer, tilemap, 1, camera_x, camera_y);
+                    }
                 }
             } else {
-                /* Incremental scroll: shift buffer and draw new strip */
+                /* Incremental scroll */
                 int row;
 
-                /* Erase old sprite BEFORE shifting (clear + restore tiles) */
+                /* Erase old sprite BEFORE shifting */
                 {
                     int ey, ex1, ex2;
                     for (ey = 0; ey < spr_h; ey++) {
@@ -345,85 +355,97 @@ void demo_with_background(void) {
                             memset(&buffer[by * 320 + ex1], SKY_COLOR, ex2 - ex1);
                     }
                 }
+                /* Restore BG tiles over erased sprite area */
                 if (tilemap != NULL) {
                     draw_tilemap_strip(buffer, tilemap, 0,
                                        last_camera_x, last_camera_y,
                                        old_screen_x, old_screen_y, spr_w, spr_h);
+                    /* Also restore FG tiles in old sprite area (for composited buffer) */
+                    if (tilemap->header.layer_count >= 2) {
+                        draw_tilemap_strip(buffer, tilemap, 1,
+                                           last_camera_x, last_camera_y,
+                                           old_screen_x, old_screen_y, spr_w, spr_h);
+                    }
                 }
 
-                /* (FPS area restored after shift, see below) */
-
                 if (dx != 0) {
-                    /* Horizontal shift */
                     if (dx > 0) {
-                        /* Scrolling right: shift buffer left */
                         for (row = 0; row < 200; row++) {
                             memmove(&buffer[row * 320],
                                     &buffer[row * 320 + dx],
                                     320 - dx);
-                            /* Clear revealed strip on right */
                             memset(&buffer[row * 320 + 320 - dx], SKY_COLOR, dx);
                         }
                     } else {
-                        /* Scrolling left: shift buffer right */
                         int adx = -dx;
                         for (row = 0; row < 200; row++) {
                             memmove(&buffer[row * 320 + adx],
                                     &buffer[row * 320],
                                     320 - adx);
-                            /* Clear revealed strip on left */
                             memset(&buffer[row * 320], SKY_COLOR, adx);
                         }
                     }
                 }
 
                 if (dy != 0) {
-                    /* Vertical shift */
                     if (dy > 0) {
-                        /* Scrolling down: shift buffer up */
                         memmove(buffer, &buffer[dy * 320],
                                 (unsigned)(200 - dy) * 320);
-                        /* Clear revealed strip at bottom */
                         memset(&buffer[(200 - dy) * 320], SKY_COLOR,
                                (unsigned)dy * 320);
                     } else {
-                        /* Scrolling up: shift buffer down */
                         int ady = -dy;
                         memmove(&buffer[ady * 320], buffer,
                                 (unsigned)(200 - ady) * 320);
-                        /* Clear revealed strip at top */
                         memset(buffer, SKY_COLOR, (unsigned)ady * 320);
                     }
                 }
 
-                /* Redraw tiles in the newly revealed strips */
+                /* Redraw BG tiles in newly revealed strips */
                 if (tilemap != NULL) {
                     if (dx > 0) {
-                        /* New strip on the right edge */
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
                                            320 - dx, 0, dx, 200);
                     } else if (dx < 0) {
-                        /* New strip on the left edge */
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
                                            0, 0, -dx, 200);
                     }
                     if (dy > 0) {
-                        /* New strip at the bottom */
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
                                            0, 200 - dy, 320, dy);
                     } else if (dy < 0) {
-                        /* New strip at the top */
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
                                            0, 0, 320, -dy);
                     }
+
+                    /* Redraw FG tiles in newly revealed strips (incremental FG) */
+                    if (tilemap->header.layer_count >= 2) {
+                        if (dx > 0) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y,
+                                               320 - dx, 0, dx, 200);
+                        } else if (dx < 0) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y,
+                                               0, 0, -dx, 200);
+                        }
+                        if (dy > 0) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y,
+                                               0, 200 - dy, 320, dy);
+                        } else if (dy < 0) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y,
+                                               0, 0, 320, -dy);
+                        }
+                    }
                 }
 
-                /* Restore FPS area: clear shifted text, redraw tiles.
-                   Must cover y=0 to 14+|dy| to catch shifted fragments. */
+                /* Restore FPS area after shift */
                 {
                     int fy;
                     int fps_h = 14 + abs(dy);
@@ -435,23 +457,25 @@ void demo_with_background(void) {
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
                                            280, 0, 40, fps_h);
+                        if (tilemap->header.layer_count >= 2) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y,
+                                               280, 0, 40, fps_h);
+                        }
                     }
                 }
             }
 
-            /* Draw sprite */
-            if (player_spr != NULL) {
-                draw_sprite(buffer, player_spr, current_frame, screen_x, screen_y);
-            }
+            /* Draw all entities (sprites) */
+            draw_entities(buffer, camera_x, camera_y);
 
-            /* Layer 1: foreground tiles OVER sprite (secret passages) */
+            /* FG layer over entities (secret passages) */
             if (tilemap != NULL && tilemap->header.layer_count >= 2) {
-                draw_tilemap_layer(buffer, tilemap, 1, camera_x, camera_y);
+                draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
             }
 
             /* FPS counter */
-            draw_number(289, 5, fps_display, 0);
-            draw_number(288, 4, fps_display, 15);
+            draw_fps(buffer, fps_display);
 
             /* Full screen flip */
             flip_buffer();
@@ -459,8 +483,6 @@ void demo_with_background(void) {
             last_camera_x = camera_x;
             last_camera_y = camera_y;
             bg_rebuild = 0;
-
-            /* Invalidate clean_bg (will rebuild when camera stops) */
             clean_bg_valid = 0;
 
         } else {
@@ -475,20 +497,15 @@ void demo_with_background(void) {
                         draw_tilemap_layer(clean_bg, tilemap, 1, camera_x, camera_y);
                     }
                 }
-                /* Copy clean_bg to buffer (one-time sync) */
                 memcpy(buffer, clean_bg, 64000u);
                 clean_bg_valid = 1;
 
-                /* Draw sprite + FPS for this transition frame */
-                if (player_spr != NULL) {
-                    draw_sprite(buffer, player_spr, current_frame, screen_x, screen_y);
-                }
+                /* Draw entities + FG overlay for transition frame */
+                draw_entities(buffer, camera_x, camera_y);
                 if (tilemap != NULL && tilemap->header.layer_count >= 2) {
-                    draw_fg_over_rect(buffer, tilemap, 1, camera_x, camera_y,
-                                      screen_x, screen_y, spr_w, spr_h);
+                    draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
                 }
-                draw_number(289, 5, fps_display, 0);
-                draw_number(288, 4, fps_display, 15);
+                draw_fps(buffer, fps_display);
                 flip_buffer();
             } else {
                 /* Normal dirty rect frame */
@@ -499,20 +516,16 @@ void demo_with_background(void) {
                 /* 2. Erase old FPS counter area */
                 restore_rect(buffer, clean_bg, 288, 4, 32, 10);
 
-                /* 3. Draw sprite at new position */
-                if (player_spr != NULL) {
-                    draw_sprite(buffer, player_spr, current_frame, screen_x, screen_y);
-                }
+                /* 3. Draw all entities */
+                draw_entities(buffer, camera_x, camera_y);
 
-                /* 4. Draw foreground tiles over new sprite area */
+                /* 4. Draw FG over entities */
                 if (tilemap != NULL && tilemap->header.layer_count >= 2) {
-                    draw_fg_over_rect(buffer, tilemap, 1, camera_x, camera_y,
-                                      screen_x, screen_y, spr_w, spr_h);
+                    draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
                 }
 
-                /* 5. Draw FPS counter */
-                draw_number(289, 5, fps_display, 0);
-                draw_number(288, 4, fps_display, 15);
+                /* 5. FPS counter */
+                draw_fps(buffer, fps_display);
 
                 /* 6. Partial flip: sprite dirty rect */
                 {
@@ -524,7 +537,7 @@ void demo_with_background(void) {
                     flip_buffer_dirty(dx1, dy1, dx2, dy2);
                 }
 
-                /* 7. Partial flip: FPS counter dirty rect */
+                /* 7. Partial flip: FPS area */
                 flip_buffer_dirty(288, 4, 320, 14);
             }
         }
@@ -532,20 +545,6 @@ void demo_with_background(void) {
         /* Save sprite screen position for next frame */
         old_screen_x = screen_x;
         old_screen_y = screen_y;
-
-        /* Animate sprite only if moving */
-        if (player.x != last_player_x || player.y != last_player_y) {
-            animation_counter++;
-            if (animation_counter >= anim_delay) {
-                animation_counter = 0;
-                if (player_spr != NULL) {
-                    current_frame = (current_frame + 1) % player_spr->header.frame_count;
-                }
-            }
-        } else {
-            current_frame = 0;
-            animation_counter = 0;
-        }
 
         /* Update FPS counter (every ~1 second = 18 BIOS ticks) */
         fps_frame_count++;
@@ -558,16 +557,18 @@ void demo_with_background(void) {
             }
         }
 
-        /* Frame limiter: sync to BIOS timer (18.2 Hz) */
+        /* Frame limiter */
         while (get_timer_ticks() == frame_tick) {
-            /* busy-wait until next BIOS tick (~55ms intervals) */
+            /* busy-wait */
         }
     }
 
     /* Cleanup */
     cleanup_keyboard();
     if (clean_bg != NULL) free(clean_bg);
-    free_sprite(player_spr);
+    free_font(game_font);
+    /* Free sprites from entities before releasing */
+    if (player_spr != NULL) free_sprite(player_spr);
 }
 
 int main(void) {
