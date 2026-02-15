@@ -2,7 +2,7 @@
 
 from .palette import VGAPalette
 from .canvas import DrawingCanvas
-from .formats import RawSpriteFormat, RawTilesetFormat, TilemapFormat, SpriteFormat
+from .formats import RawSpriteFormat, RawTilesetFormat, TilemapFormat, SpriteFormat, BitmapFontFormat
 
 __all__ = [
     'VGAPalette',
@@ -11,4 +11,5 @@ __all__ = [
     'RawTilesetFormat',
     'TilemapFormat',
     'SpriteFormat',
+    'BitmapFontFormat',
 ]

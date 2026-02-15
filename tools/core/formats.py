@@ -1,7 +1,8 @@
-"""File format handlers for .raw and .map files"""
+"""File format handlers for .raw, .map, and .fnt files"""
 
 import struct
 import numpy as np
+from collections import OrderedDict
 from typing import Optional, Dict, List, Tuple
 
 
@@ -248,6 +249,7 @@ class RawTilesetFormat:
         Returns:
             16x16 numpy array or None
         """
+        tile_id = int(tile_id)  # avoid numpy uint8 overflow in arithmetic
         if not (0 <= tile_id < RawTilesetFormat.TOTAL_TILES):
             return None
 
@@ -270,6 +272,7 @@ class RawTilesetFormat:
         Returns:
             True if successful
         """
+        tile_id = int(tile_id)  # avoid numpy uint8 overflow in arithmetic
         if not (0 <= tile_id < RawTilesetFormat.TOTAL_TILES):
             return False
 
@@ -452,3 +455,109 @@ class TilemapFormat:
             'layer_count': layer_count,
             'layers': layers
         }
+
+
+class BitmapFontFormat:
+    """Handler for BFNT bitmap font files"""
+
+    MAGIC = b"BFNT"
+    VERSION = 1
+    HEADER_SIZE = 18  # 4 (magic) + 7 * 2 (uint16 fields)
+
+    @staticmethod
+    def load(filepath: str) -> Optional[Dict]:
+        """
+        Load .fnt bitmap font file
+
+        Returns:
+            Dict with glyph_height, default_width, line_spacing, flags,
+            glyphs (OrderedDict[int, ndarray]) or None on error
+        """
+        try:
+            with open(filepath, 'rb') as f:
+                header = f.read(BitmapFontFormat.HEADER_SIZE)
+                if len(header) < BitmapFontFormat.HEADER_SIZE:
+                    print(f"Error: File too small for header")
+                    return None
+
+                magic = header[0:4]
+                if magic != BitmapFontFormat.MAGIC:
+                    print(f"Error: Invalid magic {magic}")
+                    return None
+
+                version, glyph_height, default_width, char_count, flags, line_spacing, reserved = struct.unpack(
+                    '<HHHHHHH', header[4:18]
+                )
+                # reserved is 2 bytes at offset 18
+
+                if version != BitmapFontFormat.VERSION:
+                    print(f"Error: Unsupported version {version}")
+                    return None
+
+                glyphs = OrderedDict()
+                for i in range(char_count):
+                    glyph_header = f.read(6)
+                    if len(glyph_header) < 6:
+                        print(f"Error: Not enough data for glyph {i} header")
+                        return None
+                    codepoint, glyph_width = struct.unpack('<IH', glyph_header)
+                    pixel_count = glyph_height * glyph_width
+                    pixel_data = f.read(pixel_count)
+                    if len(pixel_data) != pixel_count:
+                        print(f"Error: Not enough pixel data for glyph {i}")
+                        return None
+                    glyph = np.frombuffer(pixel_data, dtype=np.uint8).reshape((glyph_height, glyph_width))
+                    glyphs[codepoint] = glyph.copy()
+
+            print(f"✓ Font loaded: {filepath} ({char_count} glyphs, h={glyph_height})")
+            return {
+                'glyph_height': glyph_height,
+                'default_width': default_width,
+                'line_spacing': line_spacing,
+                'flags': flags,
+                'glyphs': glyphs,
+            }
+
+        except Exception as e:
+            print(f"Error loading font: {e}")
+            return None
+
+    @staticmethod
+    def save(filepath: str, glyph_height: int, default_width: int,
+             glyphs: OrderedDict, line_spacing: int = 1, flags: int = 0) -> bool:
+        """
+        Save .fnt bitmap font file
+
+        Args:
+            filepath: Output path
+            glyph_height: Height of all glyphs
+            default_width: Default glyph width
+            glyphs: OrderedDict mapping codepoint (int) to ndarray (h, w)
+            line_spacing: Pixels between lines
+            flags: Reserved
+        """
+        try:
+            with open(filepath, 'wb') as f:
+                # Header
+                f.write(BitmapFontFormat.MAGIC)
+                f.write(struct.pack('<HHHHHHH',
+                    BitmapFontFormat.VERSION,
+                    glyph_height,
+                    default_width,
+                    len(glyphs),
+                    flags,
+                    line_spacing,
+                    0  # reserved
+                ))
+                # Glyphs
+                for codepoint, glyph in glyphs.items():
+                    gh, gw = glyph.shape
+                    f.write(struct.pack('<IH', codepoint, gw))
+                    f.write(glyph.astype(np.uint8).tobytes())
+
+            print(f"✓ Font saved: {filepath} ({len(glyphs)} glyphs)")
+            return True
+
+        except Exception as e:
+            print(f"Error saving font: {e}")
+            return False

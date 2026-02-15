@@ -14,11 +14,12 @@ TOOLS_DIR = Path(__file__).parent
 sys.path.insert(0, str(TOOLS_DIR))
 
 try:
-    from core import VGAPalette, DrawingCanvas, RawSpriteFormat, RawTilesetFormat, TilemapFormat, SpriteFormat
+    from core import VGAPalette, DrawingCanvas, RawSpriteFormat, RawTilesetFormat, TilemapFormat, SpriteFormat, BitmapFontFormat
     from editors.palette_editor import PaletteEditor
     from editors.tile_editor import TileEditor
     from editors.sprite_editor import SpriteEditor
     from editors.tilemap_editor import TilemapEditor
+    from editors.font_editor import FontEditor
 except ImportError as e:
     print(f"Error importing modules: {e}")
     print(f"TOOLS_DIR: {TOOLS_DIR}")
@@ -40,6 +41,7 @@ class AssetEditor:
         ('Sprites', 1),
         ('Tiles', 2),
         ('Tilemap', 3),
+        ('Font', 4),
     ]
 
     # Default filenames per tab
@@ -48,6 +50,7 @@ class AssetEditor:
         'spr1.raw',
         'tileset.raw',
         'level01.map',
+        'default.fnt',
     ]
 
     def __init__(self):
@@ -102,6 +105,7 @@ class AssetEditor:
         self.tile_editor = TileEditor(self.palette, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
         self.sprite_editor = SpriteEditor(self.palette, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
         self.tilemap_editor = TilemapEditor(self.palette, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
+        self.font_editor = FontEditor(self.palette, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
 
         # Try to load existing assets
         tileset_file = self.assets_path / 'tileset.raw'
@@ -118,6 +122,9 @@ class AssetEditor:
         map_file = self.project_path / 'level01.map'
         if map_file.exists():
             self.tilemap_editor.load_map(str(map_file))
+
+        # Load fonts
+        self.font_editor.load_fonts(self.assets_path)
 
         # Mouse state for dragging
         self.mouse_dragging = False
@@ -138,7 +145,7 @@ class AssetEditor:
 
     def _get_current_editor(self):
         """Get the editor instance for the current tab"""
-        editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor]
+        editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor, self.font_editor]
         return editors[self.current_tab]
 
     def _get_current_filename(self):
@@ -180,6 +187,10 @@ class AssetEditor:
             if self.tilemap_editor.save_map(filepath):
                 print(f"✓ Tilemap saved: {filepath}")
                 return True
+        elif self.current_tab == 4:
+            if self.font_editor.save_all(self.assets_path):
+                print(f"✓ All fonts saved")
+                return True
         return False
 
     def _load_current(self):
@@ -203,6 +214,11 @@ class AssetEditor:
         elif self.current_tab == 3:
             if self.tilemap_editor.load_map(filepath):
                 print(f"✓ Tilemap loaded: {filepath}")
+                return True
+        elif self.current_tab == 4:
+            self.font_editor.load_fonts(self.assets_path)
+            if self.font_editor.fonts:
+                print(f"✓ Fonts reloaded ({len(self.font_editor.fonts)} fonts)")
                 return True
 
         print(f"⚠ Failed to load: {filepath}")
@@ -241,7 +257,7 @@ class AssetEditor:
                 pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
 
             # Dirty indicator
-            editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor]
+            editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor, self.font_editor]
             label = name
             if editors[i].dirty:
                 label = f"* {name}"
@@ -597,11 +613,15 @@ class AssetEditor:
             self.tilemap_editor.load_map(str(map_file))
             print(f"✓ Tilemap loaded from {map_file}")
 
+        # Reload fonts
+        self.font_editor.load_fonts(self.assets_path)
+
         # Reset dirty flags
         self.palette_editor.dirty = False
         self.tile_editor.dirty = False
         self.sprite_editor.dirty = False
         self.tilemap_editor.dirty = False
+        self.font_editor.dirty = False
 
         # Reset filenames
         self.filenames = list(self.DEFAULT_FILENAMES)
@@ -711,6 +731,10 @@ class AssetEditor:
         """Render tilemap editor tab"""
         self.tilemap_editor.render(self.screen, self.palette.to_pygame_palette())
 
+    def _render_font_editor(self):
+        """Render font editor tab"""
+        self.font_editor.render(self.screen, self.palette.to_pygame_palette())
+
     def _handle_tab_click(self, mouse_x: int, mouse_y: int):
         """Handle tab bar clicks"""
         tab_y = 60
@@ -755,6 +779,8 @@ class AssetEditor:
                     direction = 1 if event.button == 4 else -1
                     if self.current_tab == 1:
                         self.sprite_editor.handle_scroll(direction)
+                    elif self.current_tab == 4:
+                        self.font_editor.handle_scroll(direction)
                     elif self.current_tab == 3:
                         mods = pygame.key.get_mods()
                         if mods & pygame.KMOD_SHIFT:
@@ -787,6 +813,8 @@ class AssetEditor:
                             self.tile_editor.handle_click(event.pos[0], event.pos[1])
                         elif self.current_tab == 3:
                             self.tilemap_editor.handle_click(event.pos[0], event.pos[1])
+                        elif self.current_tab == 4:
+                            self.font_editor.handle_click(event.pos[0], event.pos[1])
                         self.mouse_dragging = True
 
             elif event.type == pygame.MOUSEBUTTONUP:
@@ -798,6 +826,8 @@ class AssetEditor:
                         self.tile_editor.handle_drag_end()
                     elif self.current_tab == 3:
                         self.tilemap_editor.handle_drag_end()
+                    elif self.current_tab == 4:
+                        self.font_editor.handle_drag_end()
 
             elif event.type == pygame.MOUSEMOTION:
                 # Always track hover for tilemap tab (attribute display)
@@ -813,6 +843,8 @@ class AssetEditor:
                         self.tile_editor.handle_drag(event.pos[0], event.pos[1])
                     elif self.current_tab == 3:
                         self.tilemap_editor.handle_drag(event.pos[0], event.pos[1])
+                    elif self.current_tab == 4:
+                        self.font_editor.handle_drag(event.pos[0], event.pos[1])
 
             elif event.type == pygame.KEYDOWN:
                 # If editing filename, handle text input
@@ -826,6 +858,10 @@ class AssetEditor:
 
                 # Forward to tile editor for text tool input
                 if self.current_tab == 2 and self.tile_editor.handle_key_event(event):
+                    continue
+
+                # Forward to font editor for rename/preview/dialog input
+                if self.current_tab == 4 and self.font_editor.handle_key(event):
                     continue
 
                 # Forward to tilemap editor for resize text fields
@@ -868,11 +904,15 @@ class AssetEditor:
                             self.sprite_editor.increment_color(1)
                         elif self.current_tab == 2:
                             self.tile_editor.increment_color(1)
+                        elif self.current_tab == 4:
+                            self.font_editor.increment_color(1)
                     elif event.key == pygame.K_DOWN:
                         if self.current_tab == 1:
                             self.sprite_editor.increment_color(-1)
                         elif self.current_tab == 2:
                             self.tile_editor.increment_color(-1)
+                        elif self.current_tab == 4:
+                            self.font_editor.increment_color(-1)
                 elif event.key == pygame.K_DELETE:
                     if self.current_tab == 1:
                         self.sprite_editor.clear_frame()
@@ -899,6 +939,8 @@ class AssetEditor:
             self._render_tiles_editor()
         elif self.current_tab == 3:
             self._render_tilemap_editor()
+        elif self.current_tab == 4:
+            self._render_font_editor()
 
         # Draw status bar
         dirty_str = " [modified]" if self._is_dirty() else ""
