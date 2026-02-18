@@ -74,22 +74,22 @@ class TilemapEditor:
     MODE_ATTRIBUTES = 1
 
     # Layout - Tile picker (16x16 grid, all 256 tiles)
-    TILE_PICKER_X = 20
-    TILE_PICKER_Y = 130
-    TILE_PICKER_SWATCH = 18
+    TILE_PICKER_X = 30
+    TILE_PICKER_Y = 160
+    TILE_PICKER_SWATCH = 27
     TILE_PICKER_SPACING = 1
     TILE_PICKER_COLS = 16
     TILE_PICKER_ROWS = 16
 
     # Attributes panel (below picker)
-    ATTRS_X = 20
-    ATTRS_Y = 465
+    ATTRS_X = 30
+    ATTRS_Y = 640
 
     # Map viewport (right of picker)
-    MAP_VIEW_X = 340
-    MAP_VIEW_Y = 130
-    MAP_VIEW_WIDTH = 900
-    MAP_VIEW_HEIGHT = 420
+    MAP_VIEW_X = 510
+    MAP_VIEW_Y = 160
+    MAP_VIEW_WIDTH = 1370
+    MAP_VIEW_HEIGHT = 650
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -147,7 +147,7 @@ class TilemapEditor:
         self.camera_y = 0.0
         self.zoom_level = 1.0
         self.ZOOM_MIN = 0.5
-        self.ZOOM_MAX = 3.0
+        self.ZOOM_MAX = 5.0
         self.ZOOM_STEP = 0.25
         self.SCROLL_SPEED = 3
 
@@ -174,9 +174,9 @@ class TilemapEditor:
         self.resize_editing = -1  # -1=none, 0=width, 1=height
 
         # Font
-        self.font_small = pygame.font.Font(None, 16)
-        self.font_label = pygame.font.Font(None, 14)
-        self.font_btn = pygame.font.Font(None, 18)
+        self.font_small = pygame.font.Font(None, 22)
+        self.font_label = pygame.font.Font(None, 18)
+        self.font_btn = pygame.font.Font(None, 24)
 
         # Dirty flag (unsaved changes)
         self.dirty = False
@@ -547,6 +547,21 @@ class TilemapEditor:
         self.camera_y = 0.0
         self.resize_w_text = str(width)
         self.resize_h_text = str(height)
+        self.dirty = True
+
+    def shift_map(self, dx: int, dy: int) -> None:
+        """Shift all map tiles by (dx, dy) tiles, wrapping around edges"""
+        self.push_undo()
+        self.tile_ids = np.roll(self.tile_ids, dy, axis=0)
+        self.tile_ids = np.roll(self.tile_ids, dx, axis=1)
+        self.attributes = np.roll(self.attributes, dy, axis=0)
+        self.attributes = np.roll(self.attributes, dx, axis=1)
+        self.fg_tile_ids = np.roll(self.fg_tile_ids, dy, axis=0)
+        self.fg_tile_ids = np.roll(self.fg_tile_ids, dx, axis=1)
+        # Also shift object positions
+        for obj in self.objects:
+            obj['x'] += dx * self.TILE_SIZE
+            obj['y'] += dy * self.TILE_SIZE
         self.dirty = True
 
     def resize_map(self, new_width: int, new_height: int) -> None:
@@ -941,46 +956,48 @@ class TilemapEditor:
             border_color = (255, 255, 255) if phase == 0 else (80, 180, 255)
             pygame.draw.rect(surface, border_color, pygame.Rect(sx, sy, sw, sh), 2)
 
-        # Draw map objects as colored markers
+        # Draw map objects as colored markers (semi-transparent)
         for idx, obj in enumerate(self.objects):
             # Object position is in pixels; convert to screen coords
             obj_map_x = obj['x'] / self.TILE_SIZE
             obj_map_y = obj['y'] / self.TILE_SIZE
             ox = self.MAP_VIEW_X + int((obj_map_x - self.camera_x) * zoomed_tile)
             oy = self.MAP_VIEW_Y + int((obj_map_y - self.camera_y) * zoomed_tile)
-            obj_size = max(8, int(zoomed_tile * 0.8))
             color = self.ENTITY_COLORS.get(obj['type'], (180, 180, 180))
             name = self.ENTITY_NAMES.get(obj['type'], "?")
 
-            # Diamond marker
-            cx, cy = ox + obj_size // 2, oy + obj_size // 2
-            half = obj_size // 2
-            points = [(cx, cy - half), (cx + half, cy), (cx, cy + half), (cx - half, cy)]
-            pygame.draw.polygon(surface, color, points)
-            if idx == self.selected_object:
-                pygame.draw.polygon(surface, (255, 255, 255), points, 2)
-            else:
-                pygame.draw.polygon(surface, (0, 0, 0), points, 1)
+            # Semi-transparent filled rect + solid border (tile-sized)
+            marker_rect = pygame.Rect(ox, oy, zoomed_tile, zoomed_tile)
+            marker_surf = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
+            marker_surf.fill((*color, 60))
+            surface.blit(marker_surf, (ox, oy))
+            border_w = 3 if idx == self.selected_object else 2
+            border_color = (255, 255, 255) if idx == self.selected_object else color
+            pygame.draw.rect(surface, border_color, marker_rect, border_w)
 
             # Label
+            cx = ox + zoomed_tile // 2
+            cy = oy + zoomed_tile // 2
             label = self.font_label.render(name, True, color)
-            surface.blit(label, (cx - label.get_width() // 2, cy + half + 2))
+            surface.blit(label, (cx - label.get_width() // 2, oy + zoomed_tile + 2))
 
         # Restore clip
         surface.set_clip(old_clip)
 
     def _render_controls(self, surface: pygame.Surface) -> None:
-        """Render bottom control area: mode toggle, show attrs, resize, map list"""
+        """Render bottom control area: mode toggle, show attrs, resize, shift, map list"""
         ctrl_y = self.MAP_VIEW_Y + self.MAP_VIEW_HEIGHT + 15
+        btn_h = 30
 
         # Mode toggle buttons
         mode_label = self.font_label.render("Modo:", True, self.COLOR_TEXT)
-        surface.blit(mode_label, (self.MAP_VIEW_X, ctrl_y + 4))
+        surface.blit(mode_label, (self.MAP_VIEW_X, ctrl_y + 6))
 
-        self.btn_mode_paint = pygame.Rect(self.MAP_VIEW_X + 45, ctrl_y, 55, 24)
-        self.btn_mode_attrs = pygame.Rect(self.MAP_VIEW_X + 105, ctrl_y, 55, 24)
-        self.btn_mode_select = pygame.Rect(self.MAP_VIEW_X + 165, ctrl_y, 60, 24)
-        self.btn_mode_objects = pygame.Rect(self.MAP_VIEW_X + 230, ctrl_y, 45, 24)
+        bx = self.MAP_VIEW_X + 55
+        self.btn_mode_paint = pygame.Rect(bx, ctrl_y, 65, btn_h)
+        self.btn_mode_attrs = pygame.Rect(bx + 70, ctrl_y, 65, btn_h)
+        self.btn_mode_select = pygame.Rect(bx + 140, ctrl_y, 70, btn_h)
+        self.btn_mode_objects = pygame.Rect(bx + 215, ctrl_y, 55, btn_h)
 
         for btn, label, active in [
             (self.btn_mode_paint, "Tile", self.paint_tiles and not self.select_mode and not self.object_mode),
@@ -995,13 +1012,13 @@ class TilemapEditor:
             surface.blit(t, t.get_rect(center=btn.center))
 
         # Layer selector
-        layer_x = self.MAP_VIEW_X + 300
+        layer_x = self.MAP_VIEW_X + 350
         layer_label = self.font_label.render("Layer:", True, self.COLOR_TEXT)
-        surface.blit(layer_label, (layer_x, ctrl_y + 4))
+        surface.blit(layer_label, (layer_x, ctrl_y + 6))
 
-        self.btn_layer_bg = pygame.Rect(layer_x + 45, ctrl_y, 40, 24)
-        self.btn_layer_fg = pygame.Rect(layer_x + 90, ctrl_y, 40, 24)
-        self.btn_show_fg = pygame.Rect(layer_x + 140, ctrl_y, 60, 24)
+        self.btn_layer_bg = pygame.Rect(layer_x + 55, ctrl_y, 50, btn_h)
+        self.btn_layer_fg = pygame.Rect(layer_x + 110, ctrl_y, 50, btn_h)
+        self.btn_show_fg = pygame.Rect(layer_x + 170, ctrl_y, 75, btn_h)
 
         for btn, label, active in [
             (self.btn_layer_bg, "BG", self.active_layer == self.LAYER_BG),
@@ -1021,13 +1038,34 @@ class TilemapEditor:
         t = self.font_label.render(fg_labels[self.show_fg], True, (255, 255, 255))
         surface.blit(t, t.get_rect(center=self.btn_show_fg.center))
 
+        # Shift map buttons (directional arrows)
+        shift_x = layer_x + 270
+        shift_label = self.font_label.render("Shift:", True, self.COLOR_TEXT)
+        surface.blit(shift_label, (shift_x, ctrl_y + 6))
+        sbtn = btn_h
+        sx = shift_x + 50
+        self.btn_shift_left = pygame.Rect(sx, ctrl_y, sbtn, sbtn)
+        self.btn_shift_up = pygame.Rect(sx + sbtn + 2, ctrl_y, sbtn, sbtn)
+        self.btn_shift_down = pygame.Rect(sx + (sbtn + 2) * 2, ctrl_y, sbtn, sbtn)
+        self.btn_shift_right = pygame.Rect(sx + (sbtn + 2) * 3, ctrl_y, sbtn, sbtn)
+        for btn, arrow in [
+            (self.btn_shift_left, "\u2190"),
+            (self.btn_shift_up, "\u2191"),
+            (self.btn_shift_down, "\u2193"),
+            (self.btn_shift_right, "\u2192"),
+        ]:
+            pygame.draw.rect(surface, (70, 70, 90), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(arrow, True, (220, 220, 220))
+            surface.blit(t, t.get_rect(center=btn.center))
+
         # Resize section
-        resize_x = layer_x + 220
-        resize_label = self.font_label.render("Dimensioni:", True, self.COLOR_TEXT)
-        surface.blit(resize_label, (resize_x, ctrl_y + 4))
+        resize_x = shift_x + 190
+        resize_label = self.font_label.render("Dim:", True, self.COLOR_TEXT)
+        surface.blit(resize_label, (resize_x, ctrl_y + 6))
 
         # Width field
-        self.resize_w_rect = pygame.Rect(resize_x + 80, ctrl_y, 50, 24)
+        self.resize_w_rect = pygame.Rect(resize_x + 40, ctrl_y, 55, btn_h)
         w_bg = (60, 60, 80) if self.resize_editing == 0 else (50, 50, 50)
         pygame.draw.rect(surface, w_bg, self.resize_w_rect)
         border_c = (100, 150, 255) if self.resize_editing == 0 else (100, 100, 100)
@@ -1036,13 +1074,13 @@ class TilemapEditor:
         if self.resize_editing == 0:
             w_display += "|"
         t = self.font_label.render(w_display, True, (220, 220, 220))
-        surface.blit(t, (self.resize_w_rect.x + 4, self.resize_w_rect.y + 6))
+        surface.blit(t, (self.resize_w_rect.x + 4, self.resize_w_rect.y + 7))
 
         x_label = self.font_label.render("x", True, self.COLOR_TEXT)
-        surface.blit(x_label, (resize_x + 134, ctrl_y + 6))
+        surface.blit(x_label, (resize_x + 99, ctrl_y + 7))
 
         # Height field
-        self.resize_h_rect = pygame.Rect(resize_x + 145, ctrl_y, 50, 24)
+        self.resize_h_rect = pygame.Rect(resize_x + 110, ctrl_y, 55, btn_h)
         h_bg = (60, 60, 80) if self.resize_editing == 1 else (50, 50, 50)
         pygame.draw.rect(surface, h_bg, self.resize_h_rect)
         border_c = (100, 150, 255) if self.resize_editing == 1 else (100, 100, 100)
@@ -1051,24 +1089,24 @@ class TilemapEditor:
         if self.resize_editing == 1:
             h_display += "|"
         t = self.font_label.render(h_display, True, (220, 220, 220))
-        surface.blit(t, (self.resize_h_rect.x + 4, self.resize_h_rect.y + 6))
+        surface.blit(t, (self.resize_h_rect.x + 4, self.resize_h_rect.y + 7))
 
         # Resize button
-        self.btn_resize = pygame.Rect(resize_x + 205, ctrl_y, 60, 24)
+        self.btn_resize = pygame.Rect(resize_x + 175, ctrl_y, 70, btn_h)
         pygame.draw.rect(surface, (80, 120, 80), self.btn_resize)
         pygame.draw.rect(surface, (150, 150, 150), self.btn_resize, 1)
         t = self.font_label.render("Resize", True, (255, 255, 255))
         surface.blit(t, t.get_rect(center=self.btn_resize.center))
 
         # Map selector
-        map_y = ctrl_y + 32
+        map_y = ctrl_y + 40
         map_label = self.font_label.render("Mappe:", True, self.COLOR_TEXT)
         surface.blit(map_label, (self.MAP_VIEW_X, map_y + 4))
 
         self._map_btn_rects = []
-        for i, mf in enumerate(self.map_files[:10]):
-            bx = self.MAP_VIEW_X + 50 + i * 95
-            btn = pygame.Rect(bx, map_y, 90, 22)
+        for i, mf in enumerate(self.map_files[:12]):
+            mbx = self.MAP_VIEW_X + 60 + i * 110
+            btn = pygame.Rect(mbx, map_y, 105, 28)
             self._map_btn_rects.append((btn, mf))
 
             is_current = (self.current_map_file and Path(self.current_map_file).name == mf)
@@ -1283,6 +1321,20 @@ class TilemapEditor:
                 if btn.collidepoint(mouse_x, mouse_y):
                     self.object_place_type = etype
                     return
+
+        # Shift buttons
+        if hasattr(self, 'btn_shift_left') and self.btn_shift_left.collidepoint(mouse_x, mouse_y):
+            self.shift_map(-1, 0)
+            return
+        if hasattr(self, 'btn_shift_up') and self.btn_shift_up.collidepoint(mouse_x, mouse_y):
+            self.shift_map(0, -1)
+            return
+        if hasattr(self, 'btn_shift_down') and self.btn_shift_down.collidepoint(mouse_x, mouse_y):
+            self.shift_map(0, 1)
+            return
+        if hasattr(self, 'btn_shift_right') and self.btn_shift_right.collidepoint(mouse_x, mouse_y):
+            self.shift_map(1, 0)
+            return
 
         # Layer buttons
         if hasattr(self, 'btn_layer_bg') and self.btn_layer_bg.collidepoint(mouse_x, mouse_y):

@@ -20,18 +20,18 @@ class TileEditor:
     TOTAL_TILES = 256
 
     # Layout constants
-    PICKER_X = 20
-    PICKER_Y = 130
-    PICKER_SWATCH_SIZE = 24
+    PICKER_X = 30
+    PICKER_Y = 160
+    PICKER_SWATCH_SIZE = 36
     PICKER_SPACING = 2
     PICKER_PADDING = 5
 
-    CANVAS_X = 460
-    CANVAS_Y = 130
-    CANVAS_TARGET = 416  # target canvas size in pixels (matches picker)
+    CANVAS_X = 690
+    CANVAS_Y = 160
+    CANVAS_TARGET = 624  # target canvas size in pixels (matches picker)
 
     # Mini palette (color picker)
-    MINI_PAL_SWATCH = 15
+    MINI_PAL_SWATCH = 22
     MINI_PAL_SPACING = 1
     MINI_PAL_COLS = 16
     MINI_PAL_ROWS = 16
@@ -127,9 +127,9 @@ class TileEditor:
         self._mini_pal_x = self.CANVAS_X + self.CANVAS_TARGET + 20
 
         # Font
-        self.font_small = pygame.font.Font(None, 16)
-        self.font_label = pygame.font.Font(None, 14)
-        self.font_btn = pygame.font.Font(None, 18)
+        self.font_small = pygame.font.Font(None, 22)
+        self.font_label = pygame.font.Font(None, 18)
+        self.font_btn = pygame.font.Font(None, 24)
 
         # Button rects (set in render)
         self.tool_btn_rects = []

@@ -18,31 +18,31 @@ class SpriteEditor:
     SPRITE_SIZE = 32
 
     # Layout constants
-    SPRITE_LIST_X = 20
-    SPRITE_LIST_Y = 130
-    SPRITE_LIST_W = 150
-    SPRITE_LIST_ROW_H = 24
-    SPRITE_LIST_VISIBLE = 15
+    SPRITE_LIST_X = 30
+    SPRITE_LIST_Y = 160
+    SPRITE_LIST_W = 200
+    SPRITE_LIST_ROW_H = 30
+    SPRITE_LIST_VISIBLE = 20
 
-    CANVAS_X = 200
-    CANVAS_Y = 130
-    CANVAS_ZOOM = 8
+    CANVAS_X = 260
+    CANVAS_Y = 160
+    CANVAS_ZOOM = 12
 
-    TOOLBAR_X = CANVAS_X + SPRITE_SIZE * CANVAS_ZOOM + 20  # 476
+    TOOLBAR_X = CANVAS_X + SPRITE_SIZE * CANVAS_ZOOM + 30  # 674
     TOOLBAR_Y = CANVAS_Y
 
-    MINI_PAL_SWATCH = 15
+    MINI_PAL_SWATCH = 22
     MINI_PAL_SPACING = 1
     MINI_PAL_COLS = 16
     MINI_PAL_ROWS = 16
-    MINI_PAL_X = TOOLBAR_X + 120
+    MINI_PAL_X = TOOLBAR_X + 160
     MINI_PAL_Y = CANVAS_Y
 
     FRAME_STRIP_X = CANVAS_X
-    FRAME_STRIP_Y = CANVAS_Y + SPRITE_SIZE * CANVAS_ZOOM + 40  # ~426
-    FRAME_SIZE = 48
-    FRAME_SPACING = 8
-    FRAME_MAX_VISIBLE = 12
+    FRAME_STRIP_Y = CANVAS_Y + SPRITE_SIZE * CANVAS_ZOOM + 50  # ~594
+    FRAME_SIZE = 64
+    FRAME_SPACING = 10
+    FRAME_MAX_VISIBLE = 14
 
     ANIM_X = MINI_PAL_X
     ANIM_Y = FRAME_STRIP_Y
@@ -92,9 +92,9 @@ class SpriteEditor:
         self.rename_cursor = 0
 
         # Font
-        self.font_small = pygame.font.Font(None, 16)
-        self.font_label = pygame.font.Font(None, 14)
-        self.font_btn = pygame.font.Font(None, 18)
+        self.font_small = pygame.font.Font(None, 22)
+        self.font_label = pygame.font.Font(None, 18)
+        self.font_btn = pygame.font.Font(None, 24)
 
         # Dirty flag
         self.dirty = False

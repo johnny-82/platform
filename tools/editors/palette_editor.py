@@ -18,14 +18,14 @@ class PaletteEditor:
     # Layout constants
     GRID_COLS = 16
     GRID_ROWS = 16
-    SWATCH_SIZE = 24
-    GRID_PADDING = 10
+    SWATCH_SIZE = 36
+    GRID_PADDING = 15
     SPACING = 2
 
     # RGB Slider constants
-    SLIDER_WIDTH = 200
-    SLIDER_HEIGHT = 20
-    SLIDER_Y_SPACING = 30
+    SLIDER_WIDTH = 300
+    SLIDER_HEIGHT = 28
+    SLIDER_Y_SPACING = 40
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -47,9 +47,9 @@ class PaletteEditor:
         self.selected_index = 0
         self.dragging_slider = -1  # -1=none, 0=R, 1=G, 2=B
 
-        # Layout (below tab bar which ends at y=100)
+        # Layout (below tab bar which ends at y=120)
         self.grid_x = self.GRID_PADDING
-        self.grid_y = 110
+        self.grid_y = 160
 
         # Color picker sliders (RGB)
         self.slider_x = self.grid_x + (self.SWATCH_SIZE + self.SPACING) * self.GRID_COLS + 30
@@ -57,8 +57,8 @@ class PaletteEditor:
 
         # Preview
         self.preview_x = self.slider_x
-        self.preview_y = self.slider_y + 150
-        self.preview_size = 80
+        self.preview_y = self.slider_y + 200
+        self.preview_size = 120
 
         # Gradient tool
         self.gradient_state = self.GRAD_IDLE
@@ -66,9 +66,9 @@ class PaletteEditor:
         self.gradient_end = -1
 
         # Font
-        self.font_small = pygame.font.Font(None, 16)
-        self.font_label = pygame.font.Font(None, 14)
-        self.font_btn = pygame.font.Font(None, 18)
+        self.font_small = pygame.font.Font(None, 22)
+        self.font_label = pygame.font.Font(None, 18)
+        self.font_btn = pygame.font.Font(None, 24)
 
         # Export/Import button rects (initialized in render)
         self.btn_export_gpl = None

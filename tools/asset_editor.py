@@ -30,11 +30,11 @@ except ImportError as e:
 class AssetEditor:
     """Main application window"""
 
-    WINDOW_WIDTH = 1280
-    WINDOW_HEIGHT = 720
+    WINDOW_WIDTH = 1920
+    WINDOW_HEIGHT = 1080
     BACKGROUND_COLOR = (40, 40, 40)
-    TAB_HEIGHT = 40
-    TAB_WIDTH = 120
+    TAB_HEIGHT = 50
+    TAB_WIDTH = 160
 
     TABS = [
         ('Palette', 0),
@@ -68,12 +68,12 @@ class AssetEditor:
         # Core resources
         self.palette = VGAPalette()
         self.current_tab = 0
-        self.font_small = pygame.font.Font(None, 24)
-        self.font_title = pygame.font.Font(None, 32)
-        self.font_toolbar = pygame.font.Font(None, 20)
+        self.font_small = pygame.font.Font(None, 30)
+        self.font_title = pygame.font.Font(None, 40)
+        self.font_toolbar = pygame.font.Font(None, 26)
 
         # Project selector state
-        self.project_selector_rect = pygame.Rect(10, 10, 300, 28)
+        self.project_selector_rect = pygame.Rect(10, 10, 400, 36)
 
         # File toolbar state
         self.filenames = list(self.DEFAULT_FILENAMES)
@@ -81,11 +81,11 @@ class AssetEditor:
         self.filename_cursor = 0
 
         # Toolbar button rects
-        file_x = 500
-        self.toolbar_filename_rect = pygame.Rect(file_x, 10, 250, 28)
-        self.toolbar_new_rect = pygame.Rect(file_x + 260, 10, 60, 28)
-        self.toolbar_load_rect = pygame.Rect(file_x + 330, 10, 60, 28)
-        self.toolbar_save_rect = pygame.Rect(file_x + 400, 10, 60, 28)
+        file_x = 700
+        self.toolbar_filename_rect = pygame.Rect(file_x, 10, 350, 36)
+        self.toolbar_new_rect = pygame.Rect(file_x + 365, 10, 80, 36)
+        self.toolbar_load_rect = pygame.Rect(file_x + 455, 10, 80, 36)
+        self.toolbar_save_rect = pygame.Rect(file_x + 545, 10, 80, 36)
 
         # Confirmation dialog state
         self.show_confirm_dialog = False
@@ -243,7 +243,7 @@ class AssetEditor:
 
     def _render_tab_bar(self):
         """Render tab selection bar"""
-        tab_y = 60
+        tab_y = 70
         for i, (name, _) in enumerate(self.TABS):
             x = 20 + i * (self.TAB_WIDTH + 10)
             rect = pygame.Rect(x, tab_y, self.TAB_WIDTH, self.TAB_HEIGHT)
@@ -737,7 +737,7 @@ class AssetEditor:
 
     def _handle_tab_click(self, mouse_x: int, mouse_y: int):
         """Handle tab bar clicks"""
-        tab_y = 60
+        tab_y = 70
         for i, (name, _) in enumerate(self.TABS):
             x = 20 + i * (self.TAB_WIDTH + 10)
             rect = pygame.Rect(x, tab_y, self.TAB_WIDTH, self.TAB_HEIGHT)
@@ -792,11 +792,11 @@ class AssetEditor:
                             self.tilemap_editor.handle_scroll(direction, event.pos[0], event.pos[1])
                 elif event.button == 1:  # Left click
                     # Check toolbar first (title bar area y < 50)
-                    if event.pos[1] < 50:
+                    if event.pos[1] < 60:
                         if self._handle_toolbar_click(event.pos[0], event.pos[1]):
                             continue
                     # Check if clicking on tab bar
-                    elif event.pos[1] < self.TAB_HEIGHT + 60:
+                    elif event.pos[1] < self.TAB_HEIGHT + 70:
                         # Stop filename editing on any click outside toolbar
                         self.filename_editing = False
                         self._handle_tab_click(event.pos[0], event.pos[1])

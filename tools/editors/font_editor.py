@@ -15,33 +15,33 @@ class FontEditor:
     """Editor for bitmap fonts with variable-width glyphs"""
 
     # Layout constants
-    FONT_LIST_X = 20
-    FONT_LIST_Y = 130
-    FONT_LIST_W = 150
-    FONT_LIST_ROW_H = 24
-    FONT_LIST_VISIBLE = 12
+    FONT_LIST_X = 30
+    FONT_LIST_Y = 160
+    FONT_LIST_W = 200
+    FONT_LIST_ROW_H = 30
+    FONT_LIST_VISIBLE = 16
 
-    CANVAS_X = 200
-    CANVAS_Y = 130
+    CANVAS_X = 260
+    CANVAS_Y = 160
 
-    TOOLBAR_X = 720
-    TOOLBAR_Y = 130
+    TOOLBAR_X = 880
+    TOOLBAR_Y = 160
 
-    MINI_PAL_SWATCH = 15
+    MINI_PAL_SWATCH = 22
     MINI_PAL_SPACING = 1
     MINI_PAL_COLS = 16
     MINI_PAL_ROWS = 16
-    MINI_PAL_X = 850
-    MINI_PAL_Y = 130
+    MINI_PAL_X = 1050
+    MINI_PAL_Y = 160
 
-    CHAR_GRID_X = 200
-    CHAR_GRID_Y = 460
+    CHAR_GRID_X = 260
+    CHAR_GRID_Y = 620
     CHAR_GRID_COLS = 16
-    CHAR_CELL_SIZE = 28
+    CHAR_CELL_SIZE = 36
 
-    PREVIEW_X = 200
-    PREVIEW_Y = 640
-    PREVIEW_MAX_CHARS = 80
+    PREVIEW_X = 260
+    PREVIEW_Y = 880
+    PREVIEW_MAX_CHARS = 100
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -101,10 +101,10 @@ class FontEditor:
         self.preview_cursor = len(self.preview_text)
 
         # Font
-        self.font_small = pygame.font.Font(None, 16)
-        self.font_label = pygame.font.Font(None, 14)
-        self.font_btn = pygame.font.Font(None, 18)
-        self.font_title = pygame.font.Font(None, 20)
+        self.font_small = pygame.font.Font(None, 22)
+        self.font_label = pygame.font.Font(None, 18)
+        self.font_btn = pygame.font.Font(None, 24)
+        self.font_title = pygame.font.Font(None, 26)
 
         # Dirty flag
         self.dirty = False
@@ -123,8 +123,8 @@ class FontEditor:
         return None
 
     def _calc_zoom(self, glyph_h: int, glyph_w: int) -> int:
-        """Calculate zoom to fit canvas in available space (~300px)"""
-        max_px = 300
+        """Calculate zoom to fit canvas in available space (~450px)"""
+        max_px = 450
         return max(2, min(max_px // max(glyph_w, glyph_h), 32))
 
     def _sync_canvas_to_glyph(self):
