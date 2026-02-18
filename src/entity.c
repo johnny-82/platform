@@ -19,16 +19,24 @@ Entity* spawn_entity(int type, int x, int y, SpriteSheet *spr) {
         if (entities[i].type == ENT_NONE) {
             e = &entities[i];
             e->type = type;
+            e->subtype = 0;
             e->x = x;
             e->y = y;
             e->vx = 0;
             e->vy = 0;
             e->active = 1;
             e->on_ground = 0;
+            e->on_ladder = 0;
             e->facing = 0;
             e->current_frame = 0;
             e->anim_counter = 0;
             e->anim_delay = 5;
+            e->state = 0;
+            e->health = 1;
+            e->timer = 0;
+            e->param1 = 0;
+            e->param2 = 0;
+            e->flags = 0;
             e->sprite = spr;
 
             if (spr != NULL) {

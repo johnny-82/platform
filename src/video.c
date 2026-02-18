@@ -221,7 +221,7 @@ void flip_buffer(void) {
 void flip_buffer_dirty(int x1, int y1, int x2, int y2) {
     unsigned char *src;
     unsigned char far *dst;
-    int y, row_bytes, x;
+    int y, row_bytes;
 
     if (using_buffer && buffer != NULL && video_mem != NULL) {
         /* Clamp rectangle to screen bounds */
@@ -234,16 +234,11 @@ void flip_buffer_dirty(int x1, int y1, int x2, int y2) {
 
         row_bytes = x2 - x1;
 
-        /* Copy each row of the dirty rectangle */
-        /* Use byte-by-byte copy for far pointer safety (memcpy doesn't work well with far pointers) */
+        /* Copy each row using _fmemcpy (rep movsb) instead of byte-by-byte */
         for (y = y1; y < y2; y++) {
             src = buffer + (y * SCREEN_WIDTH + x1);
             dst = video_mem + (y * SCREEN_WIDTH + x1);
-
-            /* Copy row byte-by-byte */
-            for (x = 0; x < row_bytes; x++) {
-                dst[x] = src[x];
-            }
+            _fmemcpy(dst, (unsigned char far *)src, row_bytes);
         }
     }
 }

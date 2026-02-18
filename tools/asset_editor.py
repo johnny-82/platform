@@ -750,6 +750,7 @@ class AssetEditor:
                         if t == 3:
                             # Sync tileset data from tile editor to tilemap editor
                             self.tilemap_editor.tileset_data = self.tile_editor.tileset_data.copy()
+                            self.tilemap_editor._invalidate_tile_cache()
                         print(f"✓ Switched to {self.TABS[t][0]} editor")
                     self._try_action_with_confirm(switch_tab)
                 return

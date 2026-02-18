@@ -15,6 +15,7 @@
 #define GRAVITY 2            /* Downward acceleration (px/frame^2) */
 #define TERMINAL_VELOCITY 10 /* Max fall speed (px/frame) */
 #define JUMP_STRENGTH -11    /* Initial jump velocity (odd = no zero-stall at peak) */
+#define LADDER_SPEED 2       /* Climbing speed (px/frame) */
 
 /* Sky color (palette index for empty areas) */
 #define SKY_COLOR 0
@@ -27,6 +28,55 @@ BitmapFont *game_font = NULL;
 
 /* FPS tracking */
 int fps_display = 0;
+
+/* Sprite save-under buffer for fast sprite erase during scrolling.
+   Saves the BG+FG composited area under the sprite before it's drawn,
+   so next frame we restore with one memcpy instead of re-rendering tiles. */
+static unsigned char sprite_under[32 * 32];
+static int sprite_under_valid = 0;
+
+/* Save rectangle from buffer to sprite_under */
+void save_sprite_under(unsigned char *buf, int x, int y, int w, int h) {
+    int row, by, x1, x2, count, pad_left;
+
+    for (row = 0; row < h; row++) {
+        by = y + row;
+        if (by < 0 || by >= SCREEN_HEIGHT) {
+            memset(&sprite_under[row * w], SKY_COLOR, w);
+            continue;
+        }
+        x1 = x; x2 = x + w; pad_left = 0;
+        if (x1 < 0) { pad_left = -x1; x1 = 0; }
+        if (x2 > SCREEN_WIDTH) x2 = SCREEN_WIDTH;
+        count = x2 - x1;
+        if (count <= 0) {
+            memset(&sprite_under[row * w], SKY_COLOR, w);
+            continue;
+        }
+        if (pad_left > 0) memset(&sprite_under[row * w], SKY_COLOR, pad_left);
+        memcpy(&sprite_under[row * w + pad_left], &buf[by * SCREEN_WIDTH + x1], count);
+        if (pad_left + count < w)
+            memset(&sprite_under[row * w + pad_left + count], SKY_COLOR,
+                   w - pad_left - count);
+    }
+}
+
+/* Restore sprite_under back to buffer at saved position */
+void restore_sprite_under(unsigned char *buf, int x, int y, int w, int h) {
+    int row, by, x1, x2, count, pad_left;
+
+    for (row = 0; row < h; row++) {
+        by = y + row;
+        if (by < 0 || by >= SCREEN_HEIGHT) continue;
+        x1 = x; x2 = x + w; pad_left = 0;
+        if (x1 < 0) { pad_left = -x1; x1 = 0; }
+        if (x2 > SCREEN_WIDTH) x2 = SCREEN_WIDTH;
+        count = x2 - x1;
+        if (count <= 0) continue;
+        memcpy(&buf[by * SCREEN_WIDTH + x1],
+               &sprite_under[row * w + pad_left], count);
+    }
+}
 
 /* Copy rectangle from clean_bg to buffer (for erasing sprite trails) */
 void restore_rect(unsigned char *dst, unsigned char *src,
@@ -90,11 +140,42 @@ void draw_fps(unsigned char *buf, int fps_val) {
     }
 }
 
+/* Check if a point overlaps a LADDER tile on layer 0 */
+int point_on_ladder(int world_x, int world_y) {
+    unsigned char attr;
+    if (tilemap == NULL) return 0;
+    attr = get_tile_attribute(tilemap, 0, world_x, world_y);
+    return (attr & TILE_LADDER) ? 1 : 0;
+}
+
+/* Check if player center overlaps a LADDER tile */
+int player_on_ladder(Entity *p) {
+    int cx = p->x + p->w / 2;
+    int cy = p->y + p->h / 2;
+    return point_on_ladder(cx, cy);
+}
+
+/* Check if there's a LADDER tile at player's feet */
+int ladder_at_feet(Entity *p) {
+    int cx = p->x + p->w / 2;
+    int foot_y = p->y + p->h;  /* just below feet */
+    return point_on_ladder(cx, foot_y);
+}
+
+/* Check if there's a LADDER tile above player's head */
+int ladder_above_head(Entity *p) {
+    int cx = p->x + p->w / 2;
+    int head_y = p->y - 1;  /* just above head */
+    return point_on_ladder(cx, head_y);
+}
+
 /* Update player physics with tilemap-based collisions */
 void update_player_physics(Entity *p, int player_speed) {
-    int prev_y;
+    int prev_x, prev_y;
     int tile_size;
     int world_w, world_h;
+    int narrow_x, narrow_w;
+    int center_ty, ladder_top_y;
 
     if (tilemap == NULL) return;
 
@@ -102,7 +183,115 @@ void update_player_physics(Entity *p, int player_speed) {
     world_w = tilemap->header.width * tile_size;
     world_h = tilemap->header.height * tile_size;
 
+    prev_x = p->x;
     prev_y = p->y;
+
+    /* Narrow collision column: 1 tile wide around player center */
+    narrow_x = p->x + p->w / 2 - tile_size / 2;
+    narrow_w = tile_size;
+
+    /* === LADDER STATE === */
+    if (p->on_ladder) {
+        p->vx = 0;
+        p->vy = 0;
+
+        /* Vertical movement */
+        if (is_key_pressed(KEY_UP)) {
+            p->vy = -LADDER_SPEED;
+        }
+        if (is_key_pressed(KEY_DOWN)) {
+            p->vy = LADDER_SPEED;
+        }
+
+        /* Horizontal movement */
+        if (is_key_pressed(KEY_LEFT)) {
+            p->vx = -player_speed;
+            p->facing = 1;
+        }
+        if (is_key_pressed(KEY_RIGHT)) {
+            p->vx = player_speed;
+            p->facing = 0;
+        }
+
+        /* Exit ladder: jump off */
+        if (is_key_pressed(KEY_SPACE)) {
+            p->on_ladder = 0;
+            p->vy = JUMP_STRENGTH;
+            p->on_ground = 0;
+            goto world_bounds;
+        }
+
+        /* Apply vertical movement */
+        p->y += p->vy;
+
+        /* Vertical checks (narrow column) */
+        narrow_x = p->x + p->w / 2 - tile_size / 2;
+        if (p->vy > 0 && check_tilemap_collision(tilemap, 0, narrow_x, p->y, narrow_w, p->h, TILE_SOLID)) {
+            /* Hit floor: land and exit ladder */
+            p->y = ((p->y + p->h) / tile_size) * tile_size - p->h;
+            p->on_ladder = 0;
+            p->vy = 0;
+            p->on_ground = 1;
+            goto world_bounds;
+        }
+        if (p->vy < 0 && !player_on_ladder(p)) {
+            /* Reached top of ladder: block like a ceiling */
+            p->y = prev_y;
+            p->vy = 0;
+        }
+        if (p->vy < 0 && check_tilemap_collision(tilemap, 0, narrow_x, p->y, narrow_w, p->h, TILE_SOLID)) {
+            /* Hit actual ceiling: block */
+            p->y = prev_y;
+            p->vy = 0;
+        }
+
+        /* Apply horizontal movement */
+        p->x += p->vx;
+
+        /* Horizontal SOLID check (full bbox) */
+        if (p->vx != 0 && check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+            if (p->vx > 0) {
+                p->x = ((p->x + p->w) / tile_size) * tile_size - p->w;
+            } else {
+                p->x = ((p->x / tile_size) + 1) * tile_size;
+            }
+            p->vx = 0;
+        }
+
+        /* Walked off ladder horizontally → exit */
+        if (p->vx != 0 && !player_on_ladder(p)) {
+            p->on_ladder = 0;
+            p->vy = 0;
+            /* Check ground under feet */
+            if (check_tilemap_collision(tilemap, 0, p->x, p->y + 1, p->w, p->h, TILE_SOLID | TILE_PLATFORM)) {
+                p->on_ground = 1;
+            }
+        }
+
+        goto world_bounds;
+    }
+
+    /* === NORMAL (non-ladder) STATE === */
+
+    /* Check for ladder entry: UP on a ladder tile */
+    if (is_key_pressed(KEY_UP) && player_on_ladder(p)) {
+        p->on_ladder = 1;
+        p->vy = 0;
+        p->vx = 0;
+        p->on_ground = 0;
+        goto world_bounds;
+    }
+
+    /* Also enter ladder by pressing DOWN when standing on top of a ladder */
+    if (is_key_pressed(KEY_DOWN) && p->on_ground && ladder_at_feet(p)) {
+        p->on_ladder = 1;
+        p->vy = 0;
+        p->vx = 0;
+        p->on_ground = 0;
+        /* Move down a couple pixels to enter the ladder */
+        p->y += LADDER_SPEED;
+        goto world_bounds;
+    }
 
     /* Apply gravity */
     if (!p->on_ground) {
@@ -179,6 +368,7 @@ void update_player_physics(Entity *p, int player_speed) {
         }
     }
 
+world_bounds:
     /* World bounds */
     if (p->x < 0) p->x = 0;
     if (p->x + p->w > world_w) p->x = world_w - p->w;
@@ -255,15 +445,33 @@ void demo_with_background(void) {
     /* Initialize entity system */
     init_entities();
 
-    /* Spawn player as entity 0 */
-    player = spawn_entity(ENT_PLAYER, 160, 100, player_spr);
+    /* Spawn entities from map objects (v2) */
+    player = NULL;
+    if (tilemap != NULL && tilemap->object_count > 0) {
+        for (i = 0; i < tilemap->object_count; i++) {
+            MapObject *obj = &tilemap->objects[i];
+            if (obj->type == ENT_PLAYER && player == NULL) {
+                player = spawn_entity(ENT_PLAYER, obj->x, obj->y, player_spr);
+                if (player != NULL) {
+                    player->subtype = obj->subtype;
+                    player->param1 = obj->param1;
+                    player->param2 = obj->param2;
+                    player->flags = obj->flags;
+                }
+            }
+            /* Future: spawn other entity types here */
+        }
+    }
+
+    /* Fallback: spawn player at default position if no map object */
+    if (player == NULL) {
+        player = spawn_entity(ENT_PLAYER, 160 - 16, 100 - 16, player_spr);
+    }
+
     if (player != NULL) {
         spr_w = player->w;
         spr_h = player->h;
-        player->on_ground = 1;
-        /* Center player on screen */
-        player->x = 160 - player->w / 2;
-        player->y = 100 - player->h / 2;
+        player->on_ground = 0;
     }
 
     /* Calculate world bounds from tilemap */
@@ -331,6 +539,7 @@ void demo_with_background(void) {
 
             if (bg_rebuild || abs(dx) >= 160 || abs(dy) >= 100) {
                 /* Full redraw: BG + FG composited */
+                sprite_under_valid = 0;
                 memset(buffer, SKY_COLOR, 64000u);
                 if (tilemap != NULL) {
                     draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
@@ -342,8 +551,12 @@ void demo_with_background(void) {
                 /* Incremental scroll */
                 int row;
 
-                /* Erase old sprite BEFORE shifting */
-                {
+                /* Erase old sprite BEFORE shifting: use save-under if valid */
+                if (sprite_under_valid) {
+                    restore_sprite_under(buffer, old_screen_x, old_screen_y,
+                                         spr_w, spr_h);
+                } else {
+                    /* First frame or mode transition: full tile redraw */
                     int ey, ex1, ex2;
                     for (ey = 0; ey < spr_h; ey++) {
                         int by = old_screen_y + ey;
@@ -354,17 +567,15 @@ void demo_with_background(void) {
                         if (ex1 < ex2)
                             memset(&buffer[by * 320 + ex1], SKY_COLOR, ex2 - ex1);
                     }
-                }
-                /* Restore BG tiles over erased sprite area */
-                if (tilemap != NULL) {
-                    draw_tilemap_strip(buffer, tilemap, 0,
-                                       last_camera_x, last_camera_y,
-                                       old_screen_x, old_screen_y, spr_w, spr_h);
-                    /* Also restore FG tiles in old sprite area (for composited buffer) */
-                    if (tilemap->header.layer_count >= 2) {
-                        draw_tilemap_strip(buffer, tilemap, 1,
+                    if (tilemap != NULL) {
+                        draw_tilemap_strip(buffer, tilemap, 0,
                                            last_camera_x, last_camera_y,
                                            old_screen_x, old_screen_y, spr_w, spr_h);
+                        if (tilemap->header.layer_count >= 2) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               last_camera_x, last_camera_y,
+                                               old_screen_x, old_screen_y, spr_w, spr_h);
+                        }
                     }
                 }
 
@@ -466,6 +677,10 @@ void demo_with_background(void) {
                 }
             }
 
+            /* Save BG+FG under sprite position for next frame's fast erase */
+            save_sprite_under(buffer, screen_x, screen_y, spr_w, spr_h);
+            sprite_under_valid = 1;
+
             /* Draw all entities (sprites) */
             draw_entities(buffer, camera_x, camera_y);
 
@@ -487,6 +702,7 @@ void demo_with_background(void) {
 
         } else {
             /* Camera static: dirty rect optimization */
+            sprite_under_valid = 0;  /* Invalidate on mode transition */
 
             /* Rebuild clean_bg once when transitioning from scrolling to static */
             if (!clean_bg_valid) {

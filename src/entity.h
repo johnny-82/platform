@@ -4,16 +4,21 @@
 #include "sprite.h"
 #include "tilemap.h"
 
-#define MAX_ENTITIES 16
+#define MAX_ENTITIES 32
 
 /* Entity types */
-#define ENT_NONE    0
-#define ENT_PLAYER  1
-#define ENT_ENEMY   2
-#define ENT_ITEM    3
+#define ENT_NONE      0
+#define ENT_PLAYER    1
+#define ENT_ENEMY     2
+#define ENT_ITEM      3
+#define ENT_ELEVATOR  4
+#define ENT_PUSHABLE  5
+#define ENT_DOOR      6
+#define ENT_SWITCH    7
 
 typedef struct {
     int type;              /* ENT_NONE = slot is free */
+    int subtype;           /* Variant (enemy type, item type, etc.) */
     int x, y;              /* World position */
     int vx, vy;            /* Velocity */
     int w, h;              /* Bounding box (from sprite header) */
@@ -22,8 +27,14 @@ typedef struct {
     int anim_counter;      /* Counter for animation delay */
     int anim_delay;        /* Frames between animation steps */
     int on_ground;         /* 1 = on ground, 0 = in air */
-    int facing;            /* 0 = right, 1 = left (for future flip) */
+    int on_ladder;         /* 1 = climbing ladder */
+    int facing;            /* 0 = right, 1 = left */
     int active;            /* 1 = active, 0 = deactivated */
+    int state;             /* Generic state (IDLE, PATROL, DEAD...) */
+    int health;            /* Hit points */
+    int timer;             /* Generic countdown for states */
+    int param1, param2;    /* Entity-specific parameters */
+    unsigned char flags;   /* Bitflags specific to type */
 } Entity;
 
 /* Global entity array */

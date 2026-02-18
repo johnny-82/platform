@@ -14,7 +14,7 @@
 /* Map file header structure (16 bytes) */
 typedef struct {
     char magic[4];              /* "TMAP" identifier */
-    unsigned short version;     /* Version 1 */
+    unsigned short version;     /* Version 1 or 2 */
     unsigned short width;       /* Tiles wide (e.g., 64) */
     unsigned short height;      /* Tiles tall (e.g., 12) */
     unsigned short tile_size;   /* Pixels per tile (16) */
@@ -28,12 +28,29 @@ typedef struct {
     unsigned char *attributes;  /* Array[width*height] of tile attribute flags */
 } TileLayer;
 
+/* Map object entry (14 bytes, matches file format) */
+typedef struct {
+    unsigned char type;         /* ENT_PLAYER, ENT_ENEMY, ENT_ITEM, etc. */
+    unsigned char subtype;      /* Variant */
+    unsigned short x;           /* World X in pixels */
+    unsigned short y;           /* World Y in pixels */
+    short param1;               /* Entity-specific */
+    short param2;               /* Entity-specific */
+    short param3;               /* Entity-specific */
+    unsigned char flags;
+    unsigned char reserved;
+} MapObject;
+
+#define MAX_MAP_OBJECTS 64
+
 /* Complete tilemap structure */
 typedef struct {
     MapHeader header;
     TileLayer layers[2];        /* Support up to 2 layers (background + foreground) */
     unsigned char far *tileset; /* Chunked allocation for tileset (far pointer) */
     int tile_size;              /* Cached tile size in pixels (16) */
+    MapObject objects[MAX_MAP_OBJECTS]; /* Object spawn data (v2) */
+    int object_count;           /* Number of objects loaded */
 } Tilemap;
 
 /* Tilemap loading and management */

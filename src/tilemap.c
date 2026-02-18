@@ -13,6 +13,10 @@
 
 static unsigned char far *tileset_chunks[TILESET_CHUNK_COUNT];
 
+/* Pre-computed row masks for transparent tile drawing.
+   Bit N set = row N of tile has at least one non-zero pixel. */
+static unsigned int tile_row_masks[256];
+
 /* Load tilemap from MAP file and tileset from RAW file */
 Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
     Tilemap *map;
@@ -55,7 +59,7 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
         return NULL;
     }
 
-    if (header.version != 1) {
+    if (header.version != 1 && header.version != 2) {
         printf("[ERROR] Unsupported map version: %d\n", header.version);
         fclose(fp);
         free(map);
@@ -106,6 +110,18 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
 
     }
 
+    /* Read objects section (v2) */
+    map->object_count = 0;
+    if (header.version >= 2) {
+        unsigned short obj_count;
+        if (fread(&obj_count, 2, 1, fp) == 1 && obj_count > 0) {
+            if (obj_count > MAX_MAP_OBJECTS) obj_count = MAX_MAP_OBJECTS;
+            if (fread(map->objects, 14, obj_count, fp) == obj_count) {
+                map->object_count = obj_count;
+            }
+        }
+    }
+
     fclose(fp);
 
     /* Allocate tileset in 8 x 8KB chunks (near heap, works with fread) */
@@ -141,6 +157,31 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
     fclose(fp);
 
     map->tileset = tileset_chunks[0];
+
+    /* Pre-compute row masks for fast transparent tile drawing */
+    {
+        int tile, row, col;
+        unsigned long soff;
+        unsigned char far *sp;
+
+        memset(tile_row_masks, 0, sizeof(tile_row_masks));
+
+        for (tile = 1; tile < 256; tile++) {
+            int base_x = (tile & 0x0F) << 4;  /* * 16 */
+            int base_y = (tile >> 4) << 4;
+            for (row = 0; row < 16; row++) {
+                soff = ((unsigned long)(base_y + row) << 8) + base_x;
+                sp = tileset_chunks[soff >> TILESET_SHIFT]
+                     + (unsigned int)(soff & TILESET_MASK);
+                for (col = 0; col < 16; col++) {
+                    if (sp[col] != 0) {
+                        tile_row_masks[tile] |= (1u << row);
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     return map;
 }
@@ -232,7 +273,9 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
 }
 
 /* Draw single tile with transparency (pixel 0 = skip).
-   Used for foreground layer so BG and sprites show through. */
+   Used for foreground layer so BG and sprites show through.
+   Optimized: pre-computed row masks skip empty rows,
+   near-buffer copy avoids repeated far pointer access. */
 void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
                                    int tile_id, int screen_x, int screen_y) {
     int tile_size = map->tile_size;
@@ -240,11 +283,18 @@ void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
     int draw_w, draw_h, dst_x, dst_y;
     int row, col;
     unsigned long src_offset;
-    int dst_offset;
     unsigned char far *src_ptr;
+    unsigned char *dst_ptr;
     unsigned char pixel;
+    unsigned int rmask;
+    int tile_row_start;  /* first tile-internal row after clipping */
+    unsigned char row_buf[16]; /* near buffer for one tile row */
 
     if (tile_id == 0) return;
+
+    /* Quick check: tile entirely transparent in tileset? */
+    rmask = tile_row_masks[tile_id];
+    if (rmask == 0) return;
 
     src_x = (tile_id & 0x0F) * tile_size;
     src_y = (tile_id >> 4) * tile_size;
@@ -253,24 +303,34 @@ void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
     draw_h = tile_size;
     dst_x = screen_x;
     dst_y = screen_y;
+    tile_row_start = 0;
 
     if (dst_x < 0) { src_x -= dst_x; draw_w += dst_x; dst_x = 0; }
-    if (dst_y < 0) { src_y -= dst_y; draw_h += dst_y; dst_y = 0; }
+    if (dst_y < 0) { tile_row_start = -screen_y; src_y -= dst_y; draw_h += dst_y; dst_y = 0; }
     if (dst_x + draw_w > 320) draw_w = 320 - dst_x;
     if (dst_y + draw_h > 200) draw_h = 200 - dst_y;
     if (draw_w <= 0 || draw_h <= 0) return;
 
-    for (row = 0; row < draw_h; row++) {
-        src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
-        dst_offset = ((dst_y + row) * 320) + dst_x;
+    /* Shift mask to skip already-clipped top rows */
+    rmask >>= tile_row_start;
 
+    for (row = 0; row < draw_h; row++) {
+        /* Skip rows with no non-zero pixels (pre-computed) */
+        if (!(rmask & (1u << row))) continue;
+
+        src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
         src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
                   + (unsigned int)(src_offset & TILESET_MASK);
 
+        /* Copy tile row from far tileset to near stack buffer */
+        _fmemcpy(row_buf, src_ptr, draw_w);
+
+        /* Process from near memory - no segment override per pixel */
+        dst_ptr = &buf[(dst_y + row) * 320 + dst_x];
         for (col = 0; col < draw_w; col++) {
-            pixel = src_ptr[col];
+            pixel = row_buf[col];
             if (pixel != 0) {
-                buf[dst_offset + col] = pixel;
+                dst_ptr[col] = pixel;
             }
         }
     }
@@ -538,18 +598,23 @@ void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
 
             if (tile_id == 0) continue;  /* Skip empty tiles */
 
+            /* Only redraw tiles marked FOREGROUND over sprites.
+               Other FG tiles (ladders, decorations) stay behind.
+               Check layer 0 attributes (editor stores all attrs on BG layer). */
+            if (!(map->layers[0].attributes[tile_idx] & TILE_FOREGROUND)) continue;
+
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
 
-            /* FG layer always uses transparent draw */
             draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
         }
     }
 }
 
 /* Draw tiles from a layer only within a screen-space strip/rectangle.
-   Used for incremental scrolling: draws tiles that overlap the given
-   screen rectangle (strip_x, strip_y, strip_w, strip_h). */
+   Used for incremental scrolling: draws ONLY the pixels inside the strip,
+   clipping each tile to the strip bounds. For a 2px scroll, this draws
+   2px-wide slivers instead of full 16x16 tiles (8x less work). */
 void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
                         int cam_x, int cam_y,
                         int strip_x, int strip_y, int strip_w, int strip_h) {
@@ -560,8 +625,21 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
     int tx, ty, tile_idx, tile_id;
     int screen_x, screen_y;
     unsigned char *tile_ids;
+    int is_fg;
+
+    /* Strip clip bounds (clamped to screen) */
+    int clip_x1 = strip_x;
+    int clip_y1 = strip_y;
+    int clip_x2 = strip_x + strip_w;
+    int clip_y2 = strip_y + strip_h;
 
     if (layer >= map->header.layer_count) return;
+
+    if (clip_x1 < 0) clip_x1 = 0;
+    if (clip_y1 < 0) clip_y1 = 0;
+    if (clip_x2 > 320) clip_x2 = 320;
+    if (clip_y2 > 200) clip_y2 = 200;
+    if (clip_x1 >= clip_x2 || clip_y1 >= clip_y2) return;
 
     /* Convert screen strip to world coords, then to tile range */
     start_tx = (cam_x + strip_x) / tile_size;
@@ -576,21 +654,77 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
     if (end_ty > height) end_ty = height;
 
     tile_ids = map->layers[layer].tile_ids;
+    is_fg = (layer >= 1);
 
     for (ty = start_ty; ty < end_ty; ty++) {
         for (tx = start_tx; tx < end_tx; tx++) {
+            /* Tile source in tileset */
+            int src_x, src_y;
+            /* Clipped draw region on screen */
+            int dx1, dy1, dx2, dy2, dw, dh;
+            int row;
+            unsigned long src_offset;
+            unsigned char far *src_ptr;
+
             tile_idx = ty * width + tx;
             tile_id = tile_ids[tile_idx];
-
             if (tile_id == 0) continue;
 
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
 
-            if (layer >= 1) {
-                draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
+            /* Intersect tile rect with strip clip bounds */
+            dx1 = (screen_x > clip_x1) ? screen_x : clip_x1;
+            dy1 = (screen_y > clip_y1) ? screen_y : clip_y1;
+            dx2 = (screen_x + tile_size < clip_x2) ? screen_x + tile_size : clip_x2;
+            dy2 = (screen_y + tile_size < clip_y2) ? screen_y + tile_size : clip_y2;
+
+            dw = dx2 - dx1;
+            dh = dy2 - dy1;
+            if (dw <= 0 || dh <= 0) continue;
+
+            /* Source offset within tile */
+            src_x = (tile_id & 0x0F) * tile_size + (dx1 - screen_x);
+            src_y = (tile_id >> 4) * tile_size + (dy1 - screen_y);
+
+            if (is_fg) {
+                /* Transparent draw clipped to strip */
+                unsigned int rmask = tile_row_masks[tile_id];
+                int tile_row_start = dy1 - screen_y;
+                unsigned char row_buf[16];
+
+                if (rmask == 0) continue;
+                rmask >>= tile_row_start;
+
+                for (row = 0; row < dh; row++) {
+                    int col;
+                    unsigned char *dst_ptr;
+                    unsigned char pixel;
+
+                    if (!(rmask & (1u << row))) continue;
+
+                    src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
+                    src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
+                              + (unsigned int)(src_offset & TILESET_MASK);
+
+                    _fmemcpy(row_buf, src_ptr, dw);
+                    dst_ptr = &buf[(dy1 + row) * 320 + dx1];
+
+                    for (col = 0; col < dw; col++) {
+                        pixel = row_buf[col];
+                        if (pixel != 0) {
+                            dst_ptr[col] = pixel;
+                        }
+                    }
+                }
             } else {
-                draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
+                /* Opaque draw clipped to strip */
+                for (row = 0; row < dh; row++) {
+                    src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
+                    src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
+                              + (unsigned int)(src_offset & TILESET_MASK);
+                    _fmemcpy(&buf[(dy1 + row) * 320 + dx1], src_ptr, dw);
+                }
             }
         }
     }
