@@ -329,6 +329,16 @@ class SpriteEditor:
         self._sync_frame_from_canvas()
         self.dirty = True
 
+    def shift_frame(self, dx: int, dy: int) -> None:
+        """Shift current frame pixels by (dx, dy) with wrap-around"""
+        frames = self._current_frames()
+        if 0 <= self.current_frame < len(frames):
+            self._sync_frame_from_canvas()
+            frames[self.current_frame] = np.roll(frames[self.current_frame], dy, axis=0)
+            frames[self.current_frame] = np.roll(frames[self.current_frame], dx, axis=1)
+            self._sync_canvas_to_frame()
+            self.dirty = True
+
     # ── Load / Save ─────────────────────────────────────────────
 
     def load_sprites(self, assets_path: Path):
@@ -698,6 +708,10 @@ class SpriteEditor:
             ("UD", (100, 60, 100)),
             ("<", (80, 80, 80)),
             (">", (80, 80, 80)),
+            ("S<", (70, 70, 90)),
+            ("S^", (70, 70, 90)),
+            ("Sv", (70, 70, 90)),
+            ("S>", (70, 70, 90)),
         ]
 
         self._frame_btn_rects = []
@@ -918,7 +932,7 @@ class SpriteEditor:
     def _handle_frame_buttons_click(self, mx, my):
         if not hasattr(self, '_frame_btn_rects') or len(self._frame_btn_rects) < 7:
             return
-        # [+] [x] [Dup] [<>] [UD] [<] [>]
+        # [+] [x] [Dup] [<>] [UD] [<] [>] [S<] [S^] [Sv] [S>]
         if self._frame_btn_rects[0].collidepoint(mx, my):
             self.add_frame()
         elif self._frame_btn_rects[1].collidepoint(mx, my):
@@ -933,6 +947,14 @@ class SpriteEditor:
             self.move_frame(-1)
         elif self._frame_btn_rects[6].collidepoint(mx, my):
             self.move_frame(1)
+        elif len(self._frame_btn_rects) > 7 and self._frame_btn_rects[7].collidepoint(mx, my):
+            self.shift_frame(-1, 0)
+        elif len(self._frame_btn_rects) > 8 and self._frame_btn_rects[8].collidepoint(mx, my):
+            self.shift_frame(0, -1)
+        elif len(self._frame_btn_rects) > 9 and self._frame_btn_rects[9].collidepoint(mx, my):
+            self.shift_frame(0, 1)
+        elif len(self._frame_btn_rects) > 10 and self._frame_btn_rects[10].collidepoint(mx, my):
+            self.shift_frame(1, 0)
 
     def _handle_anim_buttons_click(self, mx, my):
         s = self._current_sprite_data()

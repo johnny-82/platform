@@ -70,6 +70,13 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
     memcpy(&map->header, &header, sizeof(MapHeader));
     map->tile_size = header.tile_size;
 
+    /* Initialize animation and break state */
+    map->anim_frame   = 0;
+    map->anim_counter = 0;
+    map->modified     = 0;
+    memset(map->break_result, 0, sizeof(map->break_result));
+    memset(map->break_group,  0, sizeof(map->break_group));
+
     /* Allocate layer data */
     map_size = header.width * header.height;
 
@@ -214,6 +221,89 @@ void free_tilemap(Tilemap *map) {
     free(map);
 }
 
+/* Advance tile animation by one tick */
+void update_tilemap_animation(Tilemap *map) {
+    if (map == NULL) return;
+    map->anim_counter++;
+    if (map->anim_counter >= ANIM_SPEED) {
+        map->anim_counter = 0;
+        map->anim_frame = (map->anim_frame + 1) & ANIM_FRAME_MASK;
+    }
+}
+
+/* Internal: break a single cell without triggering group scan */
+static void break_cell(Tilemap *map, int layer, int idx) {
+    unsigned char old_id = map->layers[layer].tile_ids[idx];
+    map->layers[layer].tile_ids[idx]   = map->break_result[old_id];
+    map->layers[layer].attributes[idx] = 0;  /* broken cell: no physics */
+}
+
+/* Break tile at grid (tx, ty).
+   If the tile belongs to a break_group, all other map cells with the same
+   group ID are broken simultaneously (group scan: O(map_size), very fast). */
+void break_tile_at(Tilemap *map, int layer, int tx, int ty) {
+    int idx, map_size, i;
+    unsigned char old_id, gid;
+
+    if (map == NULL) return;
+    if (tx < 0 || ty < 0 || tx >= map->header.width || ty >= map->header.height) return;
+    if (layer >= map->header.layer_count) return;
+
+    idx    = ty * map->header.width + tx;
+    old_id = map->layers[layer].tile_ids[idx];
+    if (old_id == 0) return;  /* already empty */
+
+    gid = map->break_group[old_id];
+
+    /* Break the hit tile */
+    break_cell(map, layer, idx);
+
+    /* If part of a group, break all other members on the map */
+    if (gid > 0) {
+        map_size = map->header.width * map->header.height;
+        for (i = 0; i < map_size; i++) {
+            unsigned char tid = map->layers[layer].tile_ids[i];
+            if (tid != 0 && map->break_group[tid] == gid && i != idx) {
+                break_cell(map, layer, i);
+            }
+        }
+    }
+
+    map->modified = 1;
+}
+
+/* Set break_result entry for one tile */
+void set_break_result(Tilemap *map, int tile_id, unsigned char result_id) {
+    if (map == NULL || tile_id < 0 || tile_id > 255) return;
+    map->break_result[tile_id] = result_id;
+}
+
+/* Set up a multi-tile breakable group with a fixed offset.
+   Example: door tiles {72,73,88,89,104,105}, offset=4, group_id=1
+   → tile 72 breaks to 76, tile 73 to 77, ..., all break together. */
+void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
+                       int offset, unsigned char group_id) {
+    int i, tid, res;
+    if (map == NULL || tile_ids == NULL || group_id == 0) return;
+    for (i = 0; i < count; i++) {
+        tid = tile_ids[i];
+        res = tid + offset;
+        if (res < 0)   res = 0;
+        if (res > 255) res = 255;
+        map->break_result[tid] = (unsigned char)res;
+        map->break_group[tid]  = group_id;
+    }
+}
+
+/* Resolve animated tile: returns the actual tile_id to draw this frame.
+   Inline helper used by all rendering paths. */
+static int resolve_anim(Tilemap *map, int tile_id, unsigned char attr) {
+    if ((attr & TILE_ANIMATED) && tile_id >= ANIM_FRAME_COUNT) {
+        return (tile_id & ~ANIM_FRAME_MASK) | map->anim_frame;
+    }
+    return tile_id;
+}
+
 /* Draw single tile to buffer at screen coordinates */
 void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
                        int tile_id, int screen_x, int screen_y) {
@@ -349,6 +439,7 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
     int tx, ty, tile_idx, tile_id;
     int screen_x, screen_y;
     unsigned char *tile_ids;
+    unsigned char *base_attrs;  /* layer-0 master attributes (editor stores all flags here) */
     static int frame_count = 0;
 
     if (layer >= map->header.layer_count) return;
@@ -365,14 +456,8 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
     if (end_tx > width) end_tx = width;
     if (end_ty > height) end_ty = height;
 
-    tile_ids = map->layers[layer].tile_ids;
-
-    /* Debug disabled - uncomment to see tile rendering
-    if (++frame_count <= 3) {
-        printf("[DEBUG] draw_tilemap: cam=(%d,%d) visible tiles: x=%d-%d y=%d-%d\n",
-               cam_x, cam_y, start_tx, end_tx, start_ty, end_ty);
-    }
-    */
+    tile_ids   = map->layers[layer].tile_ids;
+    base_attrs = map->layers[0].attributes;  /* always layer 0: editor stores all attrs here */
 
     /* Render only visible tiles */
     for (ty = start_ty; ty < end_ty; ty++) {
@@ -382,15 +467,12 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
 
             if (tile_id == 0) continue;  /* Skip empty tiles */
 
+            /* Resolve animation frame */
+            tile_id = resolve_anim(map, tile_id, base_attrs[tile_idx]);
+
             /* Screen position (relative to camera) */
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
-
-            /* Debug disabled */
-            /* if (frame_count <= 1) {
-                printf("[DEBUG]   drawing tile %d at screen(%d,%d) world(%d,%d)\n",
-                       tile_id, screen_x, screen_y, tx*tile_size, ty*tile_size);
-            } */
 
             if (layer >= 1) {
                 draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
@@ -593,16 +675,17 @@ void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
 
     for (ty = start_ty; ty < end_ty; ty++) {
         for (tx = start_tx; tx < end_tx; tx++) {
+            unsigned char attr0;
             tile_idx = ty * width + tx;
             tile_id = tile_ids[tile_idx];
 
-            if (tile_id == 0) continue;  /* Skip empty tiles */
+            if (tile_id == 0) continue;
 
-            /* Only redraw tiles marked FOREGROUND over sprites.
-               Other FG tiles (ladders, decorations) stay behind.
-               Check layer 0 attributes (editor stores all attrs on BG layer). */
-            if (!(map->layers[0].attributes[tile_idx] & TILE_FOREGROUND)) continue;
+            /* All attribute flags live on layer 0 (master) */
+            attr0 = map->layers[0].attributes[tile_idx];
+            if (!(attr0 & TILE_FOREGROUND)) continue;
 
+            tile_id  = resolve_anim(map, tile_id, attr0);
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
 
@@ -669,6 +752,9 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
             tile_idx = ty * width + tx;
             tile_id = tile_ids[tile_idx];
             if (tile_id == 0) continue;
+
+            /* Resolve animation frame (attributes always from layer 0) */
+            tile_id = resolve_anim(map, tile_id, map->layers[0].attributes[tile_idx]);
 
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;

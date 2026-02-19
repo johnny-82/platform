@@ -5,11 +5,24 @@
 #define TILE_SOLID       0x01  /* Full collision block */
 #define TILE_PLATFORM    0x02  /* One-way platform (land from above) */
 #define TILE_DAMAGE      0x04  /* Damages player */
-#define TILE_LADDER      0x08  /* Climbable (future) */
-#define TILE_BREAKABLE   0x10  /* Destructible (future) */
-#define TILE_ANIMATED    0x20  /* Has animation frames (future) */
+#define TILE_LADDER      0x08  /* Climbable */
+#define TILE_BREAKABLE   0x10  /* Destructible: transitions to break_result tile */
+#define TILE_ANIMATED    0x20  /* Cycles through ANIM_FRAME_COUNT consecutive tiles */
 #define TILE_FOREGROUND  0x40  /* Draw in front of player */
 #define TILE_RESERVED    0x80  /* Future use */
+
+/* TILE_ANIMATED convention:
+   Frames are consecutive tiles in the tileset, groups aligned to ANIM_FRAME_COUNT.
+   Example with ANIM_FRAME_COUNT=4: tiles 4-7 form one animation group.
+   The map always stores the base (first) tile of the group. */
+#define ANIM_FRAME_COUNT 4   /* Frames per animation group (must be power of 2) */
+#define ANIM_FRAME_MASK  3   /* ANIM_FRAME_COUNT - 1, for masking */
+#define ANIM_SPEED       8   /* Game ticks between frame advances */
+
+/* TILE_BREAKABLE: broken tile = original tile_id + BREAK_TILE_OFFSET.
+   Draw the "broken" variant at that offset in the tileset.
+   Example with offset 4: tile 20 breaks into tile 24. */
+#define BREAK_TILE_OFFSET 4
 
 /* Map file header structure (16 bytes) */
 typedef struct {
@@ -51,11 +64,46 @@ typedef struct {
     int tile_size;              /* Cached tile size in pixels (16) */
     MapObject objects[MAX_MAP_OBJECTS]; /* Object spawn data (v2) */
     int object_count;           /* Number of objects loaded */
+
+    /* Animation state */
+    int anim_frame;             /* Current frame offset (0..ANIM_FRAME_COUNT-1) */
+    int anim_counter;           /* Ticks since last frame advance */
+
+    /* Break results: for each tile ID, what tile it becomes when broken (0=empty).
+       For multi-tile groups, each member maps to its own broken counterpart.
+       Typical setup: broken_tile_id = original_tile_id + break_offset. */
+    unsigned char break_result[256];
+
+    /* Break groups: tiles with the same non-zero group ID break simultaneously.
+       0 = standalone tile. 1-255 = group ID.
+       When any member of a group is hit, all map cells with the same group ID break. */
+    unsigned char break_group[256];
+
+    /* Set to 1 by break_tile_at() so the game loop knows to rebuild the bg */
+    int modified;
 } Tilemap;
 
 /* Tilemap loading and management */
 Tilemap* load_tilemap(const char *map_file, const char *tileset_file);
 void free_tilemap(Tilemap *map);
+
+/* Animation: call once per game tick in the main loop */
+void update_tilemap_animation(Tilemap *map);
+
+/* Tile mutation: replace tile at (tx,ty) with its break_result entry.
+   Sets map->modified = 1 so the game loop can rebuild the background. */
+void break_tile_at(Tilemap *map, int layer, int tx, int ty);
+
+/* Convenience: set what tile_id becomes when broken (0 = empty) */
+void set_break_result(Tilemap *map, int tile_id, unsigned char result_id);
+
+/* Set up a multi-tile breakable group.
+   tile_ids[]: list of tile IDs that form the group.
+   count:      number of tiles in the list.
+   offset:     each tile breaks to (tile_id + offset). Must not overflow 255.
+   group_id:   shared group identifier (1-255); all members break simultaneously. */
+void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
+                       int offset, unsigned char group_id);
 
 /* Rendering */
 void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,

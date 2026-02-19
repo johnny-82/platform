@@ -107,6 +107,9 @@ class AssetEditor:
         self.tilemap_editor = TilemapEditor(self.palette, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
         self.font_editor = FontEditor(self.palette, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
 
+        # Wire up tile remap: swap/move in tile editor auto-updates the tilemap
+        self.tile_editor.on_tile_remap = self.tilemap_editor.remap_tiles
+
         # Try to load existing assets
         tileset_file = self.assets_path / 'tileset.raw'
         if tileset_file.exists():
@@ -128,6 +131,7 @@ class AssetEditor:
 
         # Mouse state for dragging
         self.mouse_dragging = False
+        self.mouse_right_dragging = False
         self.last_dt = 0.0
 
         print(f"✓ Asset Editor initialized")
@@ -776,7 +780,15 @@ class AssetEditor:
                 continue
 
             elif event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button in (4, 5):  # Mouse wheel
+                if event.button == 3:  # Right click
+                    if event.pos[1] >= self.TAB_HEIGHT + 70:
+                        if self.current_tab == 2:
+                            self.tile_editor.handle_right_click(event.pos[0], event.pos[1])
+                            self.mouse_right_dragging = True
+                        elif self.current_tab == 3:
+                            self.tilemap_editor.handle_right_click(event.pos[0], event.pos[1])
+                            self.mouse_right_dragging = True
+                elif event.button in (4, 5):  # Mouse wheel
                     direction = 1 if event.button == 4 else -1
                     if self.current_tab == 1:
                         self.sprite_editor.handle_scroll(direction)
@@ -819,7 +831,13 @@ class AssetEditor:
                         self.mouse_dragging = True
 
             elif event.type == pygame.MOUSEBUTTONUP:
-                if event.button == 1:
+                if event.button == 3:
+                    self.mouse_right_dragging = False
+                    if self.current_tab == 2:
+                        self.tile_editor.handle_right_drag_end()
+                    elif self.current_tab == 3:
+                        self.tilemap_editor.handle_right_drag_end()
+                elif event.button == 1:
                     self.mouse_dragging = False
                     if self.current_tab == 0:
                         self.palette_editor.handle_drag_end()
@@ -834,6 +852,12 @@ class AssetEditor:
                 # Always track hover for tilemap tab (attribute display)
                 if self.current_tab == 3:
                     self.tilemap_editor.handle_mouse_move(event.pos[0], event.pos[1])
+
+                if self.mouse_right_dragging:
+                    if self.current_tab == 2:
+                        self.tile_editor.handle_right_drag(event.pos[0], event.pos[1])
+                    elif self.current_tab == 3:
+                        self.tilemap_editor.handle_right_drag(event.pos[0], event.pos[1])
 
                 if self.mouse_dragging:
                     if self.current_tab == 0:

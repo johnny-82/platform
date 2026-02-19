@@ -115,6 +115,13 @@ class TileEditor:
         self.picker_drag_end = -1
         self._drag_mode = 'none'  # 'picker', 'canvas', 'none'
 
+        # Right-click picker drag (tile reorder without touching clipboard)
+        self._right_drag_mode = 'none'   # 'none' | 'picker_remap' | 'picker_block_move'
+        self._remap_src = -1
+        self._remap_dst = -1
+        self._block_drag_offset_row = 0  # click offset within block (block_move only)
+        self._block_drag_offset_col = 0
+
         # Clipboard for tile operations
         self.clipboard_tile = None  # numpy array or None
         self.clipboard_source_id = -1
@@ -141,6 +148,21 @@ class TileEditor:
 
         # Dirty flag
         self.dirty = False
+
+        # Tile remap callback: called with [(old_idx, new_idx), ...] after swap/move
+        self.on_tile_remap = None
+
+        # Symmetry modes
+        self.sym_h = False  # mirror across horizontal center (top ↔ bottom)
+        self.sym_v = False  # mirror across vertical center (left ↔ right)
+
+        # Shift / symmetry button rects (set in render)
+        self.btn_shift_left = None
+        self.btn_shift_right = None
+        self.btn_shift_up = None
+        self.btn_shift_down = None
+        self.btn_sym_h = None
+        self.btn_sym_v = None
 
     # ── Cache ──────────────────────────────────────────────────
 
@@ -249,6 +271,18 @@ class TileEditor:
                 ids.add(r * 16 + c)
         return ids
 
+    def _get_block_ids_at(self, top_left: int) -> set:
+        """Return set of tile IDs for the multi_w x multi_h block starting at top_left."""
+        row = top_left // 16
+        col = top_left % 16
+        ids = set()
+        for r in range(self.multi_h):
+            for c in range(self.multi_w):
+                tr = min(row + r, 15)
+                tc = min(col + c, 15)
+                ids.add(tr * 16 + tc)
+        return ids
+
     def _finalize_picker_selection(self):
         if self.picker_drag_start < 0:
             return
@@ -322,39 +356,52 @@ class TileEditor:
             return
         if self.clipboard_source_id == self.selected_tile_id:
             return
-        current = RawTilesetFormat.get_tile(self.tileset_data, self.selected_tile_id)
+        src = self.clipboard_source_id
+        dst = self.selected_tile_id
+        current = RawTilesetFormat.get_tile(self.tileset_data, dst)
         if current is None:
             return
-        RawTilesetFormat.set_tile(self.tileset_data, self.selected_tile_id, self.clipboard_tile.copy())
-        RawTilesetFormat.set_tile(self.tileset_data, self.clipboard_source_id, current.copy())
-        self._invalidate_tile_cache(self.selected_tile_id)
-        self._invalidate_tile_cache(self.clipboard_source_id)
+        RawTilesetFormat.set_tile(self.tileset_data, dst, self.clipboard_tile.copy())
+        RawTilesetFormat.set_tile(self.tileset_data, src, current.copy())
+        self._invalidate_tile_cache(dst)
+        self._invalidate_tile_cache(src)
         self.clipboard_tile = current.copy()
-        src = self.clipboard_source_id
-        self.clipboard_source_id = self.selected_tile_id
-        self.select_tile(self.selected_tile_id)
+        self.clipboard_source_id = dst
+        self.select_tile(dst)
         self.dirty = True
-        print(f"✓ Tile #{self.selected_tile_id} scambiata con #{src}")
+        if self.on_tile_remap:
+            self.on_tile_remap([(src, dst), (dst, src)])
+        print(f"✓ Tile #{dst} scambiata con #{src}")
 
     def move_tile(self):
         if self.clipboard_tile is None or self.clipboard_source_id < 0:
             return
         if self.clipboard_source_id == self.selected_tile_id:
             return
-        RawTilesetFormat.set_tile(self.tileset_data, self.selected_tile_id, self.clipboard_tile.copy())
-        empty = np.zeros((self.TILE_SIZE, self.TILE_SIZE), dtype=np.uint8)
-        RawTilesetFormat.set_tile(self.tileset_data, self.clipboard_source_id, empty)
-        self._invalidate_tile_cache(self.selected_tile_id)
-        self._invalidate_tile_cache(self.clipboard_source_id)
         src = self.clipboard_source_id
+        dst = self.selected_tile_id
+        RawTilesetFormat.set_tile(self.tileset_data, dst, self.clipboard_tile.copy())
+        empty = np.zeros((self.TILE_SIZE, self.TILE_SIZE), dtype=np.uint8)
+        RawTilesetFormat.set_tile(self.tileset_data, src, empty)
+        self._invalidate_tile_cache(dst)
+        self._invalidate_tile_cache(src)
         self.clipboard_tile = None
         self.clipboard_source_id = -1
-        self.select_tile(self.selected_tile_id)
+        self.select_tile(dst)
         self.dirty = True
-        print(f"✓ Tile #{src} spostata in #{self.selected_tile_id}")
+        if self.on_tile_remap:
+            self.on_tile_remap([(src, dst)])
+        print(f"✓ Tile #{src} spostata in #{dst}")
 
     def clear_tile(self) -> None:
         self.canvas.clear(0)
+        self.update_selected_tile()
+        self.dirty = True
+
+    def shift_canvas(self, dx: int, dy: int) -> None:
+        """Shift all canvas pixels by (dx, dy) with wrap-around, then save"""
+        self.canvas.pixel_data = np.roll(self.canvas.pixel_data, dy, axis=0)
+        self.canvas.pixel_data = np.roll(self.canvas.pixel_data, dx, axis=1)
         self.update_selected_tile()
         self.dirty = True
 
@@ -396,6 +443,13 @@ class TileEditor:
             for row_ids in self._get_multi_tile_ids():
                 highlight_ids.update(row_ids)
 
+        # Pre-compute block highlights for right-drag block_move mode
+        _rdrag_src_ids: set = set()
+        _rdrag_dst_ids: set = set()
+        if self._right_drag_mode == 'picker_block_move':
+            _rdrag_src_ids = self._get_block_ids_at(self._remap_src)
+            _rdrag_dst_ids = self._get_block_ids_at(self._remap_dst)
+
         # Draw tile swatches
         for tile_id in range(self.TOTAL_TILES):
             row = tile_id // self.TILES_PER_ROW
@@ -417,6 +471,20 @@ class TileEditor:
             if tile_id == self.clipboard_source_id and self.clipboard_tile is not None:
                 mark_rect = pygame.Rect(x, y, self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE)
                 pygame.draw.rect(surface, (255, 200, 0), mark_rect.inflate(2, 2), 1)
+
+            # Right-drag feedback: source = orange, destination = yellow
+            if self._right_drag_mode == 'picker_remap':
+                hi_rect = pygame.Rect(x, y, self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE)
+                if tile_id == self._remap_src:
+                    pygame.draw.rect(surface, (255, 140, 0), hi_rect.inflate(4, 4), 2)
+                elif tile_id == self._remap_dst:
+                    pygame.draw.rect(surface, (255, 255, 0), hi_rect.inflate(4, 4), 2)
+            elif self._right_drag_mode == 'picker_block_move':
+                hi_rect = pygame.Rect(x, y, self.PICKER_SWATCH_SIZE, self.PICKER_SWATCH_SIZE)
+                if tile_id in _rdrag_src_ids:
+                    pygame.draw.rect(surface, (255, 140, 0), hi_rect.inflate(4, 4), 2)
+                if tile_id in _rdrag_dst_ids:
+                    pygame.draw.rect(surface, (255, 255, 0), hi_rect.inflate(4, 4), 2)
 
     def _render_canvas(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         if self.multi_w > 1 or self.multi_h > 1:
@@ -472,6 +540,26 @@ class TileEditor:
             # Border around main canvas to distinguish from preview
             if self.tiling_preview:
                 pygame.draw.rect(surface, (200, 200, 0), canvas_rect, 1)
+
+            # Symmetry guide lines
+            if self.sym_v:
+                cx = draw_x + (self.canvas.width * zoom) // 2
+                pygame.draw.line(surface, (255, 80, 80), (cx, draw_y), (cx, draw_y + self.canvas.height * zoom), 1)
+            if self.sym_h:
+                cy = draw_y + (self.canvas.height * zoom) // 2
+                pygame.draw.line(surface, (80, 80, 255), (draw_x, cy), (draw_x + self.canvas.width * zoom, cy), 1)
+
+            # Brush/eraser cursor: white rectangle showing tool footprint
+            if self.current_tool in (self.TOOL_PENCIL, self.TOOL_ERASER):
+                mx_cur, my_cur = pygame.mouse.get_pos()
+                px, py = self.canvas.screen_to_pixel(mx_cur, my_cur, draw_x, draw_y)
+                if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                    r = self.tool_size // 2
+                    bx = draw_x + (px - r) * zoom
+                    by = draw_y + (py - r) * zoom
+                    bw = max(zoom, self.tool_size * zoom)
+                    bh = max(zoom, self.tool_size * zoom)
+                    pygame.draw.rect(surface, (255, 255, 255), pygame.Rect(bx, by, bw, bh), 1)
 
             # Text tool preview: render text at mouse position
             if self._text_active and self._text_input:
@@ -593,6 +681,7 @@ class TileEditor:
                 t = self.font_label.render(label, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=rect.center))
 
+
     def _render_tools(self, surface: pygame.Surface) -> None:
         """Render tools grid and size selector below the color palette"""
         pal_x = self._mini_pal_x
@@ -637,8 +726,44 @@ class TileEditor:
             t = self.font_label.render(name, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=rect.center))
 
+        # Shift buttons
+        shift_y = start_y + 4 * (btn_h + gap_y) + 8
+        shift_lbl = self.font_label.render("Shift:", True, self.COLOR_TEXT)
+        surface.blit(shift_lbl, (pal_x, shift_y + 3))
+        sbw = 30
+        sx0 = pal_x + 44
+        self.btn_shift_left = pygame.Rect(sx0, shift_y, sbw, btn_h)
+        self.btn_shift_up = pygame.Rect(sx0 + sbw + 2, shift_y, sbw, btn_h)
+        self.btn_shift_down = pygame.Rect(sx0 + (sbw + 2) * 2, shift_y, sbw, btn_h)
+        self.btn_shift_right = pygame.Rect(sx0 + (sbw + 2) * 3, shift_y, sbw, btn_h)
+        for btn, lbl in [
+            (self.btn_shift_left, "<"), (self.btn_shift_up, "^"),
+            (self.btn_shift_down, "v"), (self.btn_shift_right, ">"),
+        ]:
+            pygame.draw.rect(surface, (70, 70, 90), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(lbl, True, (220, 220, 220))
+            surface.blit(t, t.get_rect(center=btn.center))
+
+        # Symmetry toggles
+        sym_y = shift_y + btn_h + gap_y
+        sym_lbl = self.font_label.render("Sim:", True, self.COLOR_TEXT)
+        surface.blit(sym_lbl, (pal_x, sym_y + 3))
+        symw = 52
+        self.btn_sym_v = pygame.Rect(pal_x + 40, sym_y, symw, btn_h)
+        self.btn_sym_h = pygame.Rect(pal_x + 40 + symw + 4, sym_y, symw, btn_h)
+        for btn, lbl, active in [
+            (self.btn_sym_v, "Sim-V", self.sym_v),
+            (self.btn_sym_h, "Sim-H", self.sym_h),
+        ]:
+            bg = (100, 150, 255) if active else (70, 70, 90)
+            pygame.draw.rect(surface, bg, btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(lbl, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+
         # Size selector (unified brush/line/border size)
-        size_y = start_y + 4 * (btn_h + gap_y) + 8
+        size_y = sym_y + btn_h + gap_y + 4
         size_label = self.font_label.render("Dim:", True, self.COLOR_TEXT)
         surface.blit(size_label, (pal_x, size_y + 3))
 
@@ -715,12 +840,20 @@ class TileEditor:
     # ── Drawing helpers ────────────────────────────────────────
 
     def _stamp_brush(self, px: int, py: int, color: int) -> None:
-        """Draw a square brush stamp of tool_size at (px, py)"""
-        if self.tool_size <= 1:
-            self.canvas.set_pixel(px, py, color)
-        else:
-            r = self.tool_size // 2
-            self.canvas.fill_rect(px - r, py - r, self.tool_size, self.tool_size, color)
+        """Draw a square brush stamp of tool_size at (px, py), honoring symmetry modes"""
+        cw = self.canvas.width
+        ch = self.canvas.height
+        positions = [(px, py)]
+        if self.sym_v:
+            positions = positions + [(cw - 1 - x, y) for x, y in positions]
+        if self.sym_h:
+            positions = positions + [(x, ch - 1 - y) for x, y in positions]
+        for bx, by in positions:
+            if self.tool_size <= 1:
+                self.canvas.set_pixel(bx, by, color)
+            else:
+                r = self.tool_size // 2
+                self.canvas.fill_rect(bx - r, by - r, self.tool_size, self.tool_size, color)
 
     def _draw_thick_line(self, x1: int, y1: int, x2: int, y2: int, color: int, thickness: int) -> None:
         """Draw a line with given thickness using Bresenham + stamp"""
@@ -877,6 +1010,28 @@ class TileEditor:
             self._text_font_idx = (self._text_font_idx + 1) % len(self._TEXT_FONTS)
             return True
 
+        # Shift buttons
+        if self.btn_shift_left and self.btn_shift_left.collidepoint(mx, my):
+            self.shift_canvas(-1, 0)
+            return True
+        if self.btn_shift_right and self.btn_shift_right.collidepoint(mx, my):
+            self.shift_canvas(1, 0)
+            return True
+        if self.btn_shift_up and self.btn_shift_up.collidepoint(mx, my):
+            self.shift_canvas(0, -1)
+            return True
+        if self.btn_shift_down and self.btn_shift_down.collidepoint(mx, my):
+            self.shift_canvas(0, 1)
+            return True
+
+        # Symmetry toggle buttons
+        if self.btn_sym_v and self.btn_sym_v.collidepoint(mx, my):
+            self.sym_v = not self.sym_v
+            return True
+        if self.btn_sym_h and self.btn_sym_h.collidepoint(mx, my):
+            self.sym_h = not self.sym_h
+            return True
+
         # Tile operation buttons (below picker)
         tile_ops = [
             self.copy_tile,
@@ -913,7 +1068,15 @@ class TileEditor:
         if self.current_tool == self.TOOL_PENCIL:
             self._stamp_brush(pixel_x, pixel_y, self.current_color)
         elif self.current_tool == self.TOOL_FILL:
-            self.canvas.fill(pixel_x, pixel_y, self.current_color)
+            cw = self.canvas.width
+            ch = self.canvas.height
+            fill_positions = [(pixel_x, pixel_y)]
+            if self.sym_v:
+                fill_positions = fill_positions + [(cw - 1 - x, y) for x, y in fill_positions]
+            if self.sym_h:
+                fill_positions = fill_positions + [(x, ch - 1 - y) for x, y in fill_positions]
+            for fx, fy in fill_positions:
+                self.canvas.fill(fx, fy, self.current_color)
         elif self.current_tool == self.TOOL_EYEDROPPER:
             color = self.canvas.get_pixel(pixel_x, pixel_y)
             if color >= 0:
@@ -972,6 +1135,121 @@ class TileEditor:
         self._drag_mode = 'none'
 
     # ── Other ──────────────────────────────────────────────────
+
+    # ── Right-click picker drag (tile reorder) ─────────────────
+
+    def handle_right_click(self, mouse_x: int, mouse_y: int) -> None:
+        """Start tile-reorder drag from picker (right mouse button)."""
+        tile_id = self._picker_tile_at(mouse_x, mouse_y)
+        if tile_id < 0:
+            return
+        if self.multi_w > 1 or self.multi_h > 1:
+            sel_ids = self._get_block_ids_at(self.selected_tile_id)
+            if tile_id in sel_ids:
+                # Block move mode: drag the whole multi-tile selection
+                sel_top_row = self.selected_tile_id // 16
+                sel_top_col = self.selected_tile_id % 16
+                click_row = tile_id // 16
+                click_col = tile_id % 16
+                self._block_drag_offset_row = click_row - sel_top_row
+                self._block_drag_offset_col = click_col - sel_top_col
+                self._right_drag_mode = 'picker_block_move'
+                self._remap_src = self.selected_tile_id
+                self._remap_dst = self.selected_tile_id
+                return
+        # Single tile remap
+        self._right_drag_mode = 'picker_remap'
+        self._remap_src = tile_id
+        self._remap_dst = tile_id
+
+    def handle_right_drag(self, mouse_x: int, mouse_y: int) -> None:
+        """Update remap destination during right-drag."""
+        if self._right_drag_mode == 'picker_remap':
+            tile_id = self._picker_tile_at(mouse_x, mouse_y)
+            if tile_id >= 0:
+                self._remap_dst = tile_id
+        elif self._right_drag_mode == 'picker_block_move':
+            tile_id = self._picker_tile_at(mouse_x, mouse_y)
+            if tile_id >= 0:
+                hover_row = tile_id // 16
+                hover_col = tile_id % 16
+                new_top_row = hover_row - self._block_drag_offset_row
+                new_top_col = hover_col - self._block_drag_offset_col
+                # Clamp so block stays within 16×16 picker
+                new_top_row = max(0, min(16 - self.multi_h, new_top_row))
+                new_top_col = max(0, min(16 - self.multi_w, new_top_col))
+                self._remap_dst = new_top_row * 16 + new_top_col
+
+    def handle_right_drag_end(self) -> None:
+        """Commit tile swap on right mouse button release."""
+        if self._right_drag_mode == 'picker_remap' and self._remap_src >= 0:
+            src = self._remap_src
+            dst = self._remap_dst
+            if src != dst:
+                tile_a = RawTilesetFormat.get_tile(self.tileset_data, src)
+                tile_b = RawTilesetFormat.get_tile(self.tileset_data, dst)
+                if tile_a is not None and tile_b is not None:
+                    RawTilesetFormat.set_tile(self.tileset_data, dst, tile_a.copy())
+                    RawTilesetFormat.set_tile(self.tileset_data, src, tile_b.copy())
+                    self._invalidate_tile_cache(src)
+                    self._invalidate_tile_cache(dst)
+                    if self.selected_tile_id == src:
+                        self.selected_tile_id = dst
+                    elif self.selected_tile_id == dst:
+                        self.selected_tile_id = src
+                    self.select_tile(self.selected_tile_id)
+                    self.dirty = True
+                    if self.on_tile_remap:
+                        self.on_tile_remap([(src, dst), (dst, src)])
+                    print(f"✓ Tile #{src} ↔ #{dst} (drag)")
+
+        elif self._right_drag_mode == 'picker_block_move':
+            src_top = self._remap_src
+            dst_top = self._remap_dst
+            if src_top != dst_top:
+                src_row = src_top // 16
+                src_col = src_top % 16
+                dst_row = dst_top // 16
+                dst_col = dst_top % 16
+                # Read all tiles atomically before writing
+                src_tiles: dict = {}
+                dst_tiles: dict = {}
+                for r in range(self.multi_h):
+                    for c in range(self.multi_w):
+                        si = (src_row + r) * 16 + (src_col + c)
+                        di = (dst_row + r) * 16 + (dst_col + c)
+                        if 0 <= si < 256 and 0 <= di < 256:
+                            src_tiles[(r, c)] = RawTilesetFormat.get_tile(self.tileset_data, si)
+                            dst_tiles[(r, c)] = RawTilesetFormat.get_tile(self.tileset_data, di)
+                # Swap tiles and collect remap pairs
+                pairs: list = []
+                for r in range(self.multi_h):
+                    for c in range(self.multi_w):
+                        si = (src_row + r) * 16 + (src_col + c)
+                        di = (dst_row + r) * 16 + (dst_col + c)
+                        if 0 <= si < 256 and 0 <= di < 256:
+                            ts = src_tiles.get((r, c))
+                            td = dst_tiles.get((r, c))
+                            if ts is not None:
+                                RawTilesetFormat.set_tile(self.tileset_data, di, ts.copy())
+                            if td is not None:
+                                RawTilesetFormat.set_tile(self.tileset_data, si, td.copy())
+                            self._invalidate_tile_cache(si)
+                            self._invalidate_tile_cache(di)
+                            if si != di:
+                                pairs.append((si, di))
+                                pairs.append((di, si))
+                # Move selection to new position
+                self.selected_tile_id = dst_top
+                self.select_tile(dst_top)
+                self.dirty = True
+                if self.on_tile_remap and pairs:
+                    self.on_tile_remap(pairs)
+                print(f"✓ Blocco {self.multi_w}x{self.multi_h} #{src_top} → #{dst_top} (drag)")
+
+        self._right_drag_mode = 'none'
+        self._remap_src = -1
+        self._remap_dst = -1
 
     def increment_color(self, delta: int) -> None:
         self.current_color = (self.current_color + delta) % 256

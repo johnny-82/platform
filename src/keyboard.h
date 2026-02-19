@@ -4,6 +4,8 @@
 /* Keyboard scancode definitions */
 #define KEY_ESC   0x01
 #define KEY_1     0x02
+#define KEY_CTRL  0x1D  /* Left Control — fire weapon */
+#define KEY_ALT   0x38  /* Left Alt — use item / interact */
 #define KEY_ENTER 0x1C
 #define KEY_SPACE 0x39
 #define KEY_UP    0x48

@@ -10,6 +10,7 @@
 #include "sprite.h"
 #include "font.h"
 #include "entity.h"
+#include "bullet.h"
 
 /* Physics constants */
 #define GRAVITY 2            /* Downward acceleration (px/frame^2) */
@@ -362,9 +363,26 @@ void update_player_physics(Entity *p, int player_speed) {
     } else {
         /* Jumping up: check ceiling (SOLID only) */
         if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+            /* Identify top tile row before snapping */
+            int head_ty  = p->y / tile_size;
+            int left_tx  = p->x / tile_size;
+            int right_tx = (p->x + p->w - 1) / tile_size;
+            int btx;
+
             /* Push down to bottom of ceiling tile */
             p->y = ((p->y / tile_size) + 1) * tile_size;
             p->vy = 0;
+
+            /* Break any BREAKABLE tiles along the player's top edge */
+            for (btx = left_tx; btx <= right_tx; btx++) {
+                if (btx >= 0 && btx < tilemap->header.width &&
+                    head_ty >= 0 && head_ty < tilemap->header.height) {
+                    int bidx = head_ty * tilemap->header.width + btx;
+                    if (tilemap->layers[0].attributes[bidx] & TILE_BREAKABLE) {
+                        break_tile_at(tilemap, 0, btx, head_ty);
+                    }
+                }
+            }
         }
     }
 
@@ -405,8 +423,19 @@ void demo_with_background(void) {
     int i, palette_loaded = 0;
     int world_w, world_h;
 
+    /* Player weapon state */
+    int player_ammo     = 30;   /* starting ammo */
+    int shoot_cooldown  = 0;    /* frames until next shot allowed */
+    int anim_ticked     = 0;    /* 1 on frames when animation advances */
+
+    /* Bullet position tracking for ghost erasure */
+    int old_bul_sx[MAX_BULLETS];
+    int old_bul_sy[MAX_BULLETS];
+    int old_bul_act[MAX_BULLETS];
+
     /* Try loading custom palette */
     memset(palette, 0, 768);
+    memset(old_bul_act, 0, sizeof(old_bul_act));
     fp = fopen("ASSETS\\BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("ASSETS/BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("assets/bg_pal.raw", "rb");
@@ -421,6 +450,30 @@ void demo_with_background(void) {
     /* Load tilemap */
     if (tilemap == NULL) {
         tilemap = load_tilemap("level01.map", "assets/tileset.raw");
+    }
+
+    /* Auto-configure break_result for BREAKABLE tiles:
+       Use FG tile if present, otherwise BG tile.  This avoids
+       accidentally configuring sky/background tiles as breakable. */
+    if (tilemap != NULL) {
+        int j, nlayers;
+        int map_size = tilemap->header.width * tilemap->header.height;
+        nlayers = tilemap->header.layer_count;
+        if (nlayers > 2) nlayers = 2;
+        for (j = 0; j < map_size; j++) {
+            if (tilemap->layers[0].attributes[j] & TILE_BREAKABLE) {
+                unsigned char tid = 0;
+                /* Prefer FG tile; fall back to BG */
+                if (nlayers >= 2)
+                    tid = tilemap->layers[1].tile_ids[j];
+                if (tid == 0)
+                    tid = tilemap->layers[0].tile_ids[j];
+                if (tid != 0 && tilemap->break_result[tid] == 0) {
+                    if (tid + BREAK_TILE_OFFSET <= 255)
+                        tilemap->break_result[tid] = tid + BREAK_TILE_OFFSET;
+                }
+            }
+        }
     }
 
     /* Apply palette */
@@ -442,8 +495,9 @@ void demo_with_background(void) {
         player_spr = load_sprite("assets/player.spr");
     }
 
-    /* Initialize entity system */
+    /* Initialize entity and bullet systems */
     init_entities();
+    init_bullets();
 
     /* Spawn entities from map objects (v2) */
     player = NULL;
@@ -507,8 +561,51 @@ void demo_with_background(void) {
         last_player_x = player->x;
         last_player_y = player->y;
 
+        /* Update tile animation */
+        anim_ticked = 0;
+        if (tilemap != NULL) {
+            update_tilemap_animation(tilemap);
+            /* anim_counter resets to 0 the frame the animation advances */
+            anim_ticked = (tilemap->anim_counter == 0);
+            /* A tile was broken: force full background rebuild */
+            if (tilemap->modified) {
+                tilemap->modified = 0;
+                clean_bg_valid = 0;
+                bg_rebuild = 1;
+            }
+        }
+
         /* Update physics */
         update_player_physics(player, player_speed);
+
+        /* ── Shooting ─────────────────────────────────────────────────── */
+        if (shoot_cooldown > 0) shoot_cooldown--;
+
+        if (player_ammo > 0 && shoot_cooldown == 0 &&
+            is_key_pressed(KEY_CTRL)) {
+
+            /* Bullet origin: center of player horizontally,
+               slightly above center vertically (gun height) */
+            int bx = player->x + player->w / 2;
+            int by = player->y + player->h / 3;
+            int vx = 0, vy = 0;
+
+            /* UP held → shoot upward; otherwise shoot in facing direction */
+            if (is_key_pressed(KEY_UP)) {
+                vy = -BULLET_SPEED_V;
+            } else {
+                vx = (player->facing == 0) ? BULLET_SPEED : -BULLET_SPEED;
+            }
+
+            if (spawn_bullet(bx, by, vx, vy, BULLET_OWNER_PLAYER,
+                             BULLET_DAMAGE) != NULL) {
+                player_ammo--;
+                shoot_cooldown = SHOOT_COOLDOWN;
+            }
+        }
+
+        /* Update bullet positions and collisions */
+        update_bullets(tilemap);
 
         /* Update animation for all entities */
         for (i = 0; i < MAX_ENTITIES; i++) {
@@ -656,6 +753,32 @@ void demo_with_background(void) {
                     }
                 }
 
+                /* Erase old bullet ghosts (shifted by scroll delta).
+                   Must clear to SKY_COLOR first because draw_tilemap_strip
+                   skips tile_id==0 areas, leaving ghost pixels on empty sky. */
+                for (i = 0; i < MAX_BULLETS; i++) {
+                    if (old_bul_act[i] && tilemap != NULL) {
+                        int gx = old_bul_sx[i] - dx - 3;
+                        int gy = old_bul_sy[i] - dy - 3;
+                        int gw = 7, gh = 7;
+                        int row, cx1, cx2;
+                        /* Clear rect to sky */
+                        for (row = gy; row < gy + gh; row++) {
+                            if (row < 0 || row >= 200) continue;
+                            cx1 = (gx < 0) ? 0 : gx;
+                            cx2 = (gx + gw > 320) ? 320 : gx + gw;
+                            if (cx1 < cx2)
+                                memset(&buffer[row * 320 + cx1], SKY_COLOR, cx2 - cx1);
+                        }
+                        /* Redraw tiles over cleared area */
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y, gx, gy, gw, gh);
+                        if (tilemap->header.layer_count >= 2)
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y, gx, gy, gw, gh);
+                    }
+                }
+
                 /* Restore FPS area after shift */
                 {
                     int fy;
@@ -684,6 +807,9 @@ void demo_with_background(void) {
             /* Draw all entities (sprites) */
             draw_entities(buffer, camera_x, camera_y);
 
+            /* Draw bullets (over sprites, under FG layer) */
+            draw_bullets(buffer, camera_x, camera_y);
+
             /* FG layer over entities (secret passages) */
             if (tilemap != NULL && tilemap->header.layer_count >= 2) {
                 draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
@@ -704,6 +830,11 @@ void demo_with_background(void) {
             /* Camera static: dirty rect optimization */
             sprite_under_valid = 0;  /* Invalidate on mode transition */
 
+            /* NOTE: we do NOT invalidate clean_bg on anim_ticked here.
+               A full rebuild (memset+draw_all_tiles+memcpy+flip_buffer) exceeds
+               the 55ms BIOS tick and causes a visible stutter.  Animated tiles
+               won't cycle while the camera is static — acceptable trade-off. */
+
             /* Rebuild clean_bg once when transitioning from scrolling to static */
             if (!clean_bg_valid) {
                 memset(clean_bg, SKY_COLOR, 64000u);
@@ -716,8 +847,9 @@ void demo_with_background(void) {
                 memcpy(buffer, clean_bg, 64000u);
                 clean_bg_valid = 1;
 
-                /* Draw entities + FG overlay for transition frame */
+                /* Draw entities + bullets + FG overlay for transition frame */
                 draw_entities(buffer, camera_x, camera_y);
+                draw_bullets(buffer, camera_x, camera_y);
                 if (tilemap != NULL && tilemap->header.layer_count >= 2) {
                     draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
                 }
@@ -732,8 +864,19 @@ void demo_with_background(void) {
                 /* 2. Erase old FPS counter area */
                 restore_rect(buffer, clean_bg, 288, 4, 32, 10);
 
+                /* 2b. Erase old bullet positions from clean_bg */
+                for (i = 0; i < MAX_BULLETS; i++) {
+                    if (old_bul_act[i]) {
+                        restore_rect(buffer, clean_bg,
+                                     old_bul_sx[i] - 2, old_bul_sy[i] - 2, 5, 5);
+                    }
+                }
+
                 /* 3. Draw all entities */
                 draw_entities(buffer, camera_x, camera_y);
+
+                /* Draw bullets */
+                draw_bullets(buffer, camera_x, camera_y);
 
                 /* 4. Draw FG over entities */
                 if (tilemap != NULL && tilemap->header.layer_count >= 2) {
@@ -755,12 +898,33 @@ void demo_with_background(void) {
 
                 /* 7. Partial flip: FPS area */
                 flip_buffer_dirty(288, 4, 320, 14);
+
+                /* 8. Partial flip: bullet dirty rects */
+                for (i = 0; i < MAX_BULLETS; i++) {
+                    if (old_bul_act[i]) {
+                        flip_buffer_dirty(old_bul_sx[i] - 3, old_bul_sy[i] - 3,
+                                          old_bul_sx[i] + 4, old_bul_sy[i] + 4);
+                    }
+                    if (bullets[i].active) {
+                        flip_buffer_dirty(bullets[i].x - camera_x - 3,
+                                          bullets[i].y - camera_y - 3,
+                                          bullets[i].x - camera_x + 4,
+                                          bullets[i].y - camera_y + 4);
+                    }
+                }
             }
         }
 
         /* Save sprite screen position for next frame */
         old_screen_x = screen_x;
         old_screen_y = screen_y;
+
+        /* Save bullet screen positions for next frame's ghost erasure */
+        for (i = 0; i < MAX_BULLETS; i++) {
+            old_bul_act[i] = bullets[i].active;
+            old_bul_sx[i] = bullets[i].x - camera_x;
+            old_bul_sy[i] = bullets[i].y - camera_y;
+        }
 
         /* Update FPS counter (every ~1 second = 18 BIOS ticks) */
         fps_frame_count++;

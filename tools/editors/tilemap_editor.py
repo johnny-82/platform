@@ -203,6 +203,14 @@ class TilemapEditor:
         self.paste_mode = False
         self.clipboard = None  # {width, height, bg, fg, attrs}
 
+        # Selection move mode (right-click drag or Ctrl+drag)
+        self._sel_moving = False
+        self._sel_move_button = 0        # 1 = Ctrl+left, 3 = right
+        self._sel_move_offset = (0, 0)   # click offset inside selection rect
+        self._sel_move_current_pos = (0, 0)  # current top-left of moving selection
+        self._sel_move_original_rect = None
+        self._sel_move_clipboard = None
+
     def _invalidate_tile_cache(self):
         """Clear all cached tile surfaces"""
         self._tile_cache.clear()
@@ -362,6 +370,86 @@ class TilemapEditor:
                         if 'attrs' in self.clipboard:
                             self.attributes[ty, tx] = self.clipboard['attrs'][dy, dx]
         self.dirty = True
+
+    # ── Selection move (right-drag / Ctrl+drag) ──────────────
+
+    def _start_sel_move(self, mouse_x: int, mouse_y: int, button: int = 3) -> bool:
+        """Enter selection-move mode. Returns True if started successfully."""
+        if self.selection_rect is None or self._sel_moving:
+            return False
+        map_pos = self._map_coords_at(mouse_x, mouse_y)
+        if map_pos[0] < 0:
+            return False
+        sx, sy, sw, sh = self.selection_rect
+        if not (sx <= map_pos[0] < sx + sw and sy <= map_pos[1] < sy + sh):
+            return False
+        self.copy_selection()
+        self._sel_moving = True
+        self._sel_move_button = button
+        self._sel_move_original_rect = self.selection_rect
+        self._sel_move_clipboard = self.clipboard
+        # Offset: where inside the rect the user clicked
+        self._sel_move_offset = (map_pos[0] - sx, map_pos[1] - sy)
+        self._sel_move_current_pos = (sx, sy)
+        return True
+
+    def _commit_sel_move(self) -> None:
+        """Commit the selection move: cut original area, paste at new position."""
+        if not self._sel_moving:
+            return
+        self._sel_moving = False
+        ox, oy, ow, oh = self._sel_move_original_rect
+        new_x, new_y = self._sel_move_current_pos
+        clip = self._sel_move_clipboard
+        self._sel_move_original_rect = None
+        self._sel_move_clipboard = None
+        if (new_x == ox and new_y == oy) or clip is None:
+            return
+        self.push_undo()
+        # Clear original area
+        ch = min(oh, self.map_height - oy)
+        cw = min(ow, self.map_width - ox)
+        if ch > 0 and cw > 0:
+            if self.active_layer == self.LAYER_FG:
+                self.fg_tile_ids[oy:oy+ch, ox:ox+cw] = 0
+            else:
+                self.tile_ids[oy:oy+ch, ox:ox+cw] = 0
+                self.attributes[oy:oy+ch, ox:ox+cw] = 0
+        # Paste at new position
+        for dy in range(clip['height']):
+            for dx in range(clip['width']):
+                tx, ty = new_x + dx, new_y + dy
+                if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
+                    if self.active_layer == self.LAYER_FG:
+                        self.fg_tile_ids[ty, tx] = clip['tiles'][dy, dx]
+                    else:
+                        self.tile_ids[ty, tx] = clip['tiles'][dy, dx]
+                        if 'attrs' in clip:
+                            self.attributes[ty, tx] = clip['attrs'][dy, dx]
+        self.selection_rect = (new_x, new_y, ow, oh)
+        self.dirty = True
+
+    def handle_right_click(self, mouse_x: int, mouse_y: int) -> None:
+        """Handle right mouse button: start selection move if clicking on selection."""
+        self._start_sel_move(mouse_x, mouse_y, button=3)
+
+    def handle_right_drag(self, mouse_x: int, mouse_y: int) -> None:
+        """Update selection move target position during drag."""
+        if not self._sel_moving:
+            return
+        map_pos = self._map_coords_at(mouse_x, mouse_y)
+        if map_pos[0] < 0:
+            return
+        ox, oy, ow, oh = self._sel_move_original_rect
+        off_x, off_y = self._sel_move_offset
+        new_x = max(0, min(self.map_width - ow, map_pos[0] - off_x))
+        new_y = max(0, min(self.map_height - oh, map_pos[1] - off_y))
+        self._sel_move_current_pos = (new_x, new_y)
+
+    def handle_right_drag_end(self) -> None:
+        """Commit selection move on right mouse button release."""
+        if self._sel_moving and self._sel_move_button == 3:
+            self._commit_sel_move()
 
     # ── Picker multi-tile helpers ─────────────────────────────
 
@@ -547,6 +635,20 @@ class TilemapEditor:
         self.camera_y = 0.0
         self.resize_w_text = str(width)
         self.resize_h_text = str(height)
+        self.dirty = True
+
+    def remap_tiles(self, pairs: list) -> None:
+        """Atomically remap tile indices in the map (BG + FG layers).
+        pairs = [(old_idx, new_idx), ...] — applied simultaneously to avoid conflicts."""
+        if not pairs:
+            return
+        new_bg = self.tile_ids.copy()
+        new_fg = self.fg_tile_ids.copy()
+        for old_idx, new_idx in pairs:
+            new_bg[self.tile_ids == old_idx] = new_idx
+            new_fg[self.fg_tile_ids == old_idx] = new_idx
+        self.tile_ids = new_bg
+        self.fg_tile_ids = new_fg
         self.dirty = True
 
     def shift_map(self, dx: int, dy: int) -> None:
@@ -931,7 +1033,19 @@ class TilemapEditor:
 
         # Selection rectangle overlay
         sel_rect_to_draw = None
-        if self.selecting:
+        if self._sel_moving and self._sel_move_original_rect is not None:
+            # Show original area dimmed while dragging
+            ox, oy, ow, oh = self._sel_move_original_rect
+            orig_sx = self.MAP_VIEW_X + int((ox - self.camera_x) * zoomed_tile)
+            orig_sy = self.MAP_VIEW_Y + int((oy - self.camera_y) * zoomed_tile)
+            orig_sw = int(ow * zoomed_tile)
+            orig_sh = int(oh * zoomed_tile)
+            if orig_sw > 0 and orig_sh > 0:
+                dim = pygame.Surface((orig_sw, orig_sh), pygame.SRCALPHA)
+                dim.fill((0, 0, 0, 120))
+                surface.blit(dim, (orig_sx, orig_sy))
+            sel_rect_to_draw = (*self._sel_move_current_pos, ow, oh)
+        elif self.selecting:
             # Live drag selection
             x1 = min(self.selection_start[0], self.selection_end[0])
             y1 = min(self.selection_start[1], self.selection_end[1])
@@ -1049,10 +1163,10 @@ class TilemapEditor:
         self.btn_shift_down = pygame.Rect(sx + (sbtn + 2) * 2, ctrl_y, sbtn, sbtn)
         self.btn_shift_right = pygame.Rect(sx + (sbtn + 2) * 3, ctrl_y, sbtn, sbtn)
         for btn, arrow in [
-            (self.btn_shift_left, "\u2190"),
-            (self.btn_shift_up, "\u2191"),
-            (self.btn_shift_down, "\u2193"),
-            (self.btn_shift_right, "\u2192"),
+            (self.btn_shift_left, "<"),
+            (self.btn_shift_up, "^"),
+            (self.btn_shift_down, "v"),
+            (self.btn_shift_right, ">"),
         ]:
             pygame.draw.rect(surface, (70, 70, 90), btn)
             pygame.draw.rect(surface, (120, 120, 120), btn, 1)
@@ -1186,6 +1300,11 @@ class TilemapEditor:
         mx, my = self._map_coords_at(mouse_x, mouse_y)
         if mx < 0:
             return
+
+        # Ctrl+click on active selection: start move mode (same as right-drag)
+        if pygame.key.get_mods() & pygame.KMOD_CTRL and self.selection_rect is not None:
+            if self._start_sel_move(mouse_x, mouse_y, button=1):
+                return
 
         # Object mode
         if self.object_mode:
@@ -1381,6 +1500,9 @@ class TilemapEditor:
 
     def handle_drag(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse drag (painting, picker selection, or object dragging)"""
+        if self._sel_moving and self._sel_move_button == 1:
+            self.handle_right_drag(mouse_x, mouse_y)
+            return
         if self._picker_dragging:
             tile_id = self._picker_tile_at(mouse_x, mouse_y)
             if tile_id >= 0:
@@ -1397,6 +1519,9 @@ class TilemapEditor:
 
     def handle_drag_end(self) -> None:
         """Finalize picker drag selection, map selection, or object drag"""
+        if self._sel_moving and self._sel_move_button == 1:
+            self._commit_sel_move()
+            return
         if self.dragging_object:
             self.dragging_object = False
         if self._picker_dragging:
