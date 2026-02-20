@@ -107,6 +107,26 @@ class TilemapEditor:
         TILE_FOREGROUND: (200, 0, 200),
     }
 
+    # 15 distinct colors for group IDs 1-15
+    GROUP_COLORS = [
+        (0, 0, 0),         # 0 = unused (no group)
+        (255, 80, 80),     # 1 red
+        (80, 255, 80),     # 2 green
+        (80, 80, 255),     # 3 blue
+        (255, 255, 80),    # 4 yellow
+        (255, 80, 255),    # 5 magenta
+        (80, 255, 255),    # 6 cyan
+        (255, 160, 80),    # 7 orange
+        (160, 80, 255),    # 8 purple
+        (80, 200, 160),    # 9 teal
+        (200, 200, 80),    # 10 lime
+        (255, 120, 160),   # 11 pink
+        (120, 160, 255),   # 12 sky blue
+        (200, 120, 80),    # 13 brown
+        (160, 255, 120),   # 14 light green
+        (200, 160, 255),   # 15 lavender
+    ]
+
     def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
         """Initialize tilemap editor"""
         self.palette = palette
@@ -131,6 +151,7 @@ class TilemapEditor:
         self.tile_ids = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
         self.attributes = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
         self.fg_tile_ids = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
+        self.group_ids = np.zeros((self.map_height, self.map_width), dtype=np.uint8)
 
         # Layer editing
         self.LAYER_BG = 0
@@ -155,6 +176,10 @@ class TilemapEditor:
         self.paint_tiles = True
         self.paint_attributes = False
         self.selected_attribute = self.TILE_SOLID
+
+        # Group painting mode
+        self.paint_groups = False
+        self.selected_group_id = 1  # 1-15
 
         # Hover state for attribute display
         self.hover_attribute = 0
@@ -193,6 +218,11 @@ class TilemapEditor:
         self.dragging_object = False
         self.object_drag_offset = (0, 0)
         self.object_place_type = self.ENT_PLAYER  # type to place on click
+
+        # Object field editing (click-to-edit for subtype, param1, param2)
+        self.obj_editing_field = -1  # -1=none, 0=subtype, 1=param1, 2=param2
+        self.obj_field_text = ""
+        self._obj_field_rects = []  # [(pygame.Rect, field_index), ...]
 
         # Selection mode
         self.select_mode = False
@@ -237,6 +267,7 @@ class TilemapEditor:
             self.map_width,
             self.map_height,
             copy.deepcopy(self.objects),
+            self.group_ids.copy(),
         )
         self._undo_stack.append(snapshot)
         if len(self._undo_stack) > self.UNDO_MAX:
@@ -246,11 +277,17 @@ class TilemapEditor:
     def _restore_snapshot(self, snapshot):
         """Restore map state from a snapshot tuple"""
         import copy
-        if len(snapshot) == 6:
+        if len(snapshot) >= 7:
+            tiles, fg, attrs, w, h, objs, grp = snapshot
+            self.objects = copy.deepcopy(objs)
+            self.group_ids = grp.copy()
+        elif len(snapshot) == 6:
             tiles, fg, attrs, w, h, objs = snapshot
             self.objects = copy.deepcopy(objs)
+            self.group_ids = np.zeros((h, w), dtype=np.uint8)
         else:
             tiles, fg, attrs, w, h = snapshot
+            self.group_ids = np.zeros((h, w), dtype=np.uint8)
         self.tile_ids = tiles.copy()
         self.fg_tile_ids = fg.copy()
         self.attributes = attrs.copy()
@@ -263,6 +300,7 @@ class TilemapEditor:
 
     def undo(self) -> bool:
         """Undo last action. Returns True if successful."""
+        import copy
         if not self._undo_stack:
             return False
         current = (
@@ -271,6 +309,8 @@ class TilemapEditor:
             self.attributes.copy(),
             self.map_width,
             self.map_height,
+            copy.deepcopy(self.objects),
+            self.group_ids.copy(),
         )
         self._redo_stack.append(current)
         self._restore_snapshot(self._undo_stack.pop())
@@ -278,6 +318,7 @@ class TilemapEditor:
 
     def redo(self) -> bool:
         """Redo last undone action. Returns True if successful."""
+        import copy
         if not self._redo_stack:
             return False
         current = (
@@ -286,6 +327,8 @@ class TilemapEditor:
             self.attributes.copy(),
             self.map_width,
             self.map_height,
+            copy.deepcopy(self.objects),
+            self.group_ids.copy(),
         )
         self._undo_stack.append(current)
         self._restore_snapshot(self._redo_stack.pop())
@@ -326,6 +369,7 @@ class TilemapEditor:
                 'height': sh,
                 'tiles': self.tile_ids[sy:sy+sh, sx:sx+sw].copy(),
                 'attrs': self.attributes[sy:sy+sh, sx:sx+sw].copy(),
+                'group_ids': self.group_ids[sy:sy+sh, sx:sx+sw].copy(),
             }
         return True
 
@@ -340,6 +384,7 @@ class TilemapEditor:
         else:
             self.tile_ids[sy:sy+sh, sx:sx+sw] = 0
             self.attributes[sy:sy+sh, sx:sx+sw] = 0
+            self.group_ids[sy:sy+sh, sx:sx+sw] = 0
         self.dirty = True
         return True
 
@@ -369,6 +414,8 @@ class TilemapEditor:
                         self.tile_ids[ty, tx] = self.clipboard['tiles'][dy, dx]
                         if 'attrs' in self.clipboard:
                             self.attributes[ty, tx] = self.clipboard['attrs'][dy, dx]
+                        if 'group_ids' in self.clipboard:
+                            self.group_ids[ty, tx] = self.clipboard['group_ids'][dy, dx]
         self.dirty = True
 
     # ── Selection move (right-drag / Ctrl+drag) ──────────────
@@ -415,6 +462,7 @@ class TilemapEditor:
             else:
                 self.tile_ids[oy:oy+ch, ox:ox+cw] = 0
                 self.attributes[oy:oy+ch, ox:ox+cw] = 0
+                self.group_ids[oy:oy+ch, ox:ox+cw] = 0
         # Paste at new position
         for dy in range(clip['height']):
             for dx in range(clip['width']):
@@ -426,6 +474,8 @@ class TilemapEditor:
                         self.tile_ids[ty, tx] = clip['tiles'][dy, dx]
                         if 'attrs' in clip:
                             self.attributes[ty, tx] = clip['attrs'][dy, dx]
+                        if 'group_ids' in clip:
+                            self.group_ids[ty, tx] = clip['group_ids'][dy, dx]
         self.selection_rect = (new_x, new_y, ow, oh)
         self.dirty = True
 
@@ -585,13 +635,14 @@ class TilemapEditor:
         return False
 
     def load_map(self, filepath: str) -> bool:
-        """Load tilemap from file (supports v1 and v2)"""
+        """Load tilemap from file (supports v1, v2, v3)"""
         data = TilemapFormat.load(filepath)
         if data is not None:
             self.map_width = data['width']
             self.map_height = data['height']
             self.tile_ids = data['layers'][0]['tile_ids'].copy()
             self.attributes = data['layers'][0]['attributes'].copy()
+            self.group_ids = data['layers'][0].get('group_ids', np.zeros((self.map_height, self.map_width), dtype=np.uint8)).copy()
             if data['layer_count'] >= 2:
                 self.fg_tile_ids = data['layers'][1]['tile_ids'].copy()
             else:
@@ -609,9 +660,10 @@ class TilemapEditor:
         return False
 
     def save_map(self, filepath: str) -> bool:
-        """Save tilemap to file (v2: 2 layers + objects)"""
+        """Save tilemap to file (v3: 2 layers + group_ids + objects)"""
         layers = [
-            {'tile_ids': self.tile_ids.copy(), 'attributes': self.attributes.copy()},
+            {'tile_ids': self.tile_ids.copy(), 'attributes': self.attributes.copy(),
+             'group_ids': self.group_ids.copy()},
             {'tile_ids': self.fg_tile_ids.copy(),
              'attributes': np.zeros_like(self.fg_tile_ids)},
         ]
@@ -629,6 +681,7 @@ class TilemapEditor:
         self.tile_ids = np.zeros((height, width), dtype=np.uint8)
         self.attributes = np.zeros((height, width), dtype=np.uint8)
         self.fg_tile_ids = np.zeros((height, width), dtype=np.uint8)
+        self.group_ids = np.zeros((height, width), dtype=np.uint8)
         self.objects = []
         self.selected_object = -1
         self.camera_x = 0.0
@@ -660,6 +713,8 @@ class TilemapEditor:
         self.attributes = np.roll(self.attributes, dx, axis=1)
         self.fg_tile_ids = np.roll(self.fg_tile_ids, dy, axis=0)
         self.fg_tile_ids = np.roll(self.fg_tile_ids, dx, axis=1)
+        self.group_ids = np.roll(self.group_ids, dy, axis=0)
+        self.group_ids = np.roll(self.group_ids, dx, axis=1)
         # Also shift object positions
         for obj in self.objects:
             obj['x'] += dx * self.TILE_SIZE
@@ -675,16 +730,19 @@ class TilemapEditor:
         new_tiles = np.zeros((new_height, new_width), dtype=np.uint8)
         new_attrs = np.zeros((new_height, new_width), dtype=np.uint8)
         new_fg = np.zeros((new_height, new_width), dtype=np.uint8)
+        new_grp = np.zeros((new_height, new_width), dtype=np.uint8)
 
         copy_h = min(self.map_height, new_height)
         copy_w = min(self.map_width, new_width)
         new_tiles[:copy_h, :copy_w] = self.tile_ids[:copy_h, :copy_w]
         new_attrs[:copy_h, :copy_w] = self.attributes[:copy_h, :copy_w]
         new_fg[:copy_h, :copy_w] = self.fg_tile_ids[:copy_h, :copy_w]
+        new_grp[:copy_h, :copy_w] = self.group_ids[:copy_h, :copy_w]
 
         self.tile_ids = new_tiles
         self.attributes = new_attrs
         self.fg_tile_ids = new_fg
+        self.group_ids = new_grp
         self.map_width = new_width
         self.map_height = new_height
         self._clamp_camera()
@@ -748,9 +806,11 @@ class TilemapEditor:
         # Draw tile picker (all 256 tiles)
         self._render_tile_picker(surface, palette_colors)
 
-        # Draw attributes panel (below picker) OR object panel (mutually exclusive)
+        # Draw attributes panel (below picker) OR object panel OR group panel
         if self.object_mode:
             self._render_object_panel(surface)
+        elif self.paint_groups:
+            self._render_group_panel(surface)
         else:
             self._render_attributes_panel(surface)
 
@@ -837,6 +897,50 @@ class TilemapEditor:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
                 pygame.draw.rect(surface, sel_color, checkbox_rect.inflate(2, 2), 1)
 
+    def _render_group_panel(self, surface: pygame.Surface) -> None:
+        """Render break group editing panel (replaces attributes panel when in group mode)"""
+        panel_x = self.ATTRS_X
+        panel_y = self.ATTRS_Y - 18
+
+        title = self.font_small.render("Gruppi", True, self.COLOR_TEXT)
+        surface.blit(title, (panel_x, panel_y))
+
+        # Group ID selector buttons (1-15, in 3 rows of 5)
+        self._group_btns = []
+        y = panel_y + 22
+        for gid in range(1, 16):
+            row = (gid - 1) // 5
+            col = (gid - 1) % 5
+            bx = panel_x + col * 50
+            by = y + row * 28
+            btn = pygame.Rect(bx, by, 44, 24)
+            self._group_btns.append((btn, gid))
+
+            color = self.GROUP_COLORS[gid]
+            bg = (40, 40, 60) if gid == self.selected_group_id else (30, 30, 30)
+            pygame.draw.rect(surface, bg, btn)
+            pygame.draw.rect(surface, color, btn, 2 if gid == self.selected_group_id else 1)
+            label = self.font_label.render(str(gid), True, color)
+            surface.blit(label, label.get_rect(center=btn.center))
+
+        # "Cancella gruppi" button (clear all group_ids)
+        clear_y = y + 3 * 28 + 8
+        self._btn_clear_groups = pygame.Rect(panel_x, clear_y, 160, 24)
+        pygame.draw.rect(surface, (80, 40, 40), self._btn_clear_groups)
+        pygame.draw.rect(surface, (150, 80, 80), self._btn_clear_groups, 1)
+        t = self.font_label.render("Cancella gruppi", True, (255, 180, 180))
+        surface.blit(t, t.get_rect(center=self._btn_clear_groups.center))
+
+        # Info about hovered cell's group
+        hx, hy = self.hover_map_pos
+        if hx >= 0:
+            gid = int(self.group_ids[hy, hx])
+            if gid > 0:
+                info = self.font_label.render(f"Cella: gruppo {gid}", True, self.GROUP_COLORS[gid])
+            else:
+                info = self.font_label.render("Cella: nessun gruppo", True, (120, 120, 120))
+            surface.blit(info, (panel_x, clear_y + 32))
+
     def _render_object_panel(self, surface: pygame.Surface) -> None:
         """Render object editing panel (replaces attributes panel area when in object mode)"""
         panel_x = self.ATTRS_X
@@ -864,25 +968,53 @@ class TilemapEditor:
             surface.blit(label, (btn.x + 4, btn.y + 3))
             y += 22
 
-        # Selected object properties
+        # Selected object properties with editable fields
         y += 10
+        self._obj_field_rects = []
         if 0 <= self.selected_object < len(self.objects):
             obj = self.objects[self.selected_object]
             ename = self.ENTITY_NAMES.get(obj['type'], f"Type {obj['type']}")
             ecolor = self.ENTITY_COLORS.get(obj['type'], (180, 180, 180))
 
-            info_lines = [
-                f"#{self.selected_object}: {ename}",
-                f"Pos: {obj['x']}, {obj['y']}",
-                f"Sub: {obj['subtype']}  Flags: {obj['flags']}",
-                f"P1: {obj['param1']}  P2: {obj['param2']}  P3: {obj['param3']}",
-                "",
-                "DEL = elimina",
-            ]
-            for line in info_lines:
-                t = self.font_label.render(line, True, ecolor if line.startswith("#") else self.COLOR_TEXT)
-                surface.blit(t, (panel_x, y))
-                y += 14
+            # Header + position (read-only)
+            t = self.font_label.render(f"#{self.selected_object}: {ename}", True, ecolor)
+            surface.blit(t, (panel_x, y)); y += 14
+            t = self.font_label.render(f"Pos: {obj['x']}, {obj['y']}", True, self.COLOR_TEXT)
+            surface.blit(t, (panel_x, y)); y += 16
+
+            # Contextual labels per entity type
+            if obj['type'] == self.ENT_DOOR:
+                field_labels = ["Subtype:", "ID porta:", "Gruppo tile:"]
+            elif obj['type'] == self.ENT_ITEM:
+                field_labels = ["Subtype:", "ID porta\u2192:", "Param2:"]
+            else:
+                field_labels = ["Subtype:", "Param1:", "Param2:"]
+
+            field_keys = ['subtype', 'param1', 'param2']
+            for fi, (flabel, fkey) in enumerate(zip(field_labels, field_keys)):
+                t = self.font_label.render(flabel, True, self.COLOR_TEXT)
+                surface.blit(t, (panel_x, y + 3))
+                frect = pygame.Rect(panel_x + 80, y, 50, 18)
+                self._obj_field_rects.append((frect, fi))
+                # Draw field box
+                fbg = (60, 60, 80) if self.obj_editing_field == fi else (50, 50, 50)
+                pygame.draw.rect(surface, fbg, frect)
+                bc = (100, 150, 255) if self.obj_editing_field == fi else (100, 100, 100)
+                pygame.draw.rect(surface, bc, frect, 1)
+                # Display text
+                if self.obj_editing_field == fi:
+                    ftxt = self.obj_field_text + "|"
+                else:
+                    ftxt = str(obj[fkey])
+                ft = self.font_label.render(ftxt, True, (220, 220, 220))
+                surface.blit(ft, (frect.x + 4, frect.y + 3))
+                y += 22
+
+            y += 4
+            t = self.font_label.render(f"Flags: {obj['flags']}  P3: {obj['param3']}", True, self.COLOR_TEXT)
+            surface.blit(t, (panel_x, y)); y += 14
+            t = self.font_label.render("DEL = elimina", True, self.COLOR_TEXT)
+            surface.blit(t, (panel_x, y))
         else:
             t = self.font_label.render("Click mappa = piazza", True, (150, 150, 150))
             surface.blit(t, (panel_x, y))
@@ -904,6 +1036,8 @@ class TilemapEditor:
             modes.append("Selez")
         if self.object_mode:
             modes.append("Obj")
+        if self.paint_groups:
+            modes.append("Gruppi")
         mode_str = "+".join(modes) if modes else "---"
         layer_str = "FG" if self.active_layer == self.LAYER_FG else "BG"
         title = self.font_small.render(
@@ -956,6 +1090,21 @@ class TilemapEditor:
                     dim = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
                     dim.fill((0, 0, 0, 40))
                     surface.blit(dim, (screen_px, screen_py))
+
+                # Group overlay (when in group mode)
+                if self.paint_groups:
+                    gid = int(self.group_ids[map_y, map_x])
+                    if gid > 0:
+                        grp_color = self.GROUP_COLORS[gid]
+                        grp_surf = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
+                        grp_surf.fill((*grp_color, 90))
+                        pygame.draw.rect(grp_surf, (*grp_color, 200), grp_surf.get_rect(), 1)
+                        surface.blit(grp_surf, (screen_px, screen_py))
+                        # Draw group number
+                        num_text = self.font_label.render(str(gid), True, (255, 255, 255))
+                        nx = screen_px + (zoomed_tile - num_text.get_width()) // 2
+                        ny = screen_py + (zoomed_tile - num_text.get_height()) // 2
+                        surface.blit(num_text, (nx, ny))
 
                 # FG layer (tile 0 = empty, rendered with alpha)
                 if self.show_fg != self.FG_OFF:
@@ -1112,12 +1261,14 @@ class TilemapEditor:
         self.btn_mode_attrs = pygame.Rect(bx + 70, ctrl_y, 65, btn_h)
         self.btn_mode_select = pygame.Rect(bx + 140, ctrl_y, 70, btn_h)
         self.btn_mode_objects = pygame.Rect(bx + 215, ctrl_y, 55, btn_h)
+        self.btn_mode_groups = pygame.Rect(bx + 275, ctrl_y, 70, btn_h)
 
         for btn, label, active in [
-            (self.btn_mode_paint, "Tile", self.paint_tiles and not self.select_mode and not self.object_mode),
-            (self.btn_mode_attrs, "Attr", self.paint_attributes and not self.select_mode and not self.object_mode),
+            (self.btn_mode_paint, "Tile", self.paint_tiles and not self.select_mode and not self.object_mode and not self.paint_groups),
+            (self.btn_mode_attrs, "Attr", self.paint_attributes and not self.select_mode and not self.object_mode and not self.paint_groups),
             (self.btn_mode_select, "Selez", self.select_mode),
             (self.btn_mode_objects, "Obj", self.object_mode),
+            (self.btn_mode_groups, "Gruppi", self.paint_groups),
         ]:
             bg = (100, 150, 255) if active else (60, 60, 60)
             pygame.draw.rect(surface, bg, btn)
@@ -1126,7 +1277,7 @@ class TilemapEditor:
             surface.blit(t, t.get_rect(center=btn.center))
 
         # Layer selector
-        layer_x = self.MAP_VIEW_X + 350
+        layer_x = self.MAP_VIEW_X + 420
         layer_label = self.font_label.render("Layer:", True, self.COLOR_TEXT)
         surface.blit(layer_label, (layer_x, ctrl_y + 6))
 
@@ -1308,6 +1459,8 @@ class TilemapEditor:
 
         # Object mode
         if self.object_mode:
+            # Commit any in-progress field edit
+            self._commit_obj_field()
             # Check if clicking on an existing object
             clicked_obj = self._object_at_screen(mouse_x, mouse_y)
             if clicked_obj >= 0:
@@ -1348,6 +1501,17 @@ class TilemapEditor:
             self.selection_rect = None
             return
 
+        # Group painting mode
+        if self.paint_groups:
+            self.push_undo()
+            # Toggle: if cell already has this group_id, clear it; otherwise set it
+            if self.group_ids[my, mx] == self.selected_group_id:
+                self.group_ids[my, mx] = 0
+            else:
+                self.group_ids[my, mx] = self.selected_group_id
+            self.dirty = True
+            return
+
         # Normal modes: push undo once before modifying
         if self.paint_tiles or self.paint_attributes:
             self.push_undo()
@@ -1358,13 +1522,19 @@ class TilemapEditor:
             self.toggle_attribute(mx, my, self.selected_attribute)
 
     def _handle_map_drag(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle drag on map: step brush by its size, SET attribute (no toggle), or selection"""
+        """Handle drag on map: step brush by its size, SET attribute (no toggle), group paint, or selection"""
         mx, my = self._map_coords_at(mouse_x, mouse_y)
         if mx < 0:
             return
         # Selection drag
         if self.select_mode and self.selecting:
             self.selection_end = (mx, my)
+            return
+        # Group drag painting (set, not toggle)
+        if self.paint_groups:
+            if 0 <= mx < self.map_width and 0 <= my < self.map_height:
+                self.group_ids[my, mx] = self.selected_group_id
+                self.dirty = True
             return
         if self.paint_tiles:
             lx, ly = self._last_brush_pos
@@ -1385,8 +1555,21 @@ class TilemapEditor:
             self.set_attribute(mx, my, self.selected_attribute)
 
     def _handle_attribute_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle attribute panel clicks"""
+        """Handle attribute panel and group panel clicks"""
         if self.object_mode:
+            return
+        # Group panel clicks
+        if self.paint_groups:
+            if hasattr(self, '_group_btns'):
+                for btn, gid in self._group_btns:
+                    if btn.collidepoint(mouse_x, mouse_y):
+                        self.selected_group_id = gid
+                        return
+            if hasattr(self, '_btn_clear_groups') and self._btn_clear_groups.collidepoint(mouse_x, mouse_y):
+                self.push_undo()
+                self.group_ids[:] = 0
+                self.dirty = True
+                return
             return
         for i, (name, attr) in enumerate(self.ATTRIBUTES):
             row = i % 4
@@ -1406,12 +1589,14 @@ class TilemapEditor:
             self.paint_tiles = not self.paint_tiles
             self.select_mode = False
             self.object_mode = False
+            self.paint_groups = False
             self._cancel_selection()
             return
         if hasattr(self, 'btn_mode_attrs') and self.btn_mode_attrs.collidepoint(mouse_x, mouse_y):
             self.paint_attributes = not self.paint_attributes
             self.select_mode = False
             self.object_mode = False
+            self.paint_groups = False
             self._cancel_selection()
             return
         if hasattr(self, 'btn_mode_select') and self.btn_mode_select.collidepoint(mouse_x, mouse_y):
@@ -1420,6 +1605,7 @@ class TilemapEditor:
                 self.paint_tiles = False
                 self.paint_attributes = False
                 self.object_mode = False
+                self.paint_groups = False
             else:
                 self._cancel_selection()
             return
@@ -1429,9 +1615,20 @@ class TilemapEditor:
                 self.paint_tiles = False
                 self.paint_attributes = False
                 self.select_mode = False
+                self.paint_groups = False
                 self._cancel_selection()
             else:
+                self._commit_obj_field()
                 self.selected_object = -1
+            return
+        if hasattr(self, 'btn_mode_groups') and self.btn_mode_groups.collidepoint(mouse_x, mouse_y):
+            self.paint_groups = not self.paint_groups
+            if self.paint_groups:
+                self.paint_tiles = False
+                self.paint_attributes = False
+                self.select_mode = False
+                self.object_mode = False
+                self._cancel_selection()
             return
 
         # Object type selector (in object panel)
@@ -1440,6 +1637,19 @@ class TilemapEditor:
                 if btn.collidepoint(mouse_x, mouse_y):
                     self.object_place_type = etype
                     return
+
+        # Object field editing (click on subtype/param1/param2 fields)
+        if self.object_mode and self._obj_field_rects:
+            for frect, fi in self._obj_field_rects:
+                if frect.collidepoint(mouse_x, mouse_y):
+                    if 0 <= self.selected_object < len(self.objects):
+                        field_keys = ['subtype', 'param1', 'param2']
+                        self.obj_editing_field = fi
+                        self.obj_field_text = str(self.objects[self.selected_object][field_keys[fi]])
+                    return
+            # Clicking outside fields while editing: commit
+            if self.obj_editing_field >= 0:
+                self._commit_obj_field()
 
         # Shift buttons
         if hasattr(self, 'btn_shift_left') and self.btn_shift_left.collidepoint(mouse_x, mouse_y):
@@ -1619,8 +1829,55 @@ class TilemapEditor:
             return
         self._clamp_camera()
 
+    def _commit_obj_field(self):
+        """Commit the currently edited object field value."""
+        if self.obj_editing_field < 0:
+            return
+        if 0 <= self.selected_object < len(self.objects):
+            field_keys = ['subtype', 'param1', 'param2']
+            fkey = field_keys[self.obj_editing_field]
+            try:
+                val = int(self.obj_field_text) if self.obj_field_text else 0
+                # Clamp to signed short range (matches MapObject format)
+                if val < -32768:
+                    val = -32768
+                if val > 32767:
+                    val = 32767
+                self.objects[self.selected_object][fkey] = val
+                self.dirty = True
+            except ValueError:
+                pass
+        self.obj_editing_field = -1
+        self.obj_field_text = ""
+
     def handle_key_event(self, event) -> bool:
         """Handle full key event for text fields. Returns True if consumed."""
+        # Object field editing
+        if self.obj_editing_field >= 0:
+            if event.key == pygame.K_RETURN:
+                self._commit_obj_field()
+                return True
+            elif event.key == pygame.K_ESCAPE:
+                self.obj_editing_field = -1
+                self.obj_field_text = ""
+                return True
+            elif event.key == pygame.K_TAB:
+                self._commit_obj_field()
+                # Cycle to next field (0->1->2->0)
+                self.obj_editing_field = (self.obj_editing_field + 1) % 3
+                if 0 <= self.selected_object < len(self.objects):
+                    field_keys = ['subtype', 'param1', 'param2']
+                    self.obj_field_text = str(self.objects[self.selected_object][field_keys[self.obj_editing_field]])
+                return True
+            elif event.key == pygame.K_BACKSPACE:
+                self.obj_field_text = self.obj_field_text[:-1]
+                return True
+            elif event.unicode and (event.unicode.isdigit() or event.unicode == '-'):
+                if len(self.obj_field_text) < 5:
+                    self.obj_field_text += event.unicode
+                return True
+            return True  # Consume all keys when editing
+
         if self.resize_editing < 0:
             return False
 

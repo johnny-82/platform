@@ -59,7 +59,7 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
         return NULL;
     }
 
-    if (header.version != 1 && header.version != 2) {
+    if (header.version != 1 && header.version != 2 && header.version != 3) {
         printf("[ERROR] Unsupported map version: %d\n", header.version);
         fclose(fp);
         free(map);
@@ -75,7 +75,7 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
     map->anim_counter = 0;
     map->modified     = 0;
     memset(map->break_result, 0, sizeof(map->break_result));
-    memset(map->break_group,  0, sizeof(map->break_group));
+    memset(map->group_hp,     0, sizeof(map->group_hp));
 
     /* Allocate layer data */
     map_size = header.width * header.height;
@@ -100,6 +100,17 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
             return NULL;
         }
 
+        /* Allocate group_ids */
+        map->layers[i].group_ids = (unsigned char *)malloc(map_size);
+        if (map->layers[i].group_ids == NULL) {
+            printf("[ERROR] Could not allocate layer %d group_ids\n", i);
+            free(map->layers[i].attributes);
+            free(map->layers[i].tile_ids);
+            fclose(fp);
+            free(map);
+            return NULL;
+        }
+
         /* Read layer data */
         if (fread(map->layers[i].tile_ids, 1, map_size, fp) != map_size) {
             printf("[ERROR] Could not read layer %d tile IDs\n", i);
@@ -113,6 +124,18 @@ Tilemap* load_tilemap(const char *map_file, const char *tileset_file) {
             fclose(fp);
             free(map);
             return NULL;
+        }
+
+        /* Read group_ids for layer 0 (v3), or zero-fill */
+        if (header.version >= 3 && i == 0) {
+            if (fread(map->layers[i].group_ids, 1, map_size, fp) != map_size) {
+                printf("[ERROR] Could not read layer %d group_ids\n", i);
+                fclose(fp);
+                free(map);
+                return NULL;
+            }
+        } else {
+            memset(map->layers[i].group_ids, 0, map_size);
         }
 
     }
@@ -207,6 +230,9 @@ void free_tilemap(Tilemap *map) {
         if (map->layers[i].attributes != NULL) {
             free(map->layers[i].attributes);
         }
+        if (map->layers[i].group_ids != NULL) {
+            free(map->layers[i].group_ids);
+        }
     }
 
     /* Free tileset chunks */
@@ -239,8 +265,9 @@ static void break_cell(Tilemap *map, int layer, int idx) {
 }
 
 /* Break tile at grid (tx, ty).
-   If the tile belongs to a break_group, all other map cells with the same
-   group ID are broken simultaneously (group scan: O(map_size), very fast). */
+   If the cell has a per-cell group_id > 0, ALL cells with that group_id
+   are broken simultaneously (used when group_hp reaches 0).
+   If group_id == 0, breaks immediately (standalone tile). */
 void break_tile_at(Tilemap *map, int layer, int tx, int ty) {
     int idx, map_size, i;
     unsigned char old_id, gid;
@@ -253,18 +280,24 @@ void break_tile_at(Tilemap *map, int layer, int tx, int ty) {
     old_id = map->layers[layer].tile_ids[idx];
     if (old_id == 0) return;  /* already empty */
 
-    gid = map->break_group[old_id];
+    gid = map->layers[0].group_ids[idx];
 
     /* Break the hit tile */
     break_cell(map, layer, idx);
 
-    /* If part of a group, break all other members on the map */
+    /* If part of a per-cell group, break all cells with the same group_id */
     if (gid > 0) {
         map_size = map->header.width * map->header.height;
         for (i = 0; i < map_size; i++) {
-            unsigned char tid = map->layers[layer].tile_ids[i];
-            if (tid != 0 && map->break_group[tid] == gid && i != idx) {
-                break_cell(map, layer, i);
+            if (i != idx && map->layers[0].group_ids[i] == gid) {
+                /* Break on whichever layer has a tile */
+                if (map->header.layer_count >= 2 &&
+                    map->layers[1].tile_ids[i] != 0)
+                    break_cell(map, 1, i);
+                else if (map->layers[0].tile_ids[i] != 0)
+                    break_cell(map, 0, i);
+                /* Clear the attribute so it's no longer breakable */
+                map->layers[0].attributes[i] = 0;
             }
         }
     }
@@ -278,21 +311,65 @@ void set_break_result(Tilemap *map, int tile_id, unsigned char result_id) {
     map->break_result[tile_id] = result_id;
 }
 
-/* Set up a multi-tile breakable group with a fixed offset.
-   Example: door tiles {72,73,88,89,104,105}, offset=4, group_id=1
-   → tile 72 breaks to 76, tile 73 to 77, ..., all break together. */
+/* Initialize break group HP from per-cell group_ids on layer 0.
+   Counts how many BREAKABLE cells belong to each group → group_hp[gid] = count. */
+void init_break_groups(Tilemap *map) {
+    int i, map_size;
+    if (map == NULL) return;
+    memset(map->group_hp, 0, sizeof(map->group_hp));
+    map_size = map->header.width * map->header.height;
+    for (i = 0; i < map_size; i++) {
+        unsigned char gid = map->layers[0].group_ids[i];
+        if (gid > 0 && (map->layers[0].attributes[i] & TILE_BREAKABLE)) {
+            if (map->group_hp[gid] < 255)
+                map->group_hp[gid]++;
+        }
+    }
+}
+
+/* Set up break_result entries for a set of tile IDs with a fixed offset.
+   Example: door tiles {72,73,88,89}, offset=4
+   → tile 72 breaks to 76, tile 73 to 77, etc. */
 void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
-                       int offset, unsigned char group_id) {
+                       int offset) {
     int i, tid, res;
-    if (map == NULL || tile_ids == NULL || group_id == 0) return;
+    if (map == NULL || tile_ids == NULL) return;
     for (i = 0; i < count; i++) {
         tid = tile_ids[i];
         res = tid + offset;
         if (res < 0)   res = 0;
         if (res > 255) res = 255;
         map->break_result[tid] = (unsigned char)res;
-        map->break_group[tid]  = group_id;
     }
+}
+
+/* Advance tile_id by +1 for all layer-0 cells with matching group_id.
+   Used for door opening animation (one step per call). */
+void advance_door_tiles(Tilemap *map, unsigned char group_id) {
+    int i, map_size;
+    if (map == NULL || group_id == 0) return;
+    map_size = map->header.width * map->header.height;
+    for (i = 0; i < map_size; i++) {
+        if (map->layers[0].group_ids[i] == group_id) {
+            if (map->layers[0].tile_ids[i] < 255)
+                map->layers[0].tile_ids[i]++;
+        }
+    }
+    map->modified = 1;
+}
+
+/* Remove TILE_SOLID from all layer-0 cells with matching group_id.
+   Called when a door finishes opening. */
+void clear_door_solid(Tilemap *map, unsigned char group_id) {
+    int i, map_size;
+    if (map == NULL || group_id == 0) return;
+    map_size = map->header.width * map->header.height;
+    for (i = 0; i < map_size; i++) {
+        if (map->layers[0].group_ids[i] == group_id) {
+            map->layers[0].attributes[i] &= ~TILE_SOLID;
+        }
+    }
+    map->modified = 1;
 }
 
 /* Resolve animated tile: returns the actual tile_id to draw this frame.
@@ -479,6 +556,55 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
             } else {
                 draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
             }
+        }
+    }
+}
+
+/* Redraw only TILE_ANIMATED tiles in the visible area.
+   Much cheaper than a full layer redraw: skips all non-animated tiles. */
+void draw_animated_tiles_only(unsigned char *buf, Tilemap *map, int layer,
+                              int cam_x, int cam_y) {
+    int tile_size = map->tile_size;
+    int width = map->header.width;
+    int height = map->header.height;
+    int start_tx, start_ty, end_tx, end_ty;
+    int tx, ty, tile_idx, tile_id;
+    int screen_x, screen_y;
+    unsigned char *tile_ids;
+    unsigned char *base_attrs;
+
+    if (layer >= map->header.layer_count) return;
+
+    start_tx = cam_x / tile_size;
+    start_ty = cam_y / tile_size;
+    end_tx = (cam_x + 320 + tile_size - 1) / tile_size;
+    end_ty = (cam_y + 200 + tile_size - 1) / tile_size;
+
+    if (start_tx < 0) start_tx = 0;
+    if (start_ty < 0) start_ty = 0;
+    if (end_tx > width) end_tx = width;
+    if (end_ty > height) end_ty = height;
+
+    tile_ids   = map->layers[layer].tile_ids;
+    base_attrs = map->layers[0].attributes;
+
+    for (ty = start_ty; ty < end_ty; ty++) {
+        for (tx = start_tx; tx < end_tx; tx++) {
+            tile_idx = ty * width + tx;
+            if (!(base_attrs[tile_idx] & TILE_ANIMATED)) continue;
+
+            tile_id = tile_ids[tile_idx];
+            if (tile_id == 0) continue;
+
+            tile_id = resolve_anim(map, tile_id, base_attrs[tile_idx]);
+
+            screen_x = (tx * tile_size) - cam_x;
+            screen_y = (ty * tile_size) - cam_y;
+
+            if (layer >= 1)
+                draw_tilemap_tile_transparent(buf, map, tile_id, screen_x, screen_y);
+            else
+                draw_tilemap_tile(buf, map, tile_id, screen_x, screen_y);
         }
     }
 }

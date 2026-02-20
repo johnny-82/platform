@@ -16,6 +16,18 @@
 #define ENT_DOOR      6
 #define ENT_SWITCH    7
 
+/* Item subtypes */
+#define ITEM_KEY      1   /* Collectible key (param1 = door ID it opens) */
+
+/* Door states */
+#define DOOR_CLOSED   0
+#define DOOR_OPENING  1
+#define DOOR_OPEN     2
+
+/* Door animation */
+#define DOOR_ANIM_FRAMES 4   /* Consecutive tiles in tileset */
+#define DOOR_ANIM_SPEED  4   /* Game ticks per animation step */
+
 typedef struct {
     int type;              /* ENT_NONE = slot is free */
     int subtype;           /* Variant (enemy type, item type, etc.) */

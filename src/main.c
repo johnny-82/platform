@@ -379,7 +379,15 @@ void update_player_physics(Entity *p, int player_speed) {
                     head_ty >= 0 && head_ty < tilemap->header.height) {
                     int bidx = head_ty * tilemap->header.width + btx;
                     if (tilemap->layers[0].attributes[bidx] & TILE_BREAKABLE) {
-                        break_tile_at(tilemap, 0, btx, head_ty);
+                        unsigned char gid = tilemap->layers[0].group_ids[bidx];
+                        if (gid > 0 && tilemap->group_hp[gid] > 1) {
+                            /* Group hit absorbed: decrement HP, keep cell breakable */
+                            tilemap->group_hp[gid]--;
+                        } else {
+                            if (gid > 0)
+                                tilemap->group_hp[gid] = 0;
+                            break_tile_at(tilemap, 0, btx, head_ty);
+                        }
                     }
                 }
             }
@@ -428,6 +436,9 @@ void demo_with_background(void) {
     int shoot_cooldown  = 0;    /* frames until next shot allowed */
     int anim_ticked     = 0;    /* 1 on frames when animation advances */
 
+    /* Player key inventory: index = door ID, value = count */
+    unsigned char player_keys[256];
+
     /* Bullet position tracking for ghost erasure */
     int old_bul_sx[MAX_BULLETS];
     int old_bul_sy[MAX_BULLETS];
@@ -436,6 +447,7 @@ void demo_with_background(void) {
     /* Try loading custom palette */
     memset(palette, 0, 768);
     memset(old_bul_act, 0, sizeof(old_bul_act));
+    memset(player_keys, 0, sizeof(player_keys));
     fp = fopen("ASSETS\\BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("ASSETS/BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("assets/bg_pal.raw", "rb");
@@ -474,6 +486,8 @@ void demo_with_background(void) {
                 }
             }
         }
+        /* Initialize per-cell break group HP from group_ids (v3) */
+        init_break_groups(tilemap);
     }
 
     /* Apply palette */
@@ -513,7 +527,27 @@ void demo_with_background(void) {
                     player->flags = obj->flags;
                 }
             }
-            /* Future: spawn other entity types here */
+            /* Spawn doors (no sprite — visuals are tilemap tiles) */
+            if (obj->type == ENT_DOOR) {
+                Entity *door = spawn_entity(ENT_DOOR, obj->x, obj->y, NULL);
+                if (door != NULL) {
+                    door->subtype = obj->subtype;
+                    door->param1 = obj->param1;  /* Door ID (0=unlocked) */
+                    door->param2 = obj->param2;  /* group_id of tiles */
+                    door->flags = obj->flags;
+                    door->state = DOOR_CLOSED;
+                }
+            }
+            /* Spawn items (keys, etc.) */
+            if (obj->type == ENT_ITEM) {
+                Entity *item = spawn_entity(ENT_ITEM, obj->x, obj->y, NULL);
+                if (item != NULL) {
+                    item->subtype = obj->subtype;
+                    item->param1 = obj->param1;  /* Door ID this key opens */
+                    item->param2 = obj->param2;
+                    item->flags = obj->flags;
+                }
+            }
         }
     }
 
@@ -584,16 +618,21 @@ void demo_with_background(void) {
         if (player_ammo > 0 && shoot_cooldown == 0 &&
             is_key_pressed(KEY_CTRL)) {
 
-            /* Bullet origin: center of player horizontally,
-               slightly above center vertically (gun height) */
+            /* Bullet origin: center of player horizontally.
+               DOWN held → crouch shot (2/3 height), UP → shoot upward,
+               otherwise normal gun height (1/3). */
             int bx = player->x + player->w / 2;
-            int by = player->y + player->h / 3;
+            int by;
             int vx = 0, vy = 0;
 
-            /* UP held → shoot upward; otherwise shoot in facing direction */
-            if (is_key_pressed(KEY_UP)) {
+            if (is_key_pressed(KEY_DOWN)) {
+                by = player->y + (player->h * 2) / 3;
+                vx = (player->facing == 0) ? BULLET_SPEED : -BULLET_SPEED;
+            } else if (is_key_pressed(KEY_UP)) {
+                by = player->y + player->h / 3;
                 vy = -BULLET_SPEED_V;
             } else {
+                by = player->y + player->h / 3;
                 vx = (player->facing == 0) ? BULLET_SPEED : -BULLET_SPEED;
             }
 
@@ -606,6 +645,56 @@ void demo_with_background(void) {
 
         /* Update bullet positions and collisions */
         update_bullets(tilemap);
+
+        /* === Key pickup: collect ENT_ITEM keys on AABB overlap === */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            if (e->type != ENT_ITEM || !e->active) continue;
+            if (e->subtype != ITEM_KEY) continue;
+            /* AABB overlap test */
+            if (player->x < e->x + e->w && player->x + player->w > e->x &&
+                player->y < e->y + e->h && player->y + player->h > e->y) {
+                player_keys[(unsigned char)e->param1]++;
+                e->active = 0;
+                e->type = ENT_NONE;
+            }
+        }
+
+        /* === Door interaction: ALT pressed === */
+        if (is_key_pressed(KEY_ALT)) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                if (e->type != ENT_DOOR || !e->active) continue;
+                if (e->state != DOOR_CLOSED) continue;
+                /* Proximity check: player AABB expanded by 8px margin */
+                if (player->x - 8 < e->x + e->w && player->x + player->w + 8 > e->x &&
+                    player->y - 8 < e->y + e->h && player->y + player->h + 8 > e->y) {
+                    unsigned char door_id = (unsigned char)e->param1;
+                    if (door_id == 0 || player_keys[door_id] > 0) {
+                        /* Consume key if locked */
+                        if (door_id > 0) player_keys[door_id]--;
+                        e->state = DOOR_OPENING;
+                        e->timer = DOOR_ANIM_FRAMES * DOOR_ANIM_SPEED;
+                    }
+                }
+            }
+        }
+
+        /* === Door animation update === */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            if (e->type != ENT_DOOR || !e->active) continue;
+            if (e->state != DOOR_OPENING) continue;
+            e->timer--;
+            /* Advance tile every DOOR_ANIM_SPEED ticks */
+            if (e->timer > 0 && (e->timer % DOOR_ANIM_SPEED) == 0) {
+                advance_door_tiles(tilemap, (unsigned char)e->param2);
+            }
+            if (e->timer <= 0) {
+                e->state = DOOR_OPEN;
+                clear_door_solid(tilemap, (unsigned char)e->param2);
+            }
+        }
 
         /* Update animation for all entities */
         for (i = 0; i < MAX_ENTITIES; i++) {
@@ -798,6 +887,16 @@ void demo_with_background(void) {
                         }
                     }
                 }
+
+                /* Redraw only animated tiles after incremental scroll */
+                if (anim_ticked && tilemap != NULL) {
+                    draw_animated_tiles_only(buffer, tilemap, 0,
+                                             camera_x, camera_y);
+                    if (tilemap->header.layer_count >= 2) {
+                        draw_animated_tiles_only(buffer, tilemap, 1,
+                                                 camera_x, camera_y);
+                    }
+                }
             }
 
             /* Save BG+FG under sprite position for next frame's fast erase */
@@ -830,12 +929,17 @@ void demo_with_background(void) {
             /* Camera static: dirty rect optimization */
             sprite_under_valid = 0;  /* Invalidate on mode transition */
 
-            /* NOTE: we do NOT invalidate clean_bg on anim_ticked here.
-               A full rebuild (memset+draw_all_tiles+memcpy+flip_buffer) exceeds
-               the 55ms BIOS tick and causes a visible stutter.  Animated tiles
-               won't cycle while the camera is static — acceptable trade-off. */
+            /* When animation ticks, update only animated tiles in clean_bg */
+            if (anim_ticked && clean_bg_valid && tilemap != NULL) {
+                draw_animated_tiles_only(clean_bg, tilemap, 0,
+                                         camera_x, camera_y);
+                if (tilemap->header.layer_count >= 2) {
+                    draw_animated_tiles_only(clean_bg, tilemap, 1,
+                                             camera_x, camera_y);
+                }
+            }
 
-            /* Rebuild clean_bg once when transitioning from scrolling to static */
+            /* Rebuild clean_bg when transitioning from scrolling to static */
             if (!clean_bg_valid) {
                 memset(clean_bg, SKY_COLOR, 64000u);
                 if (tilemap != NULL) {
@@ -872,6 +976,17 @@ void demo_with_background(void) {
                     }
                 }
 
+                /* 2c. Animated tile refresh: update buffer from clean_bg
+                   (which was already patched above on anim_ticked) */
+                if (anim_ticked && tilemap != NULL) {
+                    draw_animated_tiles_only(buffer, tilemap, 0,
+                                             camera_x, camera_y);
+                    if (tilemap->header.layer_count >= 2) {
+                        draw_animated_tiles_only(buffer, tilemap, 1,
+                                                 camera_x, camera_y);
+                    }
+                }
+
                 /* 3. Draw all entities */
                 draw_entities(buffer, camera_x, camera_y);
 
@@ -886,30 +1001,35 @@ void demo_with_background(void) {
                 /* 5. FPS counter */
                 draw_fps(buffer, fps_display);
 
-                /* 6. Partial flip: sprite dirty rect */
-                {
-                    int dx1, dy1, dx2, dy2;
-                    dx1 = (old_screen_x < screen_x) ? old_screen_x : screen_x;
-                    dy1 = (old_screen_y < screen_y) ? old_screen_y : screen_y;
-                    dx2 = (old_screen_x > screen_x) ? old_screen_x + spr_w : screen_x + spr_w;
-                    dy2 = (old_screen_y > screen_y) ? old_screen_y + spr_h : screen_y + spr_h;
-                    flip_buffer_dirty(dx1, dy1, dx2, dy2);
-                }
-
-                /* 7. Partial flip: FPS area */
-                flip_buffer_dirty(288, 4, 320, 14);
-
-                /* 8. Partial flip: bullet dirty rects */
-                for (i = 0; i < MAX_BULLETS; i++) {
-                    if (old_bul_act[i]) {
-                        flip_buffer_dirty(old_bul_sx[i] - 3, old_bul_sy[i] - 3,
-                                          old_bul_sx[i] + 4, old_bul_sy[i] + 4);
+                if (anim_ticked) {
+                    /* Animation frame changed: full flip to show all updated tiles */
+                    flip_buffer();
+                } else {
+                    /* 6. Partial flip: sprite dirty rect */
+                    {
+                        int dx1, dy1, dx2, dy2;
+                        dx1 = (old_screen_x < screen_x) ? old_screen_x : screen_x;
+                        dy1 = (old_screen_y < screen_y) ? old_screen_y : screen_y;
+                        dx2 = (old_screen_x > screen_x) ? old_screen_x + spr_w : screen_x + spr_w;
+                        dy2 = (old_screen_y > screen_y) ? old_screen_y + spr_h : screen_y + spr_h;
+                        flip_buffer_dirty(dx1, dy1, dx2, dy2);
                     }
-                    if (bullets[i].active) {
-                        flip_buffer_dirty(bullets[i].x - camera_x - 3,
-                                          bullets[i].y - camera_y - 3,
-                                          bullets[i].x - camera_x + 4,
-                                          bullets[i].y - camera_y + 4);
+
+                    /* 7. Partial flip: FPS area */
+                    flip_buffer_dirty(288, 4, 320, 14);
+
+                    /* 8. Partial flip: bullet dirty rects */
+                    for (i = 0; i < MAX_BULLETS; i++) {
+                        if (old_bul_act[i]) {
+                            flip_buffer_dirty(old_bul_sx[i] - 3, old_bul_sy[i] - 3,
+                                              old_bul_sx[i] + 4, old_bul_sy[i] + 4);
+                        }
+                        if (bullets[i].active) {
+                            flip_buffer_dirty(bullets[i].x - camera_x - 3,
+                                              bullets[i].y - camera_y - 3,
+                                              bullets[i].x - camera_x + 4,
+                                              bullets[i].y - camera_y + 4);
+                        }
                     }
                 }
             }

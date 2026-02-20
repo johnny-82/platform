@@ -84,7 +84,9 @@ void draw_entities(unsigned char *buf, int cam_x, int cam_y) {
     for (i = 0; i < MAX_ENTITIES; i++) {
         e = &entities[i];
         if (e->type == ENT_NONE || !e->active) continue;
-        if (e->sprite == NULL) continue;
+
+        /* ENT_DOOR has no sprite — door visuals are tilemap tiles */
+        if (e->type == ENT_DOOR) continue;
 
         screen_x = e->x - cam_x;
         screen_y = e->y - cam_y;
@@ -92,6 +94,25 @@ void draw_entities(unsigned char *buf, int cam_x, int cam_y) {
         /* Skip if completely off-screen */
         if (screen_x + e->w < 0 || screen_x >= SCREEN_WIDTH) continue;
         if (screen_y + e->h < 0 || screen_y >= SCREEN_HEIGHT) continue;
+
+        if (e->sprite == NULL) {
+            /* Placeholder: 8x8 yellow square for keys */
+            if (e->type == ENT_ITEM && e->subtype == ITEM_KEY) {
+                int kx = screen_x + (e->w - 8) / 2;
+                int ky = screen_y + (e->h - 8) / 2;
+                int row, col;
+                for (row = 0; row < 8; row++) {
+                    int py = ky + row;
+                    if (py < 0 || py >= SCREEN_HEIGHT) continue;
+                    for (col = 0; col < 8; col++) {
+                        int px = kx + col;
+                        if (px < 0 || px >= SCREEN_WIDTH) continue;
+                        buf[py * SCREEN_WIDTH + px] = 14; /* Yellow */
+                    }
+                }
+            }
+            continue;
+        }
 
         draw_sprite(buf, e->sprite, e->current_frame, screen_x, screen_y);
     }

@@ -27,7 +27,7 @@
 /* Map file header structure (16 bytes) */
 typedef struct {
     char magic[4];              /* "TMAP" identifier */
-    unsigned short version;     /* Version 1 or 2 */
+    unsigned short version;     /* Version 1, 2 or 3 */
     unsigned short width;       /* Tiles wide (e.g., 64) */
     unsigned short height;      /* Tiles tall (e.g., 12) */
     unsigned short tile_size;   /* Pixels per tile (16) */
@@ -39,6 +39,7 @@ typedef struct {
 typedef struct {
     unsigned char *tile_ids;    /* Array[width*height] of tile indices (0-255) */
     unsigned char *attributes;  /* Array[width*height] of tile attribute flags */
+    unsigned char *group_ids;   /* Array[width*height] of break group IDs (v3) */
 } TileLayer;
 
 /* Map object entry (14 bytes, matches file format) */
@@ -74,10 +75,11 @@ typedef struct {
        Typical setup: broken_tile_id = original_tile_id + break_offset. */
     unsigned char break_result[256];
 
-    /* Break groups: tiles with the same non-zero group ID break simultaneously.
-       0 = standalone tile. 1-255 = group ID.
-       When any member of a group is hit, all map cells with the same group ID break. */
-    unsigned char break_group[256];
+    /* Break group HP: runtime hit points per group ID (1-255).
+       Initialized by init_break_groups() from per-cell group_ids.
+       group_hp[gid] = number of cells in that group (requires N hits to break).
+       0 = group fully broken or unused. */
+    unsigned char group_hp[256];
 
     /* Set to 1 by break_tile_at() so the game loop knows to rebuild the bg */
     int modified;
@@ -97,13 +99,21 @@ void break_tile_at(Tilemap *map, int layer, int tx, int ty);
 /* Convenience: set what tile_id becomes when broken (0 = empty) */
 void set_break_result(Tilemap *map, int tile_id, unsigned char result_id);
 
-/* Set up a multi-tile breakable group.
-   tile_ids[]: list of tile IDs that form the group.
-   count:      number of tiles in the list.
-   offset:     each tile breaks to (tile_id + offset). Must not overflow 255.
-   group_id:   shared group identifier (1-255); all members break simultaneously. */
+/* Initialize break group HP from per-cell group_ids on layer 0.
+   Counts how many cells belong to each group ID → group_hp[gid] = count. */
+void init_break_groups(Tilemap *map);
+
+/* Set up break_result entries for a set of tile IDs with a fixed offset.
+   Example: door tiles {72,73,88,89}, offset=4
+   → tile 72 breaks to 76, tile 73 to 77, etc. */
 void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
-                       int offset, unsigned char group_id);
+                       int offset);
+
+/* Door helpers: advance tile_id by +1 for all cells with matching group_id */
+void advance_door_tiles(Tilemap *map, unsigned char group_id);
+
+/* Remove TILE_SOLID from all cells with matching group_id on layer 0 */
+void clear_door_solid(Tilemap *map, unsigned char group_id);
 
 /* Rendering */
 void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
@@ -115,6 +125,11 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
    Used for foreground layer overlay so BG/sprites show through. */
 void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
                                    int tile_id, int screen_x, int screen_y);
+
+/* Redraw only TILE_ANIMATED tiles in the visible area.
+   Used after incremental scroll to update animation frames without a full redraw. */
+void draw_animated_tiles_only(unsigned char *buf, Tilemap *map, int layer,
+                              int cam_x, int cam_y);
 
 /* Draw foreground tiles from a layer, only within a screen rectangle.
    Used to redraw foreground tiles over sprite area (secret passages). */
