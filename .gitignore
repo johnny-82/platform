@@ -7,6 +7,10 @@
 # Disk images
 *.img
 
+# Python bytecode cache
+__pycache__/
+*.pyc
+
 # Test/debug assets
 assets/bg_test.raw
 assets/test_stripes.raw
