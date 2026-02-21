@@ -921,6 +921,9 @@ class AssetEditor:
                     self._save_current()
                 elif event.key == pygame.K_o and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     self._try_action_with_confirm(self._load_current)
+                elif event.key == pygame.K_DELETE:
+                    if self.current_tab == 3:
+                        self.tilemap_editor.handle_key(event.key)
                 elif event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT):
                     if self.current_tab == 3:
                         self.tilemap_editor.handle_key(event.key)

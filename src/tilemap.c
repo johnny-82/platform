@@ -312,18 +312,45 @@ void set_break_result(Tilemap *map, int tile_id, unsigned char result_id) {
 }
 
 /* Initialize break group HP from per-cell group_ids on layer 0.
-   Counts how many BREAKABLE cells belong to each group → group_hp[gid] = count. */
+   First propagates TILE_BREAKABLE + TILE_SOLID to ALL cells in a group
+   if at least one cell has TILE_BREAKABLE, then counts total cells per group.
+   Also configures break_result for newly-propagated cells. */
 void init_break_groups(Tilemap *map) {
     int i, map_size;
+    unsigned char group_has_break[256];  /* 1 if any cell in group is BREAKABLE */
     if (map == NULL) return;
     memset(map->group_hp, 0, sizeof(map->group_hp));
+    memset(group_has_break, 0, sizeof(group_has_break));
     map_size = map->header.width * map->header.height;
+
+    /* Pass 1: find which groups contain at least one BREAKABLE cell */
     for (i = 0; i < map_size; i++) {
         unsigned char gid = map->layers[0].group_ids[i];
-        if (gid > 0 && (map->layers[0].attributes[i] & TILE_BREAKABLE)) {
-            if (map->group_hp[gid] < 255)
-                map->group_hp[gid]++;
+        if (gid > 0 && (map->layers[0].attributes[i] & TILE_BREAKABLE))
+            group_has_break[gid] = 1;
+    }
+
+    /* Pass 2: propagate BREAKABLE+SOLID to all cells in breakable groups,
+       configure break_result, and count total cells for HP */
+    for (i = 0; i < map_size; i++) {
+        unsigned char gid = map->layers[0].group_ids[i];
+        unsigned char tid;
+        if (gid == 0 || !group_has_break[gid]) continue;
+
+        /* Ensure this cell has BREAKABLE + SOLID */
+        map->layers[0].attributes[i] |= (TILE_BREAKABLE | TILE_SOLID);
+
+        /* Configure break_result if not already set */
+        tid = (map->header.layer_count >= 2 && map->layers[1].tile_ids[i] != 0)
+              ? map->layers[1].tile_ids[i]
+              : map->layers[0].tile_ids[i];
+        if (tid != 0 && map->break_result[tid] == 0) {
+            if (tid + BREAK_TILE_OFFSET <= 255)
+                map->break_result[tid] = tid + BREAK_TILE_OFFSET;
         }
+
+        if (map->group_hp[gid] < 255)
+            map->group_hp[gid]++;
     }
 }
 

@@ -1470,22 +1470,32 @@ class TilemapEditor:
                 obj = self.objects[clicked_obj]
                 self.object_drag_offset = (obj['x'] - wx, obj['y'] - wy)
             else:
-                # Place new object (snapped to grid)
+                # Place new object (snapped to grid, one per tile)
                 mx_tile, my_tile = self._map_coords_at(mouse_x, mouse_y)
                 if mx_tile >= 0:
                     wx = mx_tile * self.TILE_SIZE
                     wy = my_tile * self.TILE_SIZE
-                    self.push_undo()
-                    new_obj = {
-                        'type': self.object_place_type,
-                        'subtype': 0,
-                        'x': wx, 'y': wy,
-                        'param1': 0, 'param2': 0, 'param3': 0,
-                        'flags': 0,
-                    }
-                    self.objects.append(new_obj)
-                    self.selected_object = len(self.objects) - 1
-                    self.dirty = True
+                    # Check if an entity already exists at this tile
+                    existing = -1
+                    for ei, eo in enumerate(self.objects):
+                        if eo['x'] == wx and eo['y'] == wy:
+                            existing = ei
+                            break
+                    if existing >= 0:
+                        # Select the existing object instead of placing a new one
+                        self.selected_object = existing
+                    else:
+                        self.push_undo()
+                        new_obj = {
+                            'type': self.object_place_type,
+                            'subtype': 0,
+                            'x': wx, 'y': wy,
+                            'param1': 0, 'param2': 0, 'param3': 0,
+                            'flags': 0,
+                        }
+                        self.objects.append(new_obj)
+                        self.selected_object = len(self.objects) - 1
+                        self.dirty = True
             return
 
         # Select mode: paste or start new selection

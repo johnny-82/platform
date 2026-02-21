@@ -30,6 +30,29 @@ BitmapFont *game_font = NULL;
 /* FPS tracking */
 int fps_display = 0;
 
+/* HUD message system */
+#define HUD_MSG_LEN 40
+#define HUD_MSG_DURATION 54  /* ~3 seconds at 18 ticks/sec */
+static char hud_msg[HUD_MSG_LEN];
+static int hud_msg_timer = 0;
+
+void show_hud_message(const char *text) {
+    int i;
+    for (i = 0; i < HUD_MSG_LEN - 1 && text[i] != '\0'; i++)
+        hud_msg[i] = text[i];
+    hud_msg[i] = '\0';
+    hud_msg_timer = HUD_MSG_DURATION;
+}
+
+void draw_hud_message(unsigned char *buf) {
+    int tw, tx;
+    if (hud_msg_timer <= 0 || game_font == NULL) return;
+    tw = get_text_width(game_font, hud_msg);
+    tx = (SCREEN_WIDTH - tw) / 2;
+    draw_font_text(buf, game_font, tx + 1, SCREEN_HEIGHT - 15, hud_msg, 0);
+    draw_font_text(buf, game_font, tx, SCREEN_HEIGHT - 16, hud_msg, 14);
+}
+
 /* Sprite save-under buffer for fast sprite erase during scrolling.
    Saves the BG+FG composited area under the sprite before it's drawn,
    so next frame we restore with one memcpy instead of re-rendering tiles. */
@@ -411,38 +434,39 @@ world_bounds:
 
 /* Main game demo */
 void demo_with_background(void) {
-    unsigned int frame;
-    Entity *player;
-    int player_speed = 2;
+    unsigned int frame = 0;
+    Entity *player = NULL;
     SpriteSheet *player_spr = NULL;
     unsigned char palette[768];
     unsigned char *clean_bg = NULL;
-    int last_player_x = 0, last_player_y = 0;
-    int camera_x = 0, camera_y = 0;
-    int last_camera_x = -1, last_camera_y = -1;
-    int old_screen_x = 0, old_screen_y = 0;
-    int spr_w = 32, spr_h = 32;
-    int bg_rebuild = 1;
-    int clean_bg_valid = 0;
-    unsigned long fps_last_tick;
-    int fps_frame_count = 0;
-    unsigned long frame_tick;
-    FILE *fp;
-    int i, palette_loaded = 0;
-    int world_w, world_h;
-
-    /* Player weapon state */
-    int player_ammo     = 30;   /* starting ammo */
-    int shoot_cooldown  = 0;    /* frames until next shot allowed */
-    int anim_ticked     = 0;    /* 1 on frames when animation advances */
-
-    /* Player key inventory: index = door ID, value = count */
     unsigned char player_keys[256];
-
-    /* Bullet position tracking for ghost erasure */
     int old_bul_sx[MAX_BULLETS];
     int old_bul_sy[MAX_BULLETS];
     int old_bul_act[MAX_BULLETS];
+    int player_speed = 2;
+    int last_player_x = 0;
+    int last_player_y = 0;
+    int camera_x = 0;
+    int camera_y = 0;
+    int last_camera_x = -1;
+    int last_camera_y = -1;
+    int old_screen_x = 0;
+    int old_screen_y = 0;
+    int spr_w = 32;
+    int spr_h = 32;
+    int bg_rebuild = 1;
+    int clean_bg_valid = 0;
+    unsigned long fps_last_tick = 0;
+    unsigned long frame_tick = 0;
+    int fps_frame_count = 0;
+    int palette_loaded = 0;
+    int player_ammo = 30;
+    int shoot_cooldown = 0;
+    int anim_ticked = 0;
+    FILE *fp = NULL;
+    int i = 0;
+    int world_w = 0;
+    int world_h = 0;
 
     /* Try loading custom palette */
     memset(palette, 0, 768);
@@ -591,6 +615,9 @@ void demo_with_background(void) {
 
         frame_tick = get_timer_ticks();
 
+        /* Tick HUD message timer */
+        if (hud_msg_timer > 0) hud_msg_timer--;
+
         /* Store old position */
         last_player_x = player->x;
         last_player_y = player->y;
@@ -654,9 +681,21 @@ void demo_with_background(void) {
             /* AABB overlap test */
             if (player->x < e->x + e->w && player->x + player->w > e->x &&
                 player->y < e->y + e->h && player->y + player->h > e->y) {
+                int tx = e->x / tilemap->tile_size;
+                int ty = e->y / tilemap->tile_size;
+                int idx = ty * tilemap->header.width + tx;
                 player_keys[(unsigned char)e->param1]++;
                 e->active = 0;
                 e->type = ENT_NONE;
+                /* Clear FG tile at key position (keep BG intact) */
+                if (tilemap != NULL && tx >= 0 && ty >= 0 &&
+                    tx < tilemap->header.width && ty < tilemap->header.height) {
+                    if (tilemap->header.layer_count >= 2)
+                        tilemap->layers[1].tile_ids[idx] = 0;
+                }
+                bg_rebuild = 1;
+                clean_bg_valid = 0;
+                show_hud_message("Chiave raccolta!");
             }
         }
 
@@ -675,6 +714,9 @@ void demo_with_background(void) {
                         if (door_id > 0) player_keys[door_id]--;
                         e->state = DOOR_OPENING;
                         e->timer = DOOR_ANIM_FRAMES * DOOR_ANIM_SPEED;
+                        show_hud_message("Porta aperta!");
+                    } else {
+                        show_hud_message("Porta bloccata, serve una chiave");
                     }
                 }
             }
@@ -916,6 +958,7 @@ void demo_with_background(void) {
 
             /* FPS counter */
             draw_fps(buffer, fps_display);
+            draw_hud_message(buffer);
 
             /* Full screen flip */
             flip_buffer();
@@ -958,6 +1001,7 @@ void demo_with_background(void) {
                     draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
                 }
                 draw_fps(buffer, fps_display);
+            draw_hud_message(buffer);
                 flip_buffer();
             } else {
                 /* Normal dirty rect frame */
@@ -967,6 +1011,9 @@ void demo_with_background(void) {
 
                 /* 2. Erase old FPS counter area */
                 restore_rect(buffer, clean_bg, 288, 4, 32, 10);
+
+                /* 2a. Erase old HUD message area */
+                restore_rect(buffer, clean_bg, 0, SCREEN_HEIGHT - 18, SCREEN_WIDTH, 18);
 
                 /* 2b. Erase old bullet positions from clean_bg */
                 for (i = 0; i < MAX_BULLETS; i++) {
@@ -1000,6 +1047,7 @@ void demo_with_background(void) {
 
                 /* 5. FPS counter */
                 draw_fps(buffer, fps_display);
+            draw_hud_message(buffer);
 
                 if (anim_ticked) {
                     /* Animation frame changed: full flip to show all updated tiles */
@@ -1017,6 +1065,9 @@ void demo_with_background(void) {
 
                     /* 7. Partial flip: FPS area */
                     flip_buffer_dirty(288, 4, 320, 14);
+
+                    /* 7b. Partial flip: HUD message area */
+                    flip_buffer_dirty(0, SCREEN_HEIGHT - 18, SCREEN_WIDTH, SCREEN_HEIGHT);
 
                     /* 8. Partial flip: bullet dirty rects */
                     for (i = 0; i < MAX_BULLETS; i++) {
