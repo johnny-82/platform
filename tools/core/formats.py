@@ -288,19 +288,16 @@ class RawTilesetFormat:
 
 
 class TilemapFormat:
-    """Handler for TMAP tilemap files (v1 and v2)
+    """Handler for TMAP tilemap files (v1, v2, v3)
 
-    v2 adds an objects section after layer data:
-      uint16 object_count
-      Per object (14 bytes):
-        uint8  type, uint8  subtype,
-        uint16 x,    uint16 y,
-        int16  param1, int16 param2, int16 param3,
-        uint8  flags, uint8 reserved
+    v2 adds an objects section after layer data.
+    v3 adds per-cell group_ids on layer 0 (between L0 attrs and L1 data):
+      Layout v3: Header(16) → L0 tile_ids(W*H) → L0 attrs(W*H) → L0 group_ids(W*H)
+                 → L1 tile_ids(W*H) → L1 attrs(W*H) → obj_count(2) → objects(14*N)
     """
 
     MAGIC = b"TMAP"
-    VERSION = 2
+    VERSION = 3
     TILE_SIZE = 16
     OBJECT_SIZE = 14  # bytes per object entry
 
@@ -322,31 +319,45 @@ class TilemapFormat:
                     print(f"Error: Invalid magic number {magic}")
                     return None
 
-                if version not in (1, 2):
+                if version not in (1, 2, 3):
                     print(f"Error: Unsupported version {version}")
                     return None
+
+                map_size = width * height
 
                 # Read layers
                 layers = []
                 for layer_idx in range(layer_count):
-                    tile_ids_data = f.read(width * height)
-                    if len(tile_ids_data) != width * height:
+                    tile_ids_data = f.read(map_size)
+                    if len(tile_ids_data) != map_size:
                         print(f"Error: Not enough data for layer {layer_idx} tile_ids")
                         return None
                     tile_ids = np.frombuffer(tile_ids_data, dtype=np.uint8).reshape((height, width))
 
-                    attr_data = f.read(width * height)
-                    if len(attr_data) != width * height:
+                    attr_data = f.read(map_size)
+                    if len(attr_data) != map_size:
                         print(f"Error: Not enough data for layer {layer_idx} attributes")
                         return None
                     attributes = np.frombuffer(attr_data, dtype=np.uint8).reshape((height, width))
 
-                    layers.append({
+                    layer_dict = {
                         'tile_ids': tile_ids,
                         'attributes': attributes
-                    })
+                    }
 
-                # Read objects (v2 only)
+                    # v3: read group_ids after layer 0's tile_ids+attributes
+                    if version >= 3 and layer_idx == 0:
+                        group_data = f.read(map_size)
+                        if len(group_data) != map_size:
+                            print(f"Error: Not enough data for layer 0 group_ids")
+                            return None
+                        layer_dict['group_ids'] = np.frombuffer(group_data, dtype=np.uint8).reshape((height, width))
+                    else:
+                        layer_dict['group_ids'] = np.zeros((height, width), dtype=np.uint8)
+
+                    layers.append(layer_dict)
+
+                # Read objects (v2+ only)
                 objects = []
                 if version >= 2:
                     count_data = f.read(2)
@@ -394,7 +405,7 @@ class TilemapFormat:
                 objects = []
 
             with open(filepath, 'wb') as f:
-                # Header (always v2)
+                # Header (always v3)
                 f.write(TilemapFormat.MAGIC)
                 f.write(struct.pack('<HHHHHH',
                     TilemapFormat.VERSION,
@@ -405,7 +416,7 @@ class TilemapFormat:
                 ))
 
                 # Layers
-                for layer in layers:
+                for layer_idx, layer in enumerate(layers):
                     tile_ids = layer['tile_ids'].astype(np.uint8)
                     attributes = layer['attributes'].astype(np.uint8)
                     if tile_ids.shape != (height, width) or attributes.shape != (height, width):
@@ -413,6 +424,13 @@ class TilemapFormat:
                         return False
                     f.write(tile_ids.tobytes())
                     f.write(attributes.tobytes())
+
+                    # v3: write group_ids after layer 0
+                    if layer_idx == 0:
+                        group_ids = layer.get('group_ids', None)
+                        if group_ids is None:
+                            group_ids = np.zeros((height, width), dtype=np.uint8)
+                        f.write(group_ids.astype(np.uint8).tobytes())
 
                 # Objects section
                 f.write(struct.pack('<H', len(objects)))
@@ -440,11 +458,13 @@ class TilemapFormat:
     @staticmethod
     def create_empty(width: int, height: int, layer_count: int = 1) -> Dict:
         layers = []
-        for _ in range(layer_count):
-            layers.append({
+        for i in range(layer_count):
+            layer = {
                 'tile_ids': np.zeros((height, width), dtype=np.uint8),
-                'attributes': np.zeros((height, width), dtype=np.uint8)
-            })
+                'attributes': np.zeros((height, width), dtype=np.uint8),
+                'group_ids': np.zeros((height, width), dtype=np.uint8),
+            }
+            layers.append(layer)
 
         return {
             'magic': TilemapFormat.MAGIC,
