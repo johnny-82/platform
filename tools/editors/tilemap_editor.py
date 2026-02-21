@@ -198,6 +198,12 @@ class TilemapEditor:
         self.resize_h_text = ""
         self.resize_editing = -1  # -1=none, 0=width, 1=height
 
+        # Door animation preview state
+        self._door_preview_frame = 0
+        self._door_preview_timer = 0
+        self.DOOR_PREVIEW_SPEED = 30  # pygame frames between animation steps
+        self.DOOR_ANIM_FRAMES = 3  # chiusa, metà, aperta
+
         # Font
         self.font_small = pygame.font.Font(None, 22)
         self.font_label = pygame.font.Font(None, 18)
@@ -806,9 +812,15 @@ class TilemapEditor:
         # Draw tile picker (all 256 tiles)
         self._render_tile_picker(surface, palette_colors)
 
+        # Update door preview timer
+        self._door_preview_timer += 1
+        if self._door_preview_timer >= self.DOOR_PREVIEW_SPEED:
+            self._door_preview_timer = 0
+            self._door_preview_frame = (self._door_preview_frame + 1) % self.DOOR_ANIM_FRAMES
+
         # Draw attributes panel (below picker) OR object panel OR group panel
         if self.object_mode:
-            self._render_object_panel(surface)
+            self._render_object_panel(surface, palette_colors)
         elif self.paint_groups:
             self._render_group_panel(surface)
         else:
@@ -941,7 +953,7 @@ class TilemapEditor:
                 info = self.font_label.render("Cella: nessun gruppo", True, (120, 120, 120))
             surface.blit(info, (panel_x, clear_y + 32))
 
-    def _render_object_panel(self, surface: pygame.Surface) -> None:
+    def _render_object_panel(self, surface: pygame.Surface, palette_colors: list = None) -> None:
         """Render object editing panel (replaces attributes panel area when in object mode)"""
         panel_x = self.ATTRS_X
         panel_y = self.ATTRS_Y - 18
@@ -984,7 +996,7 @@ class TilemapEditor:
 
             # Contextual labels per entity type
             if obj['type'] == self.ENT_DOOR:
-                field_labels = ["Subtype:", "ID porta:", "Gruppo tile:"]
+                field_labels = ["Larghezza:", "ID porta:", "Gruppo tile:"]
             elif obj['type'] == self.ENT_ITEM:
                 field_labels = ["Subtype:", "ID porta\u2192:", "Param2:"]
             else:
@@ -1021,6 +1033,73 @@ class TilemapEditor:
             y += 14
             t = self.font_label.render(f"Totale: {len(self.objects)}", True, (150, 150, 150))
             surface.blit(t, (panel_x, y))
+
+        # Door animation preview
+        if (0 <= self.selected_object < len(self.objects) and
+                self.objects[self.selected_object]['type'] == self.ENT_DOOR and
+                palette_colors is not None):
+            self._render_door_preview(surface, palette_colors)
+
+    def _render_door_preview(self, surface: pygame.Surface, palette_colors: list) -> None:
+        """Render animated door preview in the object panel."""
+        obj = self.objects[self.selected_object]
+        step = obj['subtype']  # tile ID advance per frame
+        group_id = obj['param2']  # tile group_id
+
+        if step <= 0 or group_id <= 0:
+            return
+
+        # Find all tiles belonging to this door's group
+        positions = np.argwhere(self.group_ids == group_id)
+        if len(positions) == 0:
+            return
+
+        min_row = positions[:, 0].min()
+        max_row = positions[:, 0].max()
+        min_col = positions[:, 1].min()
+        max_col = positions[:, 1].max()
+        door_h = max_row - min_row + 1
+        door_w = max_col - min_col + 1
+
+        # Calculate preview scale to fit ~120x120 area
+        preview_max = 120
+        tile_px = min(preview_max // max(door_w, door_h), self.TILE_SIZE * 4)
+        preview_w = door_w * tile_px
+        preview_h = door_h * tile_px
+
+        # Position below the object panel fields
+        px = self.ATTRS_X
+        py = self.ATTRS_Y + 200
+
+        # Frame labels
+        frame_labels = ["Chiusa", "Metà", "Aperta"]
+        frame = self._door_preview_frame
+
+        # Draw background
+        bg_rect = pygame.Rect(px - 2, py - 2, preview_w + 4, preview_h + 20)
+        pygame.draw.rect(surface, (30, 30, 30), bg_rect)
+        pygame.draw.rect(surface, (100, 0, 100), bg_rect, 1)
+
+        # Draw each tile of the door with current animation frame offset
+        for row in range(door_h):
+            for col in range(door_w):
+                map_r = min_row + row
+                map_c = min_col + col
+                base_tile_id = int(self.tile_ids[map_r, map_c])
+                anim_tile_id = base_tile_id + frame * step
+                # Clamp to valid tile range
+                if anim_tile_id > 255:
+                    anim_tile_id = 255
+
+                # Get tile at the preview zoom level
+                tile_surf = self._get_cached_tile(anim_tile_id, tile_px / self.TILE_SIZE, palette_colors)
+                if tile_surf:
+                    surface.blit(tile_surf, (px + col * tile_px, py + row * tile_px))
+
+        # Frame label
+        label = frame_labels[frame] if frame < len(frame_labels) else f"Frame {frame}"
+        t = self.font_label.render(label, True, (200, 0, 200))
+        surface.blit(t, (px, py + preview_h + 4))
 
     def _render_map_view(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tilemap viewport with zoom support and tile cache"""
