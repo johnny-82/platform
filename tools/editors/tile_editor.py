@@ -121,9 +121,13 @@ class TileEditor:
         self._remap_dst = -1
         self._block_drag_offset_row = 0  # click offset within block (block_move only)
         self._block_drag_offset_col = 0
+        self._right_drag_shift = False  # shift held = copy instead of swap
 
-        # Clipboard for tile operations
-        self.clipboard_tile = None  # numpy array or None
+        # Clipboard for tile operations (single or multi-tile block)
+        self.clipboard_tile = None  # numpy array or None (single tile)
+        self.clipboard_tiles = None  # list of lists of numpy arrays (multi-tile block)
+        self.clipboard_w = 1  # block width in tiles
+        self.clipboard_h = 1  # block height in tiles
         self.clipboard_source_id = -1
 
         # Tile thumbnail cache
@@ -336,20 +340,45 @@ class TileEditor:
     # ── Tile operations ────────────────────────────────────────
 
     def copy_tile(self):
-        tile_data = RawTilesetFormat.get_tile(self.tileset_data, self.selected_tile_id)
-        if tile_data is not None:
-            self.clipboard_tile = tile_data.copy()
-            self.clipboard_source_id = self.selected_tile_id
+        tile_ids = self._get_multi_tile_ids()
+        self.clipboard_tiles = []
+        for row in tile_ids:
+            row_data = []
+            for tid in row:
+                td = RawTilesetFormat.get_tile(self.tileset_data, tid)
+                row_data.append(td.copy() if td is not None else None)
+            self.clipboard_tiles.append(row_data)
+        self.clipboard_w = self.multi_w
+        self.clipboard_h = self.multi_h
+        self.clipboard_source_id = self.selected_tile_id
+        # Keep single-tile clipboard for swap/move compatibility
+        self.clipboard_tile = self.clipboard_tiles[0][0]
+        if self.multi_w > 1 or self.multi_h > 1:
+            print(f"✓ Blocco {self.multi_w}x{self.multi_h} copiato da #{self.selected_tile_id}")
+        else:
             print(f"✓ Tile #{self.selected_tile_id} copiata")
 
     def paste_tile(self):
-        if self.clipboard_tile is None:
+        if self.clipboard_tiles is None:
             return
-        RawTilesetFormat.set_tile(self.tileset_data, self.selected_tile_id, self.clipboard_tile.copy())
-        self._invalidate_tile_cache(self.selected_tile_id)
+        dst_row = self.selected_tile_id // 16
+        dst_col = self.selected_tile_id % 16
+        for r, row_data in enumerate(self.clipboard_tiles):
+            for c, td in enumerate(row_data):
+                tr = dst_row + r
+                tc = dst_col + c
+                if tr < 16 and tc < 16 and td is not None:
+                    tid = tr * 16 + tc
+                    RawTilesetFormat.set_tile(self.tileset_data, tid, td.copy())
+                    self._invalidate_tile_cache(tid)
+        self.multi_w = self.clipboard_w
+        self.multi_h = self.clipboard_h
         self.select_tile(self.selected_tile_id)
         self.dirty = True
-        print(f"✓ Tile incollata in #{self.selected_tile_id}")
+        if self.clipboard_w > 1 or self.clipboard_h > 1:
+            print(f"✓ Blocco {self.clipboard_w}x{self.clipboard_h} incollato in #{self.selected_tile_id}")
+        else:
+            print(f"✓ Tile incollata in #{self.selected_tile_id}")
 
     def swap_tiles(self):
         if self.clipboard_tile is None or self.clipboard_source_id < 0:
@@ -1139,10 +1168,12 @@ class TileEditor:
     # ── Right-click picker drag (tile reorder) ─────────────────
 
     def handle_right_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Start tile-reorder drag from picker (right mouse button)."""
+        """Start tile-reorder drag from picker (right mouse button).
+        Shift held = copy block (no swap). Without shift = swap."""
         tile_id = self._picker_tile_at(mouse_x, mouse_y)
         if tile_id < 0:
             return
+        self._right_drag_shift = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
         if self.multi_w > 1 or self.multi_h > 1:
             sel_ids = self._get_block_ids_at(self.selected_tile_id)
             if tile_id in sel_ids:
@@ -1181,7 +1212,10 @@ class TileEditor:
                 self._remap_dst = new_top_row * 16 + new_top_col
 
     def handle_right_drag_end(self) -> None:
-        """Commit tile swap on right mouse button release."""
+        """Commit tile swap/copy on right mouse button release.
+        If shift was held at drag start, copy instead of swap."""
+        shift = getattr(self, '_right_drag_shift', False)
+
         if self._right_drag_mode == 'picker_remap' and self._remap_src >= 0:
             src = self._remap_src
             dst = self._remap_dst
@@ -1190,18 +1224,23 @@ class TileEditor:
                 tile_b = RawTilesetFormat.get_tile(self.tileset_data, dst)
                 if tile_a is not None and tile_b is not None:
                     RawTilesetFormat.set_tile(self.tileset_data, dst, tile_a.copy())
-                    RawTilesetFormat.set_tile(self.tileset_data, src, tile_b.copy())
+                    if not shift:
+                        RawTilesetFormat.set_tile(self.tileset_data, src, tile_b.copy())
                     self._invalidate_tile_cache(src)
                     self._invalidate_tile_cache(dst)
-                    if self.selected_tile_id == src:
-                        self.selected_tile_id = dst
-                    elif self.selected_tile_id == dst:
-                        self.selected_tile_id = src
+                    if not shift:
+                        if self.selected_tile_id == src:
+                            self.selected_tile_id = dst
+                        elif self.selected_tile_id == dst:
+                            self.selected_tile_id = src
                     self.select_tile(self.selected_tile_id)
                     self.dirty = True
-                    if self.on_tile_remap:
+                    if not shift and self.on_tile_remap:
                         self.on_tile_remap([(src, dst), (dst, src)])
-                    print(f"✓ Tile #{src} ↔ #{dst} (drag)")
+                    if shift:
+                        print(f"✓ Tile #{src} copiata in #{dst}")
+                    else:
+                        print(f"✓ Tile #{src} ↔ #{dst} (drag)")
 
         elif self._right_drag_mode == 'picker_block_move':
             src_top = self._remap_src
@@ -1212,44 +1251,50 @@ class TileEditor:
                 dst_row = dst_top // 16
                 dst_col = dst_top % 16
                 # Read all tiles atomically before writing
-                src_tiles: dict = {}
-                dst_tiles: dict = {}
+                src_tiles = {}
+                dst_tiles = {}
                 for r in range(self.multi_h):
                     for c in range(self.multi_w):
                         si = (src_row + r) * 16 + (src_col + c)
                         di = (dst_row + r) * 16 + (dst_col + c)
                         if 0 <= si < 256 and 0 <= di < 256:
                             src_tiles[(r, c)] = RawTilesetFormat.get_tile(self.tileset_data, si)
-                            dst_tiles[(r, c)] = RawTilesetFormat.get_tile(self.tileset_data, di)
-                # Swap tiles and collect remap pairs
-                pairs: list = []
+                            if not shift:
+                                dst_tiles[(r, c)] = RawTilesetFormat.get_tile(self.tileset_data, di)
+                # Write tiles
+                pairs = []
                 for r in range(self.multi_h):
                     for c in range(self.multi_w):
                         si = (src_row + r) * 16 + (src_col + c)
                         di = (dst_row + r) * 16 + (dst_col + c)
                         if 0 <= si < 256 and 0 <= di < 256:
                             ts = src_tiles.get((r, c))
-                            td = dst_tiles.get((r, c))
                             if ts is not None:
                                 RawTilesetFormat.set_tile(self.tileset_data, di, ts.copy())
-                            if td is not None:
-                                RawTilesetFormat.set_tile(self.tileset_data, si, td.copy())
+                            if not shift:
+                                td = dst_tiles.get((r, c))
+                                if td is not None:
+                                    RawTilesetFormat.set_tile(self.tileset_data, si, td.copy())
                             self._invalidate_tile_cache(si)
                             self._invalidate_tile_cache(di)
-                            if si != di:
+                            if si != di and not shift:
                                 pairs.append((si, di))
                                 pairs.append((di, si))
                 # Move selection to new position
                 self.selected_tile_id = dst_top
                 self.select_tile(dst_top)
                 self.dirty = True
-                if self.on_tile_remap and pairs:
+                if not shift and self.on_tile_remap and pairs:
                     self.on_tile_remap(pairs)
-                print(f"✓ Blocco {self.multi_w}x{self.multi_h} #{src_top} → #{dst_top} (drag)")
+                if shift:
+                    print(f"✓ Blocco {self.multi_w}x{self.multi_h} #{src_top} copiato in #{dst_top}")
+                else:
+                    print(f"✓ Blocco {self.multi_w}x{self.multi_h} #{src_top} ↔ #{dst_top} (drag)")
 
         self._right_drag_mode = 'none'
         self._remap_src = -1
         self._remap_dst = -1
+        self._right_drag_shift = False
 
     def increment_color(self, delta: int) -> None:
         self.current_color = (self.current_color + delta) % 256

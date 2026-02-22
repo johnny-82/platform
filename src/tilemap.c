@@ -337,8 +337,8 @@ void init_break_groups(Tilemap *map) {
         unsigned char tid;
         if (gid == 0 || !group_has_break[gid]) continue;
 
-        /* Ensure this cell has BREAKABLE + SOLID */
-        map->layers[0].attributes[i] |= (TILE_BREAKABLE | TILE_SOLID);
+        /* Ensure this cell has BREAKABLE (platform-like, not solid) */
+        map->layers[0].attributes[i] |= TILE_BREAKABLE;
 
         /* Configure break_result if not already set */
         tid = (map->header.layer_count >= 2 && map->layers[1].tile_ids[i] != 0)
@@ -370,16 +370,19 @@ void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
     }
 }
 
-/* Advance tile_id by +1 for all layer-0 cells with matching group_id.
+/* Advance tile_id by +step for all layer-0 cells with matching group_id.
+   step = door width in tiles (e.g. 2 for a 2-wide door).
    Used for door opening animation (one step per call). */
-void advance_door_tiles(Tilemap *map, unsigned char group_id) {
+void advance_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step) {
     int i, map_size;
-    if (map == NULL || group_id == 0) return;
+    if (map == NULL || group_id == 0 || step < 1) return;
+    if (layer < 0 || layer >= map->header.layer_count) return;
     map_size = map->header.width * map->header.height;
     for (i = 0; i < map_size; i++) {
+        /* Always use layer 0 group_ids as index (group_ids only stored on BG) */
         if (map->layers[0].group_ids[i] == group_id) {
-            if (map->layers[0].tile_ids[i] < 255)
-                map->layers[0].tile_ids[i]++;
+            if (map->layers[layer].tile_ids[i] + step <= 255)
+                map->layers[layer].tile_ids[i] += step;
         }
     }
     map->modified = 1;
@@ -398,6 +401,24 @@ void clear_door_solid(Tilemap *map, unsigned char group_id) {
     }
     map->modified = 1;
 }
+
+/* Revert tile_id by -step for all cells with matching group_id (close door).
+   Mirror of advance_door_tiles. */
+void revert_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step) {
+    int i, map_size;
+    if (map == NULL || group_id == 0 || step < 1) return;
+    if (layer < 0 || layer >= map->header.layer_count) return;
+    map_size = map->header.width * map->header.height;
+    for (i = 0; i < map_size; i++) {
+        /* Always use layer 0 group_ids as index (group_ids only stored on BG) */
+        if (map->layers[0].group_ids[i] == group_id) {
+            if (map->layers[layer].tile_ids[i] >= step)
+                map->layers[layer].tile_ids[i] -= step;
+        }
+    }
+    map->modified = 1;
+}
+
 
 /* Resolve animated tile: returns the actual tile_id to draw this frame.
    Inline helper used by all rendering paths. */

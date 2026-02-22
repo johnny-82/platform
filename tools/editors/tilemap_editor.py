@@ -229,6 +229,7 @@ class TilemapEditor:
         self.obj_editing_field = -1  # -1=none, 0=subtype, 1=param1, 2=param2
         self.obj_field_text = ""
         self._obj_field_rects = []  # [(pygame.Rect, field_index), ...]
+        self._wardrobe_cb_rect = None  # Wardrobe checkbox rect for door entities
 
         # Selection mode
         self.select_mode = False
@@ -246,6 +247,10 @@ class TilemapEditor:
         self._sel_move_current_pos = (0, 0)  # current top-left of moving selection
         self._sel_move_original_rect = None
         self._sel_move_clipboard = None
+
+        # Measure tool
+        self.measure_active = False
+        self.measure_start = (-1, -1)  # tile coords (map_x, map_y)
 
     def _invalidate_tile_cache(self):
         """Clear all cached tile surfaces"""
@@ -957,15 +962,16 @@ class TilemapEditor:
         """Render object editing panel (replaces attributes panel area when in object mode)"""
         panel_x = self.ATTRS_X
         panel_y = self.ATTRS_Y - 18
+        fields_x = panel_x + 140
 
         title = self.font_small.render("Oggetti", True, self.COLOR_TEXT)
         surface.blit(title, (panel_x, panel_y))
 
-        # Entity type selector buttons
+        # Entity type selector buttons (left column)
         y = panel_y + 20
         self._obj_type_btns = []
         for etype, ename in self.ENTITY_NAMES.items():
-            btn = pygame.Rect(panel_x, y, 120, 18)
+            btn = pygame.Rect(panel_x, y, 130, 18)
             self._obj_type_btns.append((btn, etype))
             color = self.ENTITY_COLORS.get(etype, (150, 150, 150))
             bg = (60, 60, 60)
@@ -980,8 +986,8 @@ class TilemapEditor:
             surface.blit(label, (btn.x + 4, btn.y + 3))
             y += 22
 
-        # Selected object properties with editable fields
-        y += 10
+        # Selected object properties (right column, starting at same Y as first button)
+        fy = panel_y + 20
         self._obj_field_rects = []
         if 0 <= self.selected_object < len(self.objects):
             obj = self.objects[self.selected_object]
@@ -990,23 +996,25 @@ class TilemapEditor:
 
             # Header + position (read-only)
             t = self.font_label.render(f"#{self.selected_object}: {ename}", True, ecolor)
-            surface.blit(t, (panel_x, y)); y += 14
+            surface.blit(t, (fields_x, fy)); fy += 14
             t = self.font_label.render(f"Pos: {obj['x']}, {obj['y']}", True, self.COLOR_TEXT)
-            surface.blit(t, (panel_x, y)); y += 16
+            surface.blit(t, (fields_x, fy)); fy += 16
 
             # Contextual labels per entity type
             if obj['type'] == self.ENT_DOOR:
                 field_labels = ["Larghezza:", "ID porta:", "Gruppo tile:"]
+                field_keys = ['subtype', 'param1', 'param2']
             elif obj['type'] == self.ENT_ITEM:
-                field_labels = ["Subtype:", "ID porta\u2192:", "Param2:"]
+                field_labels = ["Subtype:", "Param1:", "Tile ID:", "Armadio:"]
+                field_keys = ['subtype', 'param1', 'param2', 'param3']
             else:
                 field_labels = ["Subtype:", "Param1:", "Param2:"]
+                field_keys = ['subtype', 'param1', 'param2']
 
-            field_keys = ['subtype', 'param1', 'param2']
             for fi, (flabel, fkey) in enumerate(zip(field_labels, field_keys)):
                 t = self.font_label.render(flabel, True, self.COLOR_TEXT)
-                surface.blit(t, (panel_x, y + 3))
-                frect = pygame.Rect(panel_x + 80, y, 50, 18)
+                surface.blit(t, (fields_x, fy + 3))
+                frect = pygame.Rect(fields_x + 80, fy, 50, 18)
                 self._obj_field_rects.append((frect, fi))
                 # Draw field box
                 fbg = (60, 60, 80) if self.obj_editing_field == fi else (50, 50, 50)
@@ -1020,39 +1028,82 @@ class TilemapEditor:
                     ftxt = str(obj[fkey])
                 ft = self.font_label.render(ftxt, True, (220, 220, 220))
                 surface.blit(ft, (frect.x + 4, frect.y + 3))
-                y += 22
+                fy += 22
 
-            y += 4
-            t = self.font_label.render(f"Flags: {obj['flags']}  P3: {obj['param3']}", True, self.COLOR_TEXT)
-            surface.blit(t, (panel_x, y)); y += 14
+            fy += 4
+            if obj['type'] == self.ENT_DOOR:
+                is_wardrobe = (obj['flags'] & 0x02) != 0
+                # Wardrobe toggle checkbox
+                cb_rect = pygame.Rect(fields_x, fy, 12, 12)
+                pygame.draw.rect(surface, (50, 50, 50), cb_rect)
+                pygame.draw.rect(surface, (100, 100, 100), cb_rect, 1)
+                if is_wardrobe:
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+2, cb_rect.y+6), (cb_rect.x+5, cb_rect.y+9), 2)
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+5, cb_rect.y+9), (cb_rect.x+10, cb_rect.y+2), 2)
+                t = self.font_label.render("Armadio", True, self.COLOR_TEXT)
+                surface.blit(t, (fields_x + 16, fy))
+                self._wardrobe_cb_rect = cb_rect
+                fy += 16
+                t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
+            else:
+                self._wardrobe_cb_rect = None
+                t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
+            surface.blit(t, (fields_x, fy)); fy += 14
             t = self.font_label.render("DEL = elimina", True, self.COLOR_TEXT)
-            surface.blit(t, (panel_x, y))
+            surface.blit(t, (fields_x, fy)); fy += 16
         else:
             t = self.font_label.render("Click mappa = piazza", True, (150, 150, 150))
-            surface.blit(t, (panel_x, y))
-            y += 14
+            surface.blit(t, (fields_x, fy))
+            fy += 14
             t = self.font_label.render(f"Totale: {len(self.objects)}", True, (150, 150, 150))
-            surface.blit(t, (panel_x, y))
+            surface.blit(t, (fields_x, fy))
 
-        # Door animation preview
+        # Door animation preview (right column, below fields)
         if (0 <= self.selected_object < len(self.objects) and
                 self.objects[self.selected_object]['type'] == self.ENT_DOOR and
                 palette_colors is not None):
-            self._render_door_preview(surface, palette_colors)
+            self._render_door_preview(surface, palette_colors, fields_x, fy + 8)
 
-    def _render_door_preview(self, surface: pygame.Surface, palette_colors: list) -> None:
+        # Item tile preview (right column, below fields)
+        if (0 <= self.selected_object < len(self.objects) and
+                self.objects[self.selected_object]['type'] == self.ENT_ITEM and
+                palette_colors is not None):
+            tile_id = self.objects[self.selected_object].get('param2', 0)
+            if tile_id > 0 and self.tileset_data is not None:
+                t = self.font_label.render("Tile preview:", True, self.COLOR_TEXT)
+                surface.blit(t, (fields_x, fy + 8))
+                ts = self.TILE_SIZE
+                scale = 2
+                sx = (tile_id % 16) * ts
+                sy = (tile_id // 16) * ts
+                for row in range(ts):
+                    for col in range(ts):
+                        ci = int(self.tileset_data[sy + row, sx + col])
+                        if ci < len(palette_colors):
+                            color = palette_colors[ci]
+                            pygame.draw.rect(surface, color,
+                                (fields_x + col * scale, fy + 22 + row * scale,
+                                 scale, scale))
+                fy += 22 + ts * scale + 4
+
+    def _render_door_preview(self, surface: pygame.Surface, palette_colors: list,
+                             px: int = None, py: int = None) -> None:
         """Render animated door preview in the object panel."""
         obj = self.objects[self.selected_object]
         step = obj['subtype']  # tile ID advance per frame
         group_id = obj['param2']  # tile group_id
+        is_wardrobe = (obj.get('flags', 0) & 0x02) != 0
 
         if step <= 0 or group_id <= 0:
             return
 
-        # Find all tiles belonging to this door's group
+        # Find all tiles belonging to this door's group (group_ids always on layer 0)
         positions = np.argwhere(self.group_ids == group_id)
         if len(positions) == 0:
             return
+
+        # Use FG tile_ids for wardrobes, BG for normal doors
+        tile_source = self.fg_tile_ids if is_wardrobe else self.tile_ids
 
         min_row = positions[:, 0].min()
         max_row = positions[:, 0].max()
@@ -1067,9 +1118,11 @@ class TilemapEditor:
         preview_w = door_w * tile_px
         preview_h = door_h * tile_px
 
-        # Position below the object panel fields
-        px = self.ATTRS_X
-        py = self.ATTRS_Y + 200
+        # Default position fallback
+        if px is None:
+            px = self.ATTRS_X + 140
+        if py is None:
+            py = self.ATTRS_Y + 200
 
         # Frame labels
         frame_labels = ["Chiusa", "Metà", "Aperta"]
@@ -1085,7 +1138,7 @@ class TilemapEditor:
             for col in range(door_w):
                 map_r = min_row + row
                 map_c = min_col + col
-                base_tile_id = int(self.tile_ids[map_r, map_c])
+                base_tile_id = int(tile_source[map_r, map_c])
                 anim_tile_id = base_tile_id + frame * step
                 # Clamp to valid tile range
                 if anim_tile_id > 255:
@@ -1097,8 +1150,9 @@ class TilemapEditor:
                     surface.blit(tile_surf, (px + col * tile_px, py + row * tile_px))
 
         # Frame label
+        label_prefix = "Armadio: " if is_wardrobe else ""
         label = frame_labels[frame] if frame < len(frame_labels) else f"Frame {frame}"
-        t = self.font_label.render(label, True, (200, 0, 200))
+        t = self.font_label.render(f"{label_prefix}{label}", True, (200, 0, 200))
         surface.blit(t, (px, py + preview_h + 4))
 
     def _render_map_view(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
@@ -1117,6 +1171,8 @@ class TilemapEditor:
             modes.append("Obj")
         if self.paint_groups:
             modes.append("Gruppi")
+        if self.measure_active:
+            modes.append("Misura")
         mode_str = "+".join(modes) if modes else "---"
         layer_str = "FG" if self.active_layer == self.LAYER_FG else "BG"
         title = self.font_small.render(
@@ -1322,6 +1378,43 @@ class TilemapEditor:
             cy = oy + zoomed_tile // 2
             label = self.font_label.render(name, True, color)
             surface.blit(label, (cx - label.get_width() // 2, oy + zoomed_tile + 2))
+
+        # Measure tool overlay
+        if self.measure_active and self.measure_start[0] >= 0:
+            sx, sy = self.measure_start
+            # Draw start marker (green square)
+            start_px = self.MAP_VIEW_X + int((sx + 0.5 - self.camera_x) * zoomed_tile)
+            start_py = self.MAP_VIEW_Y + int((sy + 0.5 - self.camera_y) * zoomed_tile)
+            marker_sz = max(6, zoomed_tile // 3)
+            pygame.draw.rect(surface, (0, 255, 0),
+                             pygame.Rect(start_px - marker_sz // 2, start_py - marker_sz // 2,
+                                         marker_sz, marker_sz))
+
+            hx, hy = self.hover_map_pos
+            if hx >= 0:
+                end_px = self.MAP_VIEW_X + int((hx + 0.5 - self.camera_x) * zoomed_tile)
+                end_py = self.MAP_VIEW_Y + int((hy + 0.5 - self.camera_y) * zoomed_tile)
+
+                # Dashed line from start to hover
+                dx_total = end_px - start_px
+                dy_total = end_py - start_py
+                length = max(1, int((dx_total ** 2 + dy_total ** 2) ** 0.5))
+                dash_len = 8
+                for i in range(0, length, dash_len * 2):
+                    t0 = i / length
+                    t1 = min((i + dash_len) / length, 1.0)
+                    x0 = int(start_px + dx_total * t0)
+                    y0 = int(start_py + dy_total * t0)
+                    x1 = int(start_px + dx_total * t1)
+                    y1 = int(start_py + dy_total * t1)
+                    pygame.draw.line(surface, (0, 255, 0), (x0, y0), (x1, y1), 2)
+
+                # Distance label near cursor
+                tile_dx = abs(hx - sx)
+                tile_dy = abs(hy - sy)
+                dist_label = f"\u0394{tile_dx}x{tile_dy} ({max(tile_dx, tile_dy)}t)"
+                dt = self.font_small.render(dist_label, True, (0, 255, 0))
+                surface.blit(dt, (end_px + 10, end_py - 10))
 
         # Restore clip
         surface.set_clip(old_clip)
@@ -1727,14 +1820,26 @@ class TilemapEditor:
                     self.object_place_type = etype
                     return
 
-        # Object field editing (click on subtype/param1/param2 fields)
+        # Wardrobe checkbox toggle
+        if (self.object_mode and hasattr(self, '_wardrobe_cb_rect') and
+                self._wardrobe_cb_rect is not None and
+                self._wardrobe_cb_rect.collidepoint(mouse_x, mouse_y)):
+            if 0 <= self.selected_object < len(self.objects):
+                obj = self.objects[self.selected_object]
+                if obj['type'] == self.ENT_DOOR:
+                    obj['flags'] ^= 0x02  # Toggle DOOR_WARDROBE
+                    self.dirty = True
+            return
+
+        # Object field editing (click on subtype/param1/param2/param3 fields)
         if self.object_mode and self._obj_field_rects:
             for frect, fi in self._obj_field_rects:
                 if frect.collidepoint(mouse_x, mouse_y):
                     if 0 <= self.selected_object < len(self.objects):
-                        field_keys = ['subtype', 'param1', 'param2']
-                        self.obj_editing_field = fi
-                        self.obj_field_text = str(self.objects[self.selected_object][field_keys[fi]])
+                        field_keys = self._get_obj_field_keys()
+                        if fi < len(field_keys):
+                            self.obj_editing_field = fi
+                            self.obj_field_text = str(self.objects[self.selected_object][field_keys[fi]])
                     return
             # Clicking outside fields while editing: commit
             if self.obj_editing_field >= 0:
@@ -1906,6 +2011,16 @@ class TilemapEditor:
                 self.dirty = True
             return
 
+        # Measure tool toggle
+        if key == pygame.K_m:
+            if not self.measure_active:
+                self.measure_active = True
+                self.measure_start = self.hover_map_pos
+            else:
+                self.measure_active = False
+                self.measure_start = (-1, -1)
+            return
+
         if key == pygame.K_LEFT:
             self.camera_x -= 1
         elif key == pygame.K_RIGHT:
@@ -1918,12 +2033,23 @@ class TilemapEditor:
             return
         self._clamp_camera()
 
+    def _get_obj_field_keys(self):
+        """Return field keys for the currently selected object type."""
+        if 0 <= self.selected_object < len(self.objects):
+            if self.objects[self.selected_object]['type'] == self.ENT_ITEM:
+                return ['subtype', 'param1', 'param2', 'param3']
+        return ['subtype', 'param1', 'param2']
+
     def _commit_obj_field(self):
         """Commit the currently edited object field value."""
         if self.obj_editing_field < 0:
             return
         if 0 <= self.selected_object < len(self.objects):
-            field_keys = ['subtype', 'param1', 'param2']
+            field_keys = self._get_obj_field_keys()
+            if self.obj_editing_field >= len(field_keys):
+                self.obj_editing_field = -1
+                self.obj_field_text = ""
+                return
             fkey = field_keys[self.obj_editing_field]
             try:
                 val = int(self.obj_field_text) if self.obj_field_text else 0
@@ -1952,10 +2078,10 @@ class TilemapEditor:
                 return True
             elif event.key == pygame.K_TAB:
                 self._commit_obj_field()
-                # Cycle to next field (0->1->2->0)
-                self.obj_editing_field = (self.obj_editing_field + 1) % 3
+                # Cycle to next field
+                field_keys = self._get_obj_field_keys()
+                self.obj_editing_field = (self.obj_editing_field + 1) % len(field_keys)
                 if 0 <= self.selected_object < len(self.objects):
-                    field_keys = ['subtype', 'param1', 'param2']
                     self.obj_field_text = str(self.objects[self.selected_object][field_keys[self.obj_editing_field]])
                 return True
             elif event.key == pygame.K_BACKSPACE:

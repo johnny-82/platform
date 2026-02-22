@@ -21,6 +21,13 @@
 /* Sky color (palette index for empty areas) */
 #define SKY_COLOR 0
 
+/* Status bar layout */
+#define STATUSBAR_H   16    /* Status bar height */
+#define VIEWPORT_H    (SCREEN_HEIGHT - STATUSBAR_H)  /* 184 = game area */
+#define STATUSBAR_Y   VIEWPORT_H                     /* Y start of status bar */
+#define CAMERA_BIAS   32    /* Camera offset: show more above player */
+#define PLAYER_MAX_HP 5     /* Max player health */
+
 /* Tilemap */
 Tilemap *tilemap = NULL;
 
@@ -49,8 +56,133 @@ void draw_hud_message(unsigned char *buf) {
     if (hud_msg_timer <= 0 || game_font == NULL) return;
     tw = get_text_width(game_font, hud_msg);
     tx = (SCREEN_WIDTH - tw) / 2;
-    draw_font_text(buf, game_font, tx + 1, SCREEN_HEIGHT - 15, hud_msg, 0);
-    draw_font_text(buf, game_font, tx, SCREEN_HEIGHT - 16, hud_msg, 14);
+    draw_font_text(buf, game_font, tx + 1, STATUSBAR_Y + 20, hud_msg, 0);
+    draw_font_text(buf, game_font, tx, STATUSBAR_Y + 19, hud_msg, 14);
+}
+
+/* Convert integer to string (no sprintf for DOS) */
+static void int_to_str(int val, char *out) {
+    int i, len;
+    char tmp;
+    if (val <= 0) { out[0] = '0'; out[1] = '\0'; return; }
+    len = 0;
+    while (val > 0) { out[len++] = '0' + (val % 10); val /= 10; }
+    out[len] = '\0';
+    for (i = 0; i < len / 2; i++) {
+        tmp = out[i]; out[i] = out[len - 1 - i]; out[len - 1 - i] = tmp;
+    }
+}
+
+/* Status bar cache: render once, blit every frame */
+static unsigned char sb_cache[SCREEN_WIDTH * STATUSBAR_H];
+static int sb_prev_hp = -1;
+static int sb_prev_ammo = -1;
+static int sb_prev_keys = -1;
+static int sb_prev_fps = -1;
+
+/* Render status bar content into sb_cache (offset-relative, Y=0..15) */
+static void sb_render(int hp, int max_hp, int ammo,
+                      int key_count, int fps_val) {
+    int x, y, row, col;
+    int bar_x, bar_w, bar_fill, bar_h;
+    unsigned char bar_color;
+    char str[16];
+
+    /* Clear to dark background (palette 1) */
+    memset(sb_cache, 1, sizeof(sb_cache));
+    /* Top border (palette 8) */
+    memset(sb_cache, 8, SCREEN_WIDTH);
+
+    y = 3;  /* relative Y inside the 16px bar */
+
+    /* HP label + bar */
+    x = 4;
+    draw_font_text(sb_cache, game_font, x + 1, y + 1, "HP", 0);
+    draw_font_text(sb_cache, game_font, x, y, "HP", 15);
+
+    bar_x = x + 18;
+    bar_w = 50;
+    bar_h = 6;
+    /* Outline (horizontal) */
+    for (col = bar_x - 1; col <= bar_x + bar_w; col++) {
+        sb_cache[(y - 1) * SCREEN_WIDTH + col] = 8;
+        sb_cache[(y + bar_h) * SCREEN_WIDTH + col] = 8;
+    }
+    /* Outline (vertical) */
+    for (row = y; row < y + bar_h; row++) {
+        sb_cache[row * SCREEN_WIDTH + bar_x - 1] = 8;
+        sb_cache[row * SCREEN_WIDTH + bar_x + bar_w] = 8;
+    }
+    /* Fill */
+    bar_fill = (max_hp > 0) ? (bar_w * hp) / max_hp : 0;
+    if (bar_fill < 0) bar_fill = 0;
+    if (bar_fill > bar_w) bar_fill = bar_w;
+    if (hp * 100 / max_hp > 60) bar_color = 10;
+    else if (hp * 100 / max_hp > 30) bar_color = 14;
+    else bar_color = 4;
+    for (row = y; row < y + bar_h; row++) {
+        if (bar_fill > 0)
+            memset(&sb_cache[row * SCREEN_WIDTH + bar_x], bar_color, bar_fill);
+    }
+
+    /* AMMO */
+    x = 80;
+    draw_font_text(sb_cache, game_font, x + 1, y + 1, "AMMO:", 0);
+    draw_font_text(sb_cache, game_font, x, y, "AMMO:", 15);
+    int_to_str(ammo, str);
+    x += get_text_width(game_font, "AMMO:") + 2;
+    draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0);
+    draw_font_text(sb_cache, game_font, x, y, str, 14);
+
+    /* KEYS */
+    if (key_count > 0) {
+        x = 155;
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, "KEY:", 0);
+        draw_font_text(sb_cache, game_font, x, y, "KEY:", 15);
+        int_to_str(key_count, str);
+        x += get_text_width(game_font, "KEY:") + 2;
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0);
+        draw_font_text(sb_cache, game_font, x, y, str, 14);
+    }
+
+    /* FPS */
+    int_to_str(fps_val, str);
+    {
+        int fw = get_text_width(game_font, str);
+        int fx = SCREEN_WIDTH - fw - 4;
+        draw_font_text(sb_cache, game_font, fx + 1, y + 1, str, 0);
+        draw_font_text(sb_cache, game_font, fx, y, str, 10);
+    }
+}
+
+/* Draw status bar: re-render only when values change, otherwise blit cache */
+void draw_status_bar(unsigned char *buf, int hp, int max_hp, int ammo,
+                     unsigned char *keys, int fps_val) {
+    int k, key_count = 0;
+    int row;
+
+    if (game_font == NULL) return;
+
+    /* Count keys */
+    for (k = 1; k < 256; k++) {
+        if (keys[k] > 0) key_count += keys[k];
+    }
+
+    /* Check if anything changed */
+    if (hp != sb_prev_hp || ammo != sb_prev_ammo ||
+        key_count != sb_prev_keys || fps_val != sb_prev_fps) {
+        sb_render(hp, max_hp, ammo, key_count, fps_val);
+        sb_prev_hp = hp;
+        sb_prev_ammo = ammo;
+        sb_prev_keys = key_count;
+        sb_prev_fps = fps_val;
+    }
+
+    /* Fast blit: copy cached bar into framebuffer */
+    for (row = 0; row < STATUSBAR_H; row++) {
+        memcpy(&buf[(STATUSBAR_Y + row) * SCREEN_WIDTH],
+               &sb_cache[row * SCREEN_WIDTH], SCREEN_WIDTH);
+    }
 }
 
 /* Sprite save-under buffer for fast sprite erase during scrolling.
@@ -65,7 +197,7 @@ void save_sprite_under(unsigned char *buf, int x, int y, int w, int h) {
 
     for (row = 0; row < h; row++) {
         by = y + row;
-        if (by < 0 || by >= SCREEN_HEIGHT) {
+        if (by < 0 || by >= VIEWPORT_H) {
             memset(&sprite_under[row * w], SKY_COLOR, w);
             continue;
         }
@@ -91,7 +223,7 @@ void restore_sprite_under(unsigned char *buf, int x, int y, int w, int h) {
 
     for (row = 0; row < h; row++) {
         by = y + row;
-        if (by < 0 || by >= SCREEN_HEIGHT) continue;
+        if (by < 0 || by >= VIEWPORT_H) continue;
         x1 = x; x2 = x + w; pad_left = 0;
         if (x1 < 0) { pad_left = -x1; x1 = 0; }
         if (x2 > SCREEN_WIDTH) x2 = SCREEN_WIDTH;
@@ -250,7 +382,7 @@ void update_player_physics(Entity *p, int player_speed) {
 
         /* Vertical checks (narrow column) */
         narrow_x = p->x + p->w / 2 - tile_size / 2;
-        if (p->vy > 0 && check_tilemap_collision(tilemap, 0, narrow_x, p->y, narrow_w, p->h, TILE_SOLID)) {
+        if (p->vy > 0 && check_tilemap_collision(tilemap, 0, narrow_x, p->y, narrow_w, p->h, TILE_SOLID | TILE_BREAKABLE)) {
             /* Hit floor: land and exit ladder */
             p->y = ((p->y + p->h) / tile_size) * tile_size - p->h;
             p->on_ladder = 0;
@@ -287,7 +419,7 @@ void update_player_physics(Entity *p, int player_speed) {
             p->on_ladder = 0;
             p->vy = 0;
             /* Check ground under feet */
-            if (check_tilemap_collision(tilemap, 0, p->x, p->y + 1, p->w, p->h, TILE_SOLID | TILE_PLATFORM)) {
+            if (check_tilemap_collision(tilemap, 0, p->x, p->y + p->h, p->w, 1, TILE_SOLID | TILE_PLATFORM | TILE_BREAKABLE)) {
                 p->on_ground = 1;
             }
         }
@@ -361,42 +493,81 @@ void update_player_physics(Entity *p, int player_speed) {
     p->y += p->vy;
     p->on_ground = 0;
 
+    /* Foot hitbox: narrow central strip for vertical landing checks */
+    {
+    int foot_x = p->x + p->w / 2;  /* center pixel */
+    int foot_w = 1;
+
     if (p->vy >= 0) {
         /* Falling or stationary: check SOLID landing */
-        if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+        if (check_tilemap_collision(tilemap, 0, foot_x, p->y, foot_w, p->h, TILE_SOLID)) {
             /* Snap to top of solid tile */
             p->y = ((p->y + p->h) / tile_size) * tile_size - p->h;
             p->vy = 0;
             p->on_ground = 1;
         }
-        /* Check PLATFORM landing: only if sprite bottom actually overlaps a
-           PLATFORM tile AND previous bottom was above that tile's top edge */
-        else if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_PLATFORM)) {
+        /* Check PLATFORM landing (standard) */
+        else if (check_tilemap_collision(tilemap, 0, foot_x, p->y + p->h - 1, foot_w, 1, TILE_PLATFORM)) {
             int bottom_ty = (p->y + p->h - 1) / tile_size;
             int platform_top = bottom_ty * tile_size;
             int prev_bottom = prev_y + p->h;
 
-            /* Only land if previous bottom was at or above the platform top */
             if (prev_bottom <= platform_top) {
                 p->y = platform_top - p->h;
                 p->vy = 0;
                 p->on_ground = 1;
             }
         }
+        /* Check BREAKABLE landing: only land on TOP tiles of a group
+           (no same-group tile directly above) */
+        else if (check_tilemap_collision(tilemap, 0, foot_x, p->y + p->h - 1, foot_w, 1, TILE_BREAKABLE)) {
+            int bottom_ty = (p->y + p->h - 1) / tile_size;
+            int left_tx  = foot_x / tile_size;
+            int right_tx = (foot_x + foot_w - 1) / tile_size;
+            int platform_top = bottom_ty * tile_size;
+            int prev_bottom = prev_y + p->h;
+            int can_land = 0;
+
+            if (prev_bottom <= platform_top) {
+                int ctx;
+                for (ctx = left_tx; ctx <= right_tx; ctx++) {
+                    int idx, above_idx;
+                    unsigned char gid;
+                    if (ctx < 0 || ctx >= tilemap->header.width ||
+                        bottom_ty < 0 || bottom_ty >= tilemap->header.height) continue;
+                    idx = bottom_ty * tilemap->header.width + ctx;
+                    if (!(tilemap->layers[0].attributes[idx] & TILE_BREAKABLE)) continue;
+                    gid = tilemap->layers[0].group_ids[idx];
+                    /* Standalone tile (no group) → always landable */
+                    if (gid == 0) { can_land = 1; break; }
+                    /* Grouped: only if no same-group tile directly above */
+                    if (bottom_ty > 0) {
+                        above_idx = (bottom_ty - 1) * tilemap->header.width + ctx;
+                        if (tilemap->layers[0].group_ids[above_idx] == gid) continue;
+                    }
+                    can_land = 1; break;
+                }
+            }
+            if (can_land) {
+                p->y = platform_top - p->h;
+                p->vy = 0;
+                p->on_ground = 1;
+            }
+        }
     } else {
-        /* Jumping up: check ceiling (SOLID only) */
+        /* Jumping up: check ceiling (SOLID only, breakable handled separately) */
         if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
-            /* Identify top tile row before snapping */
+            /* Push down to bottom of ceiling tile */
+            p->y = ((p->y / tile_size) + 1) * tile_size;
+            p->vy = 0;
+        }
+        /* Break any BREAKABLE tiles along the player's top edge (head hit) */
+        if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_BREAKABLE)) {
             int head_ty  = p->y / tile_size;
             int left_tx  = p->x / tile_size;
             int right_tx = (p->x + p->w - 1) / tile_size;
             int btx;
 
-            /* Push down to bottom of ceiling tile */
-            p->y = ((p->y / tile_size) + 1) * tile_size;
-            p->vy = 0;
-
-            /* Break any BREAKABLE tiles along the player's top edge */
             for (btx = left_tx; btx <= right_tx; btx++) {
                 if (btx >= 0 && btx < tilemap->header.width &&
                     head_ty >= 0 && head_ty < tilemap->header.height) {
@@ -416,6 +587,7 @@ void update_player_physics(Entity *p, int player_speed) {
             }
         }
     }
+    } /* end foot hitbox block */
 
 world_bounds:
     /* World bounds */
@@ -461,6 +633,7 @@ void demo_with_background(void) {
     int fps_frame_count = 0;
     int palette_loaded = 0;
     int player_ammo = 30;
+    int player_hp = PLAYER_MAX_HP;
     int shoot_cooldown = 0;
     int anim_ticked = 0;
     FILE *fp = NULL;
@@ -556,8 +729,8 @@ void demo_with_background(void) {
                 Entity *door = spawn_entity(ENT_DOOR, obj->x, obj->y, NULL);
                 if (door != NULL) {
                     door->subtype = obj->subtype;
-                    door->param1 = obj->param1;  /* Door ID (0=unlocked) */
-                    door->param2 = obj->param2;  /* group_id of tiles */
+                    door->param1 = obj->param1;  /* Door ID (also teleport pair) */
+                    door->param2 = obj->param2;  /* Tile group ID */
                     door->flags = obj->flags;
                     door->state = DOOR_CLOSED;
                 }
@@ -568,8 +741,13 @@ void demo_with_background(void) {
                 if (item != NULL) {
                     item->subtype = obj->subtype;
                     item->param1 = obj->param1;  /* Door ID this key opens */
-                    item->param2 = obj->param2;
+                    item->param2 = obj->param2;  /* Tile ID for visual (0=sprite) */
+                    item->param3 = obj->param3;  /* Wardrobe door_id (0=free) */
                     item->flags = obj->flags;
+                    /* Items inside a wardrobe start hidden */
+                    if (item->param3 > 0) {
+                        item->flags |= ITEM_HIDDEN;
+                    }
                 }
             }
         }
@@ -678,6 +856,8 @@ void demo_with_background(void) {
             Entity *e = &entities[i];
             if (e->type != ENT_ITEM || !e->active) continue;
             if (e->subtype != ITEM_KEY) continue;
+            if (e->flags & ITEM_HIDDEN) continue;  /* Inside wardrobe */
+            if (e->param3 > 0) continue;  /* Wardrobe items collected via ALT */
             /* AABB overlap test */
             if (player->x < e->x + e->w && player->x + player->w > e->x &&
                 player->y < e->y + e->h && player->y + player->h > e->y) {
@@ -704,19 +884,45 @@ void demo_with_background(void) {
             for (i = 0; i < MAX_ENTITIES; i++) {
                 Entity *e = &entities[i];
                 if (e->type != ENT_DOOR || !e->active) continue;
-                if (e->state != DOOR_CLOSED) continue;
                 /* Proximity check: player AABB expanded by 8px margin */
-                if (player->x - 8 < e->x + e->w && player->x + player->w + 8 > e->x &&
-                    player->y - 8 < e->y + e->h && player->y + player->h + 8 > e->y) {
+                if (!(player->x - 8 < e->x + e->w && player->x + player->w + 8 > e->x &&
+                      player->y - 8 < e->y + e->h && player->y + player->h + 8 > e->y))
+                    continue;
+
+                if (e->state == DOOR_CLOSED) {
                     unsigned char door_id = (unsigned char)e->param1;
-                    if (door_id == 0 || player_keys[door_id] > 0) {
-                        /* Consume key if locked */
-                        if (door_id > 0) player_keys[door_id]--;
+                    /* Wardrobes always open without a key */
+                    if ((e->flags & DOOR_WARDROBE) ||
+                        door_id == 0 || (e->flags & DOOR_UNLOCKED) || player_keys[door_id] > 0) {
+                        /* Consume key if locked (not wardrobe, not unlocked) */
+                        if (door_id > 0 && !(e->flags & DOOR_WARDROBE) && !(e->flags & DOOR_UNLOCKED))
+                            player_keys[door_id]--;
                         e->state = DOOR_OPENING;
                         e->timer = DOOR_ANIM_FRAMES * DOOR_ANIM_SPEED;
-                        show_hud_message("Porta aperta!");
                     } else {
                         show_hud_message("Porta bloccata, serve una chiave");
+                    }
+                } else if (e->state == DOOR_OPEN && (e->flags & DOOR_WARDROBE)) {
+                    /* Wardrobe is open: collect items inside */
+                    int j;
+                    unsigned char wid = (unsigned char)e->param1;
+                    for (j = 0; j < MAX_ENTITIES; j++) {
+                        Entity *item = &entities[j];
+                        if (item->type != ENT_ITEM || !item->active) continue;
+                        if (item->flags & ITEM_HIDDEN) continue;
+                        if ((unsigned char)item->param3 != wid) continue;
+                        /* Collect item */
+                        if (item->subtype == ITEM_KEY) {
+                            player_keys[(unsigned char)item->param1]++;
+                            show_hud_message("Chiave raccolta!");
+                        } else {
+                            show_hud_message("Oggetto raccolto!");
+                        }
+                        item->active = 0;
+                        item->type = ENT_NONE;
+                        bg_rebuild = 1;
+                        clean_bg_valid = 0;
+                        break;
                     }
                 }
             }
@@ -725,17 +931,94 @@ void demo_with_background(void) {
         /* === Door animation update === */
         for (i = 0; i < MAX_ENTITIES; i++) {
             Entity *e = &entities[i];
+            int door_layer;
+            int door_step;
             if (e->type != ENT_DOOR || !e->active) continue;
-            if (e->state != DOOR_OPENING) continue;
-            e->timer--;
-            /* Advance tile every DOOR_ANIM_SPEED ticks */
-            if (e->timer > 0 && (e->timer % DOOR_ANIM_SPEED) == 0) {
-                advance_door_tiles(tilemap, (unsigned char)e->param2);
+
+            door_layer = (e->flags & DOOR_WARDROBE) ? 1 : 0;
+            door_step = e->subtype > 0 ? e->subtype : 1;
+
+            if (e->state == DOOR_OPENING) {
+                e->timer--;
+                /* Advance tile every DOOR_ANIM_SPEED ticks */
+                if (e->timer >= 0 && (e->timer % DOOR_ANIM_SPEED) == 0) {
+                    advance_door_tiles(tilemap, door_layer,
+                                       (unsigned char)e->param2, door_step);
+                    bg_rebuild = 1;
+                    clean_bg_valid = 0;
+                }
+                if (e->timer <= 0) {
+                    e->state = DOOR_OPEN;
+                    if (e->flags & DOOR_WARDROBE) {
+                        /* Wardrobe: reveal hidden items, stay open */
+                        int j;
+                        unsigned char wid = (unsigned char)e->param1;
+                        for (j = 0; j < MAX_ENTITIES; j++) {
+                            if (entities[j].type == ENT_ITEM && entities[j].active &&
+                                (unsigned char)entities[j].param3 == wid) {
+                                entities[j].flags &= ~ITEM_HIDDEN;
+                            }
+                        }
+                        e->timer = 0; /* Stay open indefinitely */
+                        bg_rebuild = 1;
+                        clean_bg_valid = 0;
+                    } else {
+                        /* Normal door: pause then teleport */
+                        e->timer = DOOR_OPEN_PAUSE;
+                    }
+                }
+            } else if (e->state == DOOR_OPEN) {
+                if (e->flags & DOOR_WARDROBE) {
+                    /* Wardrobe stays open — nothing to do */
+                } else {
+                    e->timer--;
+                    if (e->timer <= 0) {
+                        /* Pause over: teleport player to matching door */
+                        unsigned char door_id = (unsigned char)e->param1;
+                        if (door_id > 0 && player != NULL) {
+                            int j;
+                            for (j = 0; j < MAX_ENTITIES; j++) {
+                                Entity *dest = &entities[j];
+                                if (dest == e) continue;
+                                if (dest->type != ENT_DOOR || !dest->active) continue;
+                                if ((unsigned char)dest->param1 == door_id) {
+                                    dest->flags |= DOOR_UNLOCKED;
+                                    e->flags |= DOOR_UNLOCKED;
+                                    player->x = dest->x;
+                                    player->y = dest->y;
+                                    bg_rebuild = 1;
+                                    clean_bg_valid = 0;
+                                    break;
+                                }
+                            }
+                        }
+                        /* Start closing animation (reverse) */
+                        e->state = DOOR_CLOSING;
+                        e->timer = DOOR_ANIM_FRAMES * DOOR_ANIM_SPEED;
+                    }
+                }
+            } else if (e->state == DOOR_CLOSING) {
+                e->timer--;
+                /* Revert tile every DOOR_ANIM_SPEED ticks */
+                if (e->timer >= 0 && (e->timer % DOOR_ANIM_SPEED) == 0) {
+                    revert_door_tiles(tilemap, door_layer,
+                                      (unsigned char)e->param2, door_step);
+                    bg_rebuild = 1;
+                    clean_bg_valid = 0;
+                }
+                if (e->timer <= 0) {
+                    e->state = DOOR_CLOSED;
+                    bg_rebuild = 1;
+                    clean_bg_valid = 0;
+                }
             }
-            if (e->timer <= 0) {
-                e->state = DOOR_OPEN;
-                clear_door_solid(tilemap, (unsigned char)e->param2);
-            }
+        }
+
+        /* Door tiles changed: force background rebuild this frame */
+        if (tilemap != NULL && tilemap->modified) {
+            tilemap->modified = 0;
+            clean_bg_valid = 0;
+            bg_rebuild = 1;
         }
 
         /* Update animation for all entities */
@@ -747,13 +1030,13 @@ void demo_with_background(void) {
 
         /* Camera follows player */
         camera_x = player->x - 160 + player->w / 2;
-        camera_y = player->y - 100 + player->h / 2;
+        camera_y = player->y - VIEWPORT_H / 2 - CAMERA_BIAS + player->h / 2;
 
         /* Clamp camera to world bounds */
         if (camera_x < 0) camera_x = 0;
         if (camera_x > world_w - 320) camera_x = world_w - 320;
         if (camera_y < 0) camera_y = 0;
-        if (camera_y > world_h - 200) camera_y = world_h - 200;
+        if (camera_y > world_h - VIEWPORT_H) camera_y = world_h - VIEWPORT_H;
 
         /* Player screen position */
         screen_x = player->x - camera_x;
@@ -765,7 +1048,7 @@ void demo_with_background(void) {
             int dx = camera_x - last_camera_x;
             int dy = camera_y - last_camera_y;
 
-            if (bg_rebuild || abs(dx) >= 160 || abs(dy) >= 100) {
+            if (bg_rebuild || abs(dx) >= 160 || abs(dy) >= VIEWPORT_H / 2) {
                 /* Full redraw: BG + FG composited */
                 sprite_under_valid = 0;
                 memset(buffer, SKY_COLOR, 64000u);
@@ -789,7 +1072,7 @@ void demo_with_background(void) {
                     for (ey = 0; ey < spr_h; ey++) {
                         int by = old_screen_y + ey;
                         if (by < 0) continue;
-                        if (by >= 200) break;
+                        if (by >= VIEWPORT_H) break;
                         ex1 = (old_screen_x < 0) ? 0 : old_screen_x;
                         ex2 = (old_screen_x + spr_w > 320) ? 320 : old_screen_x + spr_w;
                         if (ex1 < ex2)
@@ -809,7 +1092,7 @@ void demo_with_background(void) {
 
                 if (dx != 0) {
                     if (dx > 0) {
-                        for (row = 0; row < 200; row++) {
+                        for (row = 0; row < VIEWPORT_H; row++) {
                             memmove(&buffer[row * 320],
                                     &buffer[row * 320 + dx],
                                     320 - dx);
@@ -817,7 +1100,7 @@ void demo_with_background(void) {
                         }
                     } else {
                         int adx = -dx;
-                        for (row = 0; row < 200; row++) {
+                        for (row = 0; row < VIEWPORT_H; row++) {
                             memmove(&buffer[row * 320 + adx],
                                     &buffer[row * 320],
                                     320 - adx);
@@ -829,13 +1112,13 @@ void demo_with_background(void) {
                 if (dy != 0) {
                     if (dy > 0) {
                         memmove(buffer, &buffer[dy * 320],
-                                (unsigned)(200 - dy) * 320);
-                        memset(&buffer[(200 - dy) * 320], SKY_COLOR,
+                                (unsigned)(VIEWPORT_H - dy) * 320);
+                        memset(&buffer[(VIEWPORT_H - dy) * 320], SKY_COLOR,
                                (unsigned)dy * 320);
                     } else {
                         int ady = -dy;
                         memmove(&buffer[ady * 320], buffer,
-                                (unsigned)(200 - ady) * 320);
+                                (unsigned)(VIEWPORT_H - ady) * 320);
                         memset(buffer, SKY_COLOR, (unsigned)ady * 320);
                     }
                 }
@@ -845,16 +1128,16 @@ void demo_with_background(void) {
                     if (dx > 0) {
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
-                                           320 - dx, 0, dx, 200);
+                                           320 - dx, 0, dx, VIEWPORT_H);
                     } else if (dx < 0) {
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
-                                           0, 0, -dx, 200);
+                                           0, 0, -dx, VIEWPORT_H);
                     }
                     if (dy > 0) {
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
-                                           0, 200 - dy, 320, dy);
+                                           0, VIEWPORT_H - dy, 320, dy);
                     } else if (dy < 0) {
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y,
@@ -866,16 +1149,16 @@ void demo_with_background(void) {
                         if (dx > 0) {
                             draw_tilemap_strip(buffer, tilemap, 1,
                                                camera_x, camera_y,
-                                               320 - dx, 0, dx, 200);
+                                               320 - dx, 0, dx, VIEWPORT_H);
                         } else if (dx < 0) {
                             draw_tilemap_strip(buffer, tilemap, 1,
                                                camera_x, camera_y,
-                                               0, 0, -dx, 200);
+                                               0, 0, -dx, VIEWPORT_H);
                         }
                         if (dy > 0) {
                             draw_tilemap_strip(buffer, tilemap, 1,
                                                camera_x, camera_y,
-                                               0, 200 - dy, 320, dy);
+                                               0, VIEWPORT_H - dy, 320, dy);
                         } else if (dy < 0) {
                             draw_tilemap_strip(buffer, tilemap, 1,
                                                camera_x, camera_y,
@@ -895,7 +1178,7 @@ void demo_with_background(void) {
                         int row, cx1, cx2;
                         /* Clear rect to sky */
                         for (row = gy; row < gy + gh; row++) {
-                            if (row < 0 || row >= 200) continue;
+                            if (row < 0 || row >= VIEWPORT_H) continue;
                             cx1 = (gx < 0) ? 0 : gx;
                             cx2 = (gx + gw > 320) ? 320 : gx + gw;
                             if (cx1 < cx2)
@@ -907,26 +1190,6 @@ void demo_with_background(void) {
                         if (tilemap->header.layer_count >= 2)
                             draw_tilemap_strip(buffer, tilemap, 1,
                                                camera_x, camera_y, gx, gy, gw, gh);
-                    }
-                }
-
-                /* Restore FPS area after shift */
-                {
-                    int fy;
-                    int fps_h = 14 + abs(dy);
-                    if (fps_h > 30) fps_h = 30;
-                    for (fy = 0; fy < fps_h; fy++) {
-                        memset(&buffer[fy * 320 + 280], SKY_COLOR, 40);
-                    }
-                    if (tilemap != NULL) {
-                        draw_tilemap_strip(buffer, tilemap, 0,
-                                           camera_x, camera_y,
-                                           280, 0, 40, fps_h);
-                        if (tilemap->header.layer_count >= 2) {
-                            draw_tilemap_strip(buffer, tilemap, 1,
-                                               camera_x, camera_y,
-                                               280, 0, 40, fps_h);
-                        }
                     }
                 }
 
@@ -946,7 +1209,7 @@ void demo_with_background(void) {
             sprite_under_valid = 1;
 
             /* Draw all entities (sprites) */
-            draw_entities(buffer, camera_x, camera_y);
+            draw_entities(buffer, tilemap, camera_x, camera_y);
 
             /* Draw bullets (over sprites, under FG layer) */
             draw_bullets(buffer, camera_x, camera_y);
@@ -956,9 +1219,9 @@ void demo_with_background(void) {
                 draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
             }
 
-            /* FPS counter */
-            draw_fps(buffer, fps_display);
-            draw_hud_message(buffer);
+            /* Status bar */
+            draw_status_bar(buffer, player_hp, PLAYER_MAX_HP, player_ammo,
+                            player_keys, fps_display);
 
             /* Full screen flip */
             flip_buffer();
@@ -995,13 +1258,13 @@ void demo_with_background(void) {
                 clean_bg_valid = 1;
 
                 /* Draw entities + bullets + FG overlay for transition frame */
-                draw_entities(buffer, camera_x, camera_y);
+                draw_entities(buffer, tilemap, camera_x, camera_y);
                 draw_bullets(buffer, camera_x, camera_y);
                 if (tilemap != NULL && tilemap->header.layer_count >= 2) {
                     draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
                 }
-                draw_fps(buffer, fps_display);
-            draw_hud_message(buffer);
+                draw_status_bar(buffer, player_hp, PLAYER_MAX_HP, player_ammo,
+                                player_keys, fps_display);
                 flip_buffer();
             } else {
                 /* Normal dirty rect frame */
@@ -1009,13 +1272,7 @@ void demo_with_background(void) {
                 /* 1. Erase old sprite by restoring from clean_bg */
                 restore_rect(buffer, clean_bg, old_screen_x, old_screen_y, spr_w, spr_h);
 
-                /* 2. Erase old FPS counter area */
-                restore_rect(buffer, clean_bg, 288, 4, 32, 10);
-
-                /* 2a. Erase old HUD message area */
-                restore_rect(buffer, clean_bg, 0, SCREEN_HEIGHT - 18, SCREEN_WIDTH, 18);
-
-                /* 2b. Erase old bullet positions from clean_bg */
+                /* 2a. Erase old bullet positions from clean_bg */
                 for (i = 0; i < MAX_BULLETS; i++) {
                     if (old_bul_act[i]) {
                         restore_rect(buffer, clean_bg,
@@ -1035,7 +1292,7 @@ void demo_with_background(void) {
                 }
 
                 /* 3. Draw all entities */
-                draw_entities(buffer, camera_x, camera_y);
+                draw_entities(buffer, tilemap, camera_x, camera_y);
 
                 /* Draw bullets */
                 draw_bullets(buffer, camera_x, camera_y);
@@ -1045,9 +1302,9 @@ void demo_with_background(void) {
                     draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
                 }
 
-                /* 5. FPS counter */
-                draw_fps(buffer, fps_display);
-            draw_hud_message(buffer);
+                /* 5. Status bar */
+                draw_status_bar(buffer, player_hp, PLAYER_MAX_HP, player_ammo,
+                                player_keys, fps_display);
 
                 if (anim_ticked) {
                     /* Animation frame changed: full flip to show all updated tiles */
@@ -1063,11 +1320,8 @@ void demo_with_background(void) {
                         flip_buffer_dirty(dx1, dy1, dx2, dy2);
                     }
 
-                    /* 7. Partial flip: FPS area */
-                    flip_buffer_dirty(288, 4, 320, 14);
-
-                    /* 7b. Partial flip: HUD message area */
-                    flip_buffer_dirty(0, SCREEN_HEIGHT - 18, SCREEN_WIDTH, SCREEN_HEIGHT);
+                    /* 7. Partial flip: status bar */
+                    flip_buffer_dirty(0, STATUSBAR_Y, SCREEN_WIDTH, SCREEN_HEIGHT);
 
                     /* 8. Partial flip: bullet dirty rects */
                     for (i = 0; i < MAX_BULLETS; i++) {

@@ -42,7 +42,7 @@ static int bullet_hit_entity(Bullet *b) {
     if (b->owner == BULLET_OWNER_PLAYER) {
         for (i = 0; i < MAX_ENTITIES; i++) {
             Entity *e = &entities[i];
-            if (!e->active || e->type == ENT_NONE || e->type == ENT_PLAYER) continue;
+            if (!e->active || e->type == ENT_NONE || e->type == ENT_PLAYER || e->type == ENT_DOOR) continue;
             /* Simple AABB */
             if (b->x >= e->x && b->x < e->x + e->w &&
                 b->y >= e->y && b->y < e->y + e->h) {
@@ -105,6 +105,20 @@ void update_bullets(Tilemap *map) {
                 int tx = b->x / map->tile_size;
                 int ty = b->y / map->tile_size;
                 int idx = ty * map->header.width + tx;
+                unsigned char gid = map->layers[0].group_ids[idx];
+
+                if (gid > 0 && map->group_hp[gid] > 1) {
+                    /* Group hit absorbed: decrement HP but keep the cell
+                       breakable so any tile in the group can be hit again. */
+                    map->group_hp[gid]--;
+                    kill_bullet(b);
+                    break;
+                }
+
+                /* gid==0 (standalone) or group_hp reached 1 → break now */
+                if (gid > 0)
+                    map->group_hp[gid] = 0;
+
                 /* Break FG tile if present, otherwise BG */
                 if (map->header.layer_count >= 2 &&
                     map->layers[1].tile_ids[idx] != 0)

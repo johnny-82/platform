@@ -18,15 +18,25 @@
 
 /* Item subtypes */
 #define ITEM_KEY      1   /* Collectible key (param1 = door ID it opens) */
+#define ITEM_GENERIC  2   /* Generic item inside wardrobe */
+
+/* Item flags */
+#define ITEM_HIDDEN   0x01 /* Not visible/collectible (inside closed wardrobe) */
 
 /* Door states */
 #define DOOR_CLOSED   0
 #define DOOR_OPENING  1
 #define DOOR_OPEN     2
+#define DOOR_CLOSING  3
+
+/* Door flags */
+#define DOOR_UNLOCKED    0x01 /* Door unlocked by teleport (no key needed) */
+#define DOOR_WARDROBE    0x02 /* Wardrobe: animates FG, no teleport */
 
 /* Door animation */
-#define DOOR_ANIM_FRAMES 4   /* Consecutive tiles in tileset */
+#define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */
 #define DOOR_ANIM_SPEED  4   /* Game ticks per animation step */
+#define DOOR_OPEN_PAUSE  18  /* Ticks to show fully-open frame before teleport */
 
 typedef struct {
     int type;              /* ENT_NONE = slot is free */
@@ -45,7 +55,7 @@ typedef struct {
     int state;             /* Generic state (IDLE, PATROL, DEAD...) */
     int health;            /* Hit points */
     int timer;             /* Generic countdown for states */
-    int param1, param2;    /* Entity-specific parameters */
+    int param1, param2, param3; /* Entity-specific parameters */
     unsigned char flags;   /* Bitflags specific to type */
 } Entity;
 
@@ -61,8 +71,8 @@ Entity* spawn_entity(int type, int x, int y, SpriteSheet *spr);
 /* Advance animation frame if entity is moving */
 void update_entity_animation(Entity *e);
 
-/* Draw all active entities to buffer */
-void draw_entities(unsigned char *buf, int cam_x, int cam_y);
+/* Draw all active entities to buffer (map needed for tile-based items) */
+void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y);
 
 /* Draw FG layer tiles over each active entity's screen rect */
 void draw_fg_over_entities(unsigned char *buf, Tilemap *map, int layer,

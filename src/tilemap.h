@@ -109,11 +109,15 @@ void init_break_groups(Tilemap *map);
 void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
                        int offset);
 
-/* Door helpers: advance tile_id by +1 for all cells with matching group_id */
-void advance_door_tiles(Tilemap *map, unsigned char group_id);
+/* Door helpers: advance tile_id by +step for all cells with matching group_id.
+   step = door width in tiles (e.g. 2 for a 2-wide door). */
+void advance_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step);
 
 /* Remove TILE_SOLID from all cells with matching group_id on layer 0 */
 void clear_door_solid(Tilemap *map, unsigned char group_id);
+
+/* Revert tile_id by -step for all cells with matching group_id (close door) */
+void revert_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step);
 
 /* Rendering */
 void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,

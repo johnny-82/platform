@@ -36,6 +36,7 @@ Entity* spawn_entity(int type, int x, int y, SpriteSheet *spr) {
             e->timer = 0;
             e->param1 = 0;
             e->param2 = 0;
+            e->param3 = 0;
             e->flags = 0;
             e->sprite = spr;
 
@@ -76,7 +77,7 @@ void update_entity_animation(Entity *e) {
 }
 
 /* Draw all active entities to buffer */
-void draw_entities(unsigned char *buf, int cam_x, int cam_y) {
+void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
     int i;
     Entity *e;
     int screen_x, screen_y;
@@ -88,12 +89,21 @@ void draw_entities(unsigned char *buf, int cam_x, int cam_y) {
         /* ENT_DOOR has no sprite — door visuals are tilemap tiles */
         if (e->type == ENT_DOOR) continue;
 
+        /* Hidden items (inside closed wardrobe) are not drawn */
+        if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
+
         screen_x = e->x - cam_x;
         screen_y = e->y - cam_y;
 
         /* Skip if completely off-screen */
         if (screen_x + e->w < 0 || screen_x >= SCREEN_WIDTH) continue;
         if (screen_y + e->h < 0 || screen_y >= SCREEN_HEIGHT) continue;
+
+        /* Tile-based item: draw tile from tileset instead of sprite */
+        if (e->type == ENT_ITEM && e->sprite == NULL && e->param2 > 0 && map != NULL) {
+            draw_tilemap_tile_transparent(buf, map, e->param2, screen_x, screen_y);
+            continue;
+        }
 
         if (e->sprite == NULL) continue;
 
@@ -107,22 +117,35 @@ void draw_fg_over_entities(unsigned char *buf, Tilemap *map, int layer,
     int i;
     Entity *e;
     int screen_x, screen_y;
+    int ew, eh;
 
     if (map == NULL || layer >= map->header.layer_count) return;
 
     for (i = 0; i < MAX_ENTITIES; i++) {
         e = &entities[i];
         if (e->type == ENT_NONE || !e->active) continue;
-        if (e->sprite == NULL) continue;
+        if (e->type == ENT_DOOR) continue;
+        if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
+
+        /* Determine size: use sprite dimensions or tile_size for tile-based items */
+        if (e->sprite != NULL) {
+            ew = e->w;
+            eh = e->h;
+        } else if (e->type == ENT_ITEM && e->param2 > 0) {
+            ew = map->tile_size;
+            eh = map->tile_size;
+        } else {
+            continue;
+        }
 
         screen_x = e->x - cam_x;
         screen_y = e->y - cam_y;
 
         /* Skip if completely off-screen */
-        if (screen_x + e->w < 0 || screen_x >= SCREEN_WIDTH) continue;
-        if (screen_y + e->h < 0 || screen_y >= SCREEN_HEIGHT) continue;
+        if (screen_x + ew < 0 || screen_x >= SCREEN_WIDTH) continue;
+        if (screen_y + eh < 0 || screen_y >= SCREEN_HEIGHT) continue;
 
         draw_fg_over_rect(buf, map, layer, cam_x, cam_y,
-                          screen_x, screen_y, e->w, e->h);
+                          screen_x, screen_y, ew, eh);
     }
 }
