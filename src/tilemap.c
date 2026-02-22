@@ -354,22 +354,6 @@ void init_break_groups(Tilemap *map) {
     }
 }
 
-/* Set up break_result entries for a set of tile IDs with a fixed offset.
-   Example: door tiles {72,73,88,89}, offset=4
-   → tile 72 breaks to 76, tile 73 to 77, etc. */
-void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
-                       int offset) {
-    int i, tid, res;
-    if (map == NULL || tile_ids == NULL) return;
-    for (i = 0; i < count; i++) {
-        tid = tile_ids[i];
-        res = tid + offset;
-        if (res < 0)   res = 0;
-        if (res > 255) res = 255;
-        map->break_result[tid] = (unsigned char)res;
-    }
-}
-
 /* Advance tile_id by +step for all layer-0 cells with matching group_id.
    step = door width in tiles (e.g. 2 for a 2-wide door).
    Used for door opening animation (one step per call). */
@@ -383,20 +367,6 @@ void advance_door_tiles(Tilemap *map, int layer, unsigned char group_id, int ste
         if (map->layers[0].group_ids[i] == group_id) {
             if (map->layers[layer].tile_ids[i] + step <= 255)
                 map->layers[layer].tile_ids[i] += step;
-        }
-    }
-    map->modified = 1;
-}
-
-/* Remove TILE_SOLID from all layer-0 cells with matching group_id.
-   Called when a door finishes opening. */
-void clear_door_solid(Tilemap *map, unsigned char group_id) {
-    int i, map_size;
-    if (map == NULL || group_id == 0) return;
-    map_size = map->header.width * map->header.height;
-    for (i = 0; i < map_size; i++) {
-        if (map->layers[0].group_ids[i] == group_id) {
-            map->layers[0].attributes[i] &= ~TILE_SOLID;
         }
     }
     map->modified = 1;
@@ -565,7 +535,6 @@ void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
     int screen_x, screen_y;
     unsigned char *tile_ids;
     unsigned char *base_attrs;  /* layer-0 master attributes (editor stores all flags here) */
-    static int frame_count = 0;
 
     if (layer >= map->header.layer_count) return;
 
@@ -701,18 +670,6 @@ unsigned char get_tile_attribute(Tilemap *map, int layer, int world_x, int world
     return map->layers[layer].attributes[tile_idx];
 }
 
-/* Check if tile at world coordinates has SOLID attribute */
-int is_tile_solid(Tilemap *map, int layer, int world_x, int world_y) {
-    unsigned char attr = get_tile_attribute(map, layer, world_x, world_y);
-    return (attr & TILE_SOLID) ? 1 : 0;
-}
-
-/* Check if tile at world coordinates has PLATFORM attribute */
-int is_tile_platform(Tilemap *map, int layer, int world_x, int world_y) {
-    unsigned char attr = get_tile_attribute(map, layer, world_x, world_y);
-    return (attr & TILE_PLATFORM) ? 1 : 0;
-}
-
 /* Check collision between sprite rect and tiles with given attributes */
 int check_tilemap_collision(Tilemap *map, int layer,
                             int x, int y, int w, int h,
@@ -754,67 +711,6 @@ int check_tilemap_collision(Tilemap *map, int layer,
     }
 
     return 0;  /* No collision */
-}
-
-/* Get the tile Y of the platform the sprite would land on, or -1 if none */
-int get_platform_landing_tile_y(Tilemap *map, int layer,
-                                 int x, int y, int w, int h,
-                                 int prev_y, int vy) {
-    int tile_size = map->tile_size;
-    int width = map->header.width;
-    int height = map->header.height;
-
-    int left_tx, right_tx, bottom_ty, prev_ty;
-    int tx, ty, tile_idx;
-    int player_bottom, prev_bottom;
-    unsigned char attr;
-
-    if (vy < 0) return -1;  /* Moving up, can't land */
-
-    player_bottom = y + h;
-    prev_bottom = prev_y + h;
-
-    /* Check bottom row of tiles */
-    left_tx = x / tile_size;
-    right_tx = (x + w - 1) / tile_size;
-    bottom_ty = player_bottom / tile_size;
-
-    /* Was player above this tile row in previous frame? */
-    prev_ty = prev_bottom / tile_size;
-
-    /* Allow landing if:
-     * 1. Entering a new tile row from above (prev_ty < bottom_ty), OR
-     * 2. Already in same tile row but moving down (prev_ty == bottom_ty && vy > 0)
-     * Reject if moving up into higher tile row (prev_ty > bottom_ty)
-     */
-    if (prev_ty > bottom_ty) return -1;  /* Moving up, can't land */
-
-    if (layer >= map->header.layer_count) {
-        return -1;
-    }
-
-    /* Scan downward from sprite to find the first platform tile */
-    for (ty = bottom_ty; ty < height; ty++) {
-        for (tx = left_tx; tx <= right_tx; tx++) {
-            if (tx < 0 || tx >= width) continue;
-
-            tile_idx = ty * width + tx;
-            attr = map->layers[layer].attributes[tile_idx];
-
-            /* Found a solid or platform tile - return its Y */
-            if (attr & (TILE_SOLID | TILE_PLATFORM)) {
-                return ty;  /* Return the tile row with platform */
-            }
-        }
-    }
-    return -1;  /* No platform to land on */
-}
-
-/* Check if player can land on platform (landing from above only) */
-int check_platform_landing(Tilemap *map, int layer,
-                           int x, int y, int w, int h,
-                           int prev_y, int vy) {
-    return (get_platform_landing_tile_y(map, layer, x, y, w, h, prev_y, vy) != -1) ? 1 : 0;
 }
 
 /* Draw foreground tiles from a layer, only within a screen rectangle.

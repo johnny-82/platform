@@ -56,8 +56,8 @@ void draw_hud_message(unsigned char *buf) {
     if (hud_msg_timer <= 0 || game_font == NULL) return;
     tw = get_text_width(game_font, hud_msg);
     tx = (SCREEN_WIDTH - tw) / 2;
-    draw_font_text(buf, game_font, tx + 1, STATUSBAR_Y + 20, hud_msg, 0);
-    draw_font_text(buf, game_font, tx, STATUSBAR_Y + 19, hud_msg, 14);
+    draw_font_text(buf, game_font, tx + 1, VIEWPORT_H - 15, hud_msg, 0);
+    draw_font_text(buf, game_font, tx, VIEWPORT_H - 16, hud_msg, 14);
 }
 
 /* Convert integer to string (no sprintf for DOS) */
@@ -242,7 +242,7 @@ void restore_rect(unsigned char *dst, unsigned char *src,
     for (row = 0; row < h; row++) {
         by = y + row;
         if (by < 0) continue;
-        if (by >= SCREEN_HEIGHT) break;
+        if (by >= VIEWPORT_H) break;
 
         x1 = (x < 0) ? 0 : x;
         x2 = (x + w > SCREEN_WIDTH) ? SCREEN_WIDTH : x + w;
@@ -263,37 +263,6 @@ unsigned long get_timer_ticks(void) {
     int86(0x1a, &regs, &regs);
     ticks = ((unsigned long)regs.w.cx << 16) | regs.w.dx;
     return ticks;
-}
-
-/* Draw FPS counter using bitmap font (with shadow) */
-void draw_fps(unsigned char *buf, int fps_val) {
-    char fps_str[16];
-    int len, i;
-
-    /* Convert number to string */
-    if (fps_val <= 0) {
-        fps_str[0] = '0';
-        fps_str[1] = '\0';
-    } else {
-        len = 0;
-        i = fps_val;
-        while (i > 0) {
-            fps_str[len++] = '0' + (i % 10);
-            i /= 10;
-        }
-        fps_str[len] = '\0';
-        /* Reverse */
-        for (i = 0; i < len / 2; i++) {
-            char tmp = fps_str[i];
-            fps_str[i] = fps_str[len - 1 - i];
-            fps_str[len - 1 - i] = tmp;
-        }
-    }
-
-    if (game_font != NULL) {
-        draw_font_text(buf, game_font, 289, 5, fps_str, 0);   /* Shadow */
-        draw_font_text(buf, game_font, 288, 4, fps_str, 15);  /* White */
-    }
 }
 
 /* Check if a point overlaps a LADDER tile on layer 0 */

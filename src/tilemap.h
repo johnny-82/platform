@@ -103,18 +103,9 @@ void set_break_result(Tilemap *map, int tile_id, unsigned char result_id);
    Counts how many cells belong to each group ID → group_hp[gid] = count. */
 void init_break_groups(Tilemap *map);
 
-/* Set up break_result entries for a set of tile IDs with a fixed offset.
-   Example: door tiles {72,73,88,89}, offset=4
-   → tile 72 breaks to 76, tile 73 to 77, etc. */
-void setup_break_group(Tilemap *map, unsigned char *tile_ids, int count,
-                       int offset);
-
 /* Door helpers: advance tile_id by +step for all cells with matching group_id.
    step = door width in tiles (e.g. 2 for a 2-wide door). */
 void advance_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step);
-
-/* Remove TILE_SOLID from all cells with matching group_id on layer 0 */
-void clear_door_solid(Tilemap *map, unsigned char group_id);
 
 /* Revert tile_id by -step for all cells with matching group_id (close door) */
 void revert_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step);
@@ -150,20 +141,10 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
 /* Collision detection - tile queries */
 int get_tile_at_world(Tilemap *map, int layer, int world_x, int world_y);
 unsigned char get_tile_attribute(Tilemap *map, int layer, int world_x, int world_y);
-int is_tile_solid(Tilemap *map, int layer, int world_x, int world_y);
-int is_tile_platform(Tilemap *map, int layer, int world_x, int world_y);
 
 /* Collision detection - sprite rect collision */
 int check_tilemap_collision(Tilemap *map, int layer,
                             int x, int y, int w, int h,
                             unsigned char attr_mask);
-
-/* Platform-specific collision - landing from above */
-int check_platform_landing(Tilemap *map, int layer,
-                           int x, int y, int w, int h,
-                           int prev_y, int vy);
-int get_platform_landing_tile_y(Tilemap *map, int layer,
-                                 int x, int y, int w, int h,
-                                 int prev_y, int vy);
 
 #endif /* TILEMAP_H */

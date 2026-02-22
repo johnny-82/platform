@@ -37,7 +37,4 @@ void update_bullets(Tilemap *map);
 /* Draw all active bullets to the framebuffer */
 void draw_bullets(unsigned char *buf, int cam_x, int cam_y);
 
-/* Returns 1 if at least one bullet is active */
-int any_bullet_active(void);
-
 #endif /* BULLET_H */

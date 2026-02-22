@@ -1,5 +1,8 @@
 miglioramenti/problemi:
-* cambiare l'ordine delle tab: palette, sprites, tiles, tilemap;
+
+=== EDITOR ===
+
+* [FATTO] cambiare l'ordine delle tab: palette, sprites, tiles, tilemap;
 * modificare tutti gli indicatori di selezione riducendo lo spessore del bordo a 1 pixel;
 * in "palette": aggiungere una funzione per creare automaticamente le sfumature (procedimento):
     1) selezione del colore di partenza (casella);
@@ -9,24 +12,45 @@ miglioramenti/problemi:
     5) click su "sfuma"
 * in "sprites" aggiungere possibilità di rinominare la sprite;
 * in "tiles":
-    1) ottimizzare il ciclo (calo fps da 60 a 28, la ventola di raffreddamento cpu al 100%, anche se il processo usa solo il 6% di cpu);
+    1) ottimizzare il ciclo (calo fps da 60 a 28, ventola cpu al 100%);
     2) [FATTO] rimuovere l'anteprima del colore;
     3) [FATTO] aggiungere tools: line, rect, box, text;
     4) [FATTO] tool setting: dimensioni unificate (pennello/spessore);
-    5) [DA FARE] Tool Text: sostituire font bitmap 3x5 con pygame.font
-       - Usare pygame.font.Font(None, size) con antialias=False
-       - Scansione pixel della surface renderizzata → canvas.set_pixel con current_color
-       - Il selettore "Dim" controlla la dimensione del font in pixel
-       - Rimuovere il dizionario _FONT_3x5 hardcoded
-       - Supporto completo caratteri (accenti, simboli, unicode)
-* in "tileset":
-    1) ottimizzare (se possibile) il ciclo (18 fps con zoom a 0.5x, 52 fps con zoom a 3.0x, la ventola di raffreddamento cpu al 100%);
-    2) attualmente, il "tile picker" mostra solo 64 tiles (8x8), mentre dovrebbe mostrarle tutte (256);
-    3) spostare il blocco "attributes" tra il "tile-picker" e la mappa;
-    4) possibilità di modificare solo gli attributi;
-    5) aggiungere gli attributi "background", "foreground", "object" ;
-    6) aggiungere un elenco/selettore delle mappe (come quello delle sprites);
-    7) assegnare colori diversi per i vari attributi;
-    8) aggiungere dei campi di testo per modificare le dimensioni della mappa, ed un pulsante "resize";
+    5) [FATTO] Tool Text: sostituito font bitmap 3x5 con pygame.font
+       - pygame.font.Font/SysFont con antialias=False
+       - Selettore font multiplo (14 font disponibili)
+       - Dimensione controllata da "Dim"
+       - Rimosso dizionario _FONT_3x5
+       - Preview in tempo reale sulla canvas
+* in "tileset" (tilemap editor):
+    1) ottimizzare il ciclo (18 fps a zoom 0.5x, 52 fps a 3.0x, ventola cpu al 100%);
+    2) [FATTO] tile picker mostra tutte le 256 tiles (16x16);
+    3) [FATTO] blocco attributi spostato tra tile-picker e mappa;
+    4) [FATTO] possibilità di modificare solo gli attributi (modalità "Attr");
+    5) aggiungere gli attributi "background", "foreground", "object";
+    6) [FATTO] selettore mappe (barra pulsanti con file .map);
+    7) [FATTO] colori diversi per i vari attributi (ATTR_COLORS);
+    8) [FATTO] campi di testo per dimensioni mappa + pulsante "Resize";
     9) [FATTO] undo/redo (Ctrl+Z/Y, 10 livelli);
    10) [FATTO] modalità selezione + clipboard (Ctrl+C/X/V, opera sul layer attivo);
+
+=== CODICE C (GIOCO) ===
+
+* codice morto da rimuovere:
+    - draw_fps() in main.c (sostituita dalla status bar)
+    - clear_door_solid() in tilemap.c/h (mai chiamata)
+    - setup_break_group() in tilemap.c/h (mai chiamata)
+    - is_tile_solid(), is_tile_platform() in tilemap.c/h (mai chiamate)
+    - check_platform_landing(), get_platform_landing_tile_y() in tilemap.c/h (mai chiamate)
+    - any_bullet_active() in bullet.c/h (mai chiamata)
+    - frame_count (variabile statica inutilizzata in tilemap.c draw_tilemap_layer)
+
+* bug noti:
+    - draw_hud_message() scrive a Y=203/204, fuori schermo (max 199) → messaggi invisibili
+    - restore_rect() usa SCREEN_HEIGHT (200) invece di VIEWPORT_H (184) → può sovrascrivere la status bar
+
+* funzionalità non ancora implementate:
+    - TILE_DAMAGE: definito ma nessun check nel game loop
+    - AI nemici: ENT_ENEMY definito ma nessuna logica di movimento/comportamento
+    - proiettili nemici: BULLET_OWNER_ENEMY definito ma nessun danno al giocatore
+    - ENT_ELEVATOR, ENT_PUSHABLE, ENT_SWITCH: tipi definiti ma nessuna logica

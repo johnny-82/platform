@@ -185,11 +185,3 @@ void draw_bullets(unsigned char *buf, int cam_x, int cam_y) {
         }
     }
 }
-
-int any_bullet_active(void) {
-    int i;
-    for (i = 0; i < MAX_BULLETS; i++) {
-        if (bullets[i].active) return 1;
-    }
-    return 0;
-}
