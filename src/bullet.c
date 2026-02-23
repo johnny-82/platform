@@ -116,8 +116,19 @@ void update_bullets(Tilemap *map) {
                 }
 
                 /* gid==0 (standalone) or group_hp reached 1 → break now */
-                if (gid > 0)
+                if (gid > 0) {
+                    int ri;
                     map->group_hp[gid] = 0;
+                    /* Reveal items hidden inside this breakable group */
+                    for (ri = 0; ri < MAX_ENTITIES; ri++) {
+                        Entity *re = &entities[ri];
+                        if (re->type == ENT_ITEM && re->active &&
+                            (re->flags & ITEM_IN_BREAKABLE) &&
+                            (unsigned char)re->param3 == gid) {
+                            re->flags &= ~ITEM_HIDDEN;
+                        }
+                    }
+                }
 
                 /* Break FG tile if present, otherwise BG */
                 if (map->header.layer_count >= 2 &&

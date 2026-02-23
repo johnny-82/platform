@@ -21,7 +21,8 @@
 #define ITEM_GENERIC  2   /* Generic item inside wardrobe */
 
 /* Item flags */
-#define ITEM_HIDDEN   0x01 /* Not visible/collectible (inside closed wardrobe) */
+#define ITEM_HIDDEN       0x01 /* Not visible/collectible (inside closed wardrobe/breakable) */
+#define ITEM_IN_BREAKABLE 0x02 /* Item hidden inside a breakable group */
 
 /* Door states */
 #define DOOR_CLOSED   0

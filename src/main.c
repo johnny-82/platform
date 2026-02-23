@@ -547,8 +547,21 @@ void update_player_physics(Entity *p, int player_speed) {
                             /* Group hit absorbed: decrement HP, keep cell breakable */
                             tilemap->group_hp[gid]--;
                         } else {
-                            if (gid > 0)
+                            if (gid > 0) {
                                 tilemap->group_hp[gid] = 0;
+                                /* Reveal items hidden inside this breakable group */
+                                {
+                                    int ri;
+                                    for (ri = 0; ri < MAX_ENTITIES; ri++) {
+                                        Entity *re = &entities[ri];
+                                        if (re->type == ENT_ITEM && re->active &&
+                                            (re->flags & ITEM_IN_BREAKABLE) &&
+                                            (unsigned char)re->param3 == gid) {
+                                            re->flags &= ~ITEM_HIDDEN;
+                                        }
+                                    }
+                                }
+                            }
                             break_tile_at(tilemap, 0, btx, head_ty);
                         }
                     }
@@ -713,7 +726,7 @@ void demo_with_background(void) {
                     item->param2 = obj->param2;  /* Tile ID for visual (0=sprite) */
                     item->param3 = obj->param3;  /* Wardrobe door_id (0=free) */
                     item->flags = obj->flags;
-                    /* Items inside a wardrobe start hidden */
+                    /* Items inside a wardrobe or breakable start hidden */
                     if (item->param3 > 0) {
                         item->flags |= ITEM_HIDDEN;
                     }
@@ -826,7 +839,7 @@ void demo_with_background(void) {
             if (e->type != ENT_ITEM || !e->active) continue;
             if (e->subtype != ITEM_KEY) continue;
             if (e->flags & ITEM_HIDDEN) continue;  /* Inside wardrobe */
-            if (e->param3 > 0) continue;  /* Wardrobe items collected via ALT */
+            if (e->param3 > 0 && !(e->flags & ITEM_IN_BREAKABLE)) continue;  /* Wardrobe items collected via ALT */
             /* AABB overlap test */
             if (player->x < e->x + e->w && player->x + player->w > e->x &&
                 player->y < e->y + e->h && player->y + player->h > e->y) {

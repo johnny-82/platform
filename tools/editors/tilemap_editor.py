@@ -1,5 +1,6 @@
 """Tilemap editor for level design with collision attributes"""
 
+import copy
 import pygame
 import sys
 import numpy as np
@@ -156,6 +157,7 @@ class TilemapEditor:
         # Layer editing
         self.LAYER_BG = 0
         self.LAYER_FG = 1
+        self.LAYER_BOTH = 2
         self.active_layer = self.LAYER_BG
         # FG visibility: 0=Off, 1=On (with dim/transparency), 2=Full (no effects)
         self.FG_OFF = 0
@@ -230,6 +232,7 @@ class TilemapEditor:
         self.obj_field_text = ""
         self._obj_field_rects = []  # [(pygame.Rect, field_index), ...]
         self._wardrobe_cb_rect = None  # Wardrobe checkbox rect for door entities
+        self._breakable_cb_rect = None  # In-breakable checkbox rect for item entities
 
         # Selection mode
         self.select_mode = False
@@ -354,6 +357,8 @@ class TilemapEditor:
         self.selection_end = (-1, -1)
         self.selection_rect = None
         self.paste_mode = False
+        if self.active_layer == self.LAYER_BOTH:
+            self.active_layer = self.LAYER_BG
 
     def cancel_selection(self) -> bool:
         """Cancel selection or paste mode. Returns True if something was cancelled."""
@@ -361,17 +366,46 @@ class TilemapEditor:
         self._cancel_selection()
         return had
 
+    def _objects_in_rect(self, sx, sy, sw, sh):
+        """Return list of objects whose tile position falls inside the rect (sx,sy,sw,sh)."""
+        result = []
+        px0 = sx * self.TILE_SIZE
+        py0 = sy * self.TILE_SIZE
+        px1 = (sx + sw) * self.TILE_SIZE
+        py1 = (sy + sh) * self.TILE_SIZE
+        for obj in self.objects:
+            if px0 <= obj['x'] < px1 and py0 <= obj['y'] < py1:
+                result.append(copy.deepcopy(obj))
+        return result
+
     def copy_selection(self) -> bool:
         """Copy selected area (active layer only) to clipboard. Returns True if successful."""
         if self.selection_rect is None:
             return False
         sx, sy, sw, sh = self.selection_rect
-        if self.active_layer == self.LAYER_FG:
+        # Collect objects inside the selection (stored relative to selection origin)
+        sel_objects = self._objects_in_rect(sx, sy, sw, sh)
+        for obj in sel_objects:
+            obj['x'] -= sx * self.TILE_SIZE
+            obj['y'] -= sy * self.TILE_SIZE
+        if self.active_layer == self.LAYER_BOTH:
+            self.clipboard = {
+                'layer': self.LAYER_BOTH,
+                'width': sw,
+                'height': sh,
+                'bg_tiles': self.tile_ids[sy:sy+sh, sx:sx+sw].copy(),
+                'fg_tiles': self.fg_tile_ids[sy:sy+sh, sx:sx+sw].copy(),
+                'attrs': self.attributes[sy:sy+sh, sx:sx+sw].copy(),
+                'group_ids': self.group_ids[sy:sy+sh, sx:sx+sw].copy(),
+                'objects': sel_objects,
+            }
+        elif self.active_layer == self.LAYER_FG:
             self.clipboard = {
                 'layer': self.LAYER_FG,
                 'width': sw,
                 'height': sh,
                 'tiles': self.fg_tile_ids[sy:sy+sh, sx:sx+sw].copy(),
+                'objects': sel_objects,
             }
         else:
             self.clipboard = {
@@ -381,23 +415,41 @@ class TilemapEditor:
                 'tiles': self.tile_ids[sy:sy+sh, sx:sx+sw].copy(),
                 'attrs': self.attributes[sy:sy+sh, sx:sx+sw].copy(),
                 'group_ids': self.group_ids[sy:sy+sh, sx:sx+sw].copy(),
+                'objects': sel_objects,
             }
         return True
 
     def cut_selection(self) -> bool:
-        """Cut selected area (active layer only): copy + clear. Returns True if successful."""
+        """Cut selected area: copy + clear. Returns True if successful."""
         if not self.copy_selection():
             return False
         self.push_undo()
         sx, sy, sw, sh = self.selection_rect
-        if self.active_layer == self.LAYER_FG:
+        if self.active_layer == self.LAYER_BOTH:
+            self.tile_ids[sy:sy+sh, sx:sx+sw] = 0
+            self.fg_tile_ids[sy:sy+sh, sx:sx+sw] = 0
+            self.attributes[sy:sy+sh, sx:sx+sw] = 0
+            self.group_ids[sy:sy+sh, sx:sx+sw] = 0
+        elif self.active_layer == self.LAYER_FG:
             self.fg_tile_ids[sy:sy+sh, sx:sx+sw] = 0
         else:
             self.tile_ids[sy:sy+sh, sx:sx+sw] = 0
             self.attributes[sy:sy+sh, sx:sx+sw] = 0
             self.group_ids[sy:sy+sh, sx:sx+sw] = 0
+        # Remove objects that were inside the selection
+        self._remove_objects_in_rect(sx, sy, sw, sh)
         self.dirty = True
         return True
+
+    def _remove_objects_in_rect(self, sx, sy, sw, sh):
+        """Remove all objects whose tile position falls inside the rect."""
+        px0 = sx * self.TILE_SIZE
+        py0 = sy * self.TILE_SIZE
+        px1 = (sx + sw) * self.TILE_SIZE
+        py1 = (sy + sh) * self.TILE_SIZE
+        self.objects = [obj for obj in self.objects
+                        if not (px0 <= obj['x'] < px1 and py0 <= obj['y'] < py1)]
+        self.selected_object = -1
 
     def start_paste(self):
         """Enter paste mode if clipboard has data"""
@@ -407,19 +459,25 @@ class TilemapEditor:
             self.selecting = False
 
     def _paste_clipboard(self, map_x: int, map_y: int):
-        """Write clipboard data onto the active layer at (map_x, map_y), clipped to bounds"""
+        """Write clipboard data at (map_x, map_y), respecting the layer stored in clipboard"""
         if self.clipboard is None:
             return
         self.push_undo()
         cw = self.clipboard['width']
         ch = self.clipboard['height']
-        paste_fg = self.active_layer == self.LAYER_FG
+        clip_layer = self.clipboard.get('layer', self.LAYER_BG)
+        both = clip_layer == self.LAYER_BOTH
         for dy in range(ch):
             for dx in range(cw):
                 tx = map_x + dx
                 ty = map_y + dy
                 if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
-                    if paste_fg:
+                    if both:
+                        self.tile_ids[ty, tx] = self.clipboard['bg_tiles'][dy, dx]
+                        self.fg_tile_ids[ty, tx] = self.clipboard['fg_tiles'][dy, dx]
+                        self.attributes[ty, tx] = self.clipboard['attrs'][dy, dx]
+                        self.group_ids[ty, tx] = self.clipboard['group_ids'][dy, dx]
+                    elif clip_layer == self.LAYER_FG:
                         self.fg_tile_ids[ty, tx] = self.clipboard['tiles'][dy, dx]
                     else:
                         self.tile_ids[ty, tx] = self.clipboard['tiles'][dy, dx]
@@ -427,6 +485,18 @@ class TilemapEditor:
                             self.attributes[ty, tx] = self.clipboard['attrs'][dy, dx]
                         if 'group_ids' in self.clipboard:
                             self.group_ids[ty, tx] = self.clipboard['group_ids'][dy, dx]
+        # Paste objects (positions are relative to selection origin)
+        if 'objects' in self.clipboard:
+            dest_px = map_x * self.TILE_SIZE
+            dest_py = map_y * self.TILE_SIZE
+            for obj in self.clipboard['objects']:
+                new_obj = copy.deepcopy(obj)
+                new_obj['x'] = obj['x'] + dest_px
+                new_obj['y'] = obj['y'] + dest_py
+                if 0 <= new_obj['x'] < self.map_width * self.TILE_SIZE and \
+                   0 <= new_obj['y'] < self.map_height * self.TILE_SIZE:
+                    self.objects.append(new_obj)
+        self.selected_object = -1
         self.dirty = True
 
     # ── Selection move (right-drag / Ctrl+drag) ──────────────
@@ -452,7 +522,7 @@ class TilemapEditor:
         return True
 
     def _commit_sel_move(self) -> None:
-        """Commit the selection move: cut original area, paste at new position."""
+        """Commit the selection move: cut original area, paste at new position (including objects)."""
         if not self._sel_moving:
             return
         self._sel_moving = False
@@ -467,19 +537,33 @@ class TilemapEditor:
         # Clear original area
         ch = min(oh, self.map_height - oy)
         cw = min(ow, self.map_width - ox)
+        clip_layer = clip.get('layer', self.LAYER_BG)
+        both = clip_layer == self.LAYER_BOTH
         if ch > 0 and cw > 0:
-            if self.active_layer == self.LAYER_FG:
+            if both:
+                self.tile_ids[oy:oy+ch, ox:ox+cw] = 0
+                self.fg_tile_ids[oy:oy+ch, ox:ox+cw] = 0
+                self.attributes[oy:oy+ch, ox:ox+cw] = 0
+                self.group_ids[oy:oy+ch, ox:ox+cw] = 0
+            elif clip_layer == self.LAYER_FG:
                 self.fg_tile_ids[oy:oy+ch, ox:ox+cw] = 0
             else:
                 self.tile_ids[oy:oy+ch, ox:ox+cw] = 0
                 self.attributes[oy:oy+ch, ox:ox+cw] = 0
                 self.group_ids[oy:oy+ch, ox:ox+cw] = 0
-        # Paste at new position
+        # Remove objects from original area
+        self._remove_objects_in_rect(ox, oy, ow, oh)
+        # Paste tiles at new position
         for dy in range(clip['height']):
             for dx in range(clip['width']):
                 tx, ty = new_x + dx, new_y + dy
                 if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
-                    if self.active_layer == self.LAYER_FG:
+                    if both:
+                        self.tile_ids[ty, tx] = clip['bg_tiles'][dy, dx]
+                        self.fg_tile_ids[ty, tx] = clip['fg_tiles'][dy, dx]
+                        self.attributes[ty, tx] = clip['attrs'][dy, dx]
+                        self.group_ids[ty, tx] = clip['group_ids'][dy, dx]
+                    elif clip_layer == self.LAYER_FG:
                         self.fg_tile_ids[ty, tx] = clip['tiles'][dy, dx]
                     else:
                         self.tile_ids[ty, tx] = clip['tiles'][dy, dx]
@@ -487,6 +571,18 @@ class TilemapEditor:
                             self.attributes[ty, tx] = clip['attrs'][dy, dx]
                         if 'group_ids' in clip:
                             self.group_ids[ty, tx] = clip['group_ids'][dy, dx]
+        # Paste objects at new position
+        if 'objects' in clip:
+            dest_px = new_x * self.TILE_SIZE
+            dest_py = new_y * self.TILE_SIZE
+            for obj in clip['objects']:
+                new_obj = copy.deepcopy(obj)
+                new_obj['x'] = obj['x'] + dest_px
+                new_obj['y'] = obj['y'] + dest_py
+                if 0 <= new_obj['x'] < self.map_width * self.TILE_SIZE and \
+                   0 <= new_obj['y'] < self.map_height * self.TILE_SIZE:
+                    self.objects.append(new_obj)
+        self.selected_object = -1
         self.selection_rect = (new_x, new_y, ow, oh)
         self.dirty = True
 
@@ -1005,7 +1101,8 @@ class TilemapEditor:
                 field_labels = ["Larghezza:", "ID porta:", "Gruppo tile:"]
                 field_keys = ['subtype', 'param1', 'param2']
             elif obj['type'] == self.ENT_ITEM:
-                field_labels = ["Subtype:", "Param1:", "Tile ID:", "Armadio:"]
+                p3_label = "Gruppo break:" if (obj['flags'] & 0x02) else "Armadio:"
+                field_labels = ["Subtype:", "Param1:", "Tile ID:", p3_label]
                 field_keys = ['subtype', 'param1', 'param2', 'param3']
             else:
                 field_labels = ["Subtype:", "Param1:", "Param2:"]
@@ -1043,10 +1140,27 @@ class TilemapEditor:
                 t = self.font_label.render("Armadio", True, self.COLOR_TEXT)
                 surface.blit(t, (fields_x + 16, fy))
                 self._wardrobe_cb_rect = cb_rect
+                self._breakable_cb_rect = None
+                fy += 16
+                t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
+            elif obj['type'] == self.ENT_ITEM:
+                in_breakable = (obj['flags'] & 0x02) != 0
+                # In-breakable toggle checkbox
+                cb_rect = pygame.Rect(fields_x, fy, 12, 12)
+                pygame.draw.rect(surface, (50, 50, 50), cb_rect)
+                pygame.draw.rect(surface, (100, 100, 100), cb_rect, 1)
+                if in_breakable:
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+2, cb_rect.y+6), (cb_rect.x+5, cb_rect.y+9), 2)
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+5, cb_rect.y+9), (cb_rect.x+10, cb_rect.y+2), 2)
+                t = self.font_label.render("In breakable", True, self.COLOR_TEXT)
+                surface.blit(t, (fields_x + 16, fy))
+                self._breakable_cb_rect = cb_rect
+                self._wardrobe_cb_rect = None
                 fy += 16
                 t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
             else:
                 self._wardrobe_cb_rect = None
+                self._breakable_cb_rect = None
                 t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
             surface.blit(t, (fields_x, fy)); fy += 14
             t = self.font_label.render("DEL = elimina", True, self.COLOR_TEXT)
@@ -1174,7 +1288,7 @@ class TilemapEditor:
         if self.measure_active:
             modes.append("Misura")
         mode_str = "+".join(modes) if modes else "---"
-        layer_str = "FG" if self.active_layer == self.LAYER_FG else "BG"
+        layer_str = "Both" if self.active_layer == self.LAYER_BOTH else ("FG" if self.active_layer == self.LAYER_FG else "BG")
         title = self.font_small.render(
             f"Mappa: {self.map_width}x{self.map_height} | Zoom: {self.zoom_level:.1f}x | Layer: {layer_str} | Modo: {mode_str}",
             True, self.COLOR_TEXT
@@ -1455,12 +1569,18 @@ class TilemapEditor:
 
         self.btn_layer_bg = pygame.Rect(layer_x + 55, ctrl_y, 50, btn_h)
         self.btn_layer_fg = pygame.Rect(layer_x + 110, ctrl_y, 50, btn_h)
-        self.btn_show_fg = pygame.Rect(layer_x + 170, ctrl_y, 75, btn_h)
+        self.btn_layer_both = pygame.Rect(layer_x + 165, ctrl_y, 55, btn_h)
+        self.btn_show_fg = pygame.Rect(layer_x + 230, ctrl_y, 75, btn_h)
 
-        for btn, label, active in [
+        layer_buttons = [
             (self.btn_layer_bg, "BG", self.active_layer == self.LAYER_BG),
             (self.btn_layer_fg, "FG", self.active_layer == self.LAYER_FG),
-        ]:
+        ]
+        if self.select_mode:
+            layer_buttons.append(
+                (self.btn_layer_both, "Both", self.active_layer == self.LAYER_BOTH)
+            )
+        for btn, label, active in layer_buttons:
             bg = (100, 150, 255) if active else (60, 60, 60)
             pygame.draw.rect(surface, bg, btn)
             pygame.draw.rect(surface, (150, 150, 150), btn, 1)
@@ -1476,7 +1596,7 @@ class TilemapEditor:
         surface.blit(t, t.get_rect(center=self.btn_show_fg.center))
 
         # Shift map buttons (directional arrows)
-        shift_x = layer_x + 270
+        shift_x = layer_x + 330
         shift_label = self.font_label.render("Shift:", True, self.COLOR_TEXT)
         surface.blit(shift_label, (shift_x, ctrl_y + 6))
         sbtn = btn_h
@@ -1831,6 +1951,17 @@ class TilemapEditor:
                     self.dirty = True
             return
 
+        # In-breakable checkbox toggle (for items)
+        if (self.object_mode and hasattr(self, '_breakable_cb_rect') and
+                self._breakable_cb_rect is not None and
+                self._breakable_cb_rect.collidepoint(mouse_x, mouse_y)):
+            if 0 <= self.selected_object < len(self.objects):
+                obj = self.objects[self.selected_object]
+                if obj['type'] == self.ENT_ITEM:
+                    obj['flags'] ^= 0x02  # Toggle ITEM_IN_BREAKABLE
+                    self.dirty = True
+            return
+
         # Object field editing (click on subtype/param1/param2/param3 fields)
         if self.object_mode and self._obj_field_rects:
             for frect, fi in self._obj_field_rects:
@@ -1865,6 +1996,9 @@ class TilemapEditor:
             return
         if hasattr(self, 'btn_layer_fg') and self.btn_layer_fg.collidepoint(mouse_x, mouse_y):
             self.active_layer = self.LAYER_FG
+            return
+        if self.select_mode and hasattr(self, 'btn_layer_both') and self.btn_layer_both.collidepoint(mouse_x, mouse_y):
+            self.active_layer = self.LAYER_BOTH
             return
         if hasattr(self, 'btn_show_fg') and self.btn_show_fg.collidepoint(mouse_x, mouse_y):
             self.show_fg = (self.show_fg + 1) % 3  # Off → On → Full → Off
