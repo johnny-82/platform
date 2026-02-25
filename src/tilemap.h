@@ -110,6 +110,10 @@ void advance_door_tiles(Tilemap *map, int layer, unsigned char group_id, int ste
 /* Revert tile_id by -step for all cells with matching group_id (close door) */
 void revert_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step);
 
+/* Move all tiles with matching group_id by (dx,dy) in tile coordinates.
+   Moves tile_ids on specified layer, attributes and group_ids on layer 0. */
+void move_group_tiles(Tilemap *map, int layer, unsigned char group_id, int dx, int dy);
+
 /* Rendering */
 void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
                         int cam_x, int cam_y);

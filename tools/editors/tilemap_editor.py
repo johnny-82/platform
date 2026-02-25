@@ -232,7 +232,12 @@ class TilemapEditor:
         self.obj_field_text = ""
         self._obj_field_rects = []  # [(pygame.Rect, field_index), ...]
         self._wardrobe_cb_rect = None  # Wardrobe checkbox rect for door entities
-        self._breakable_cb_rect = None  # In-breakable checkbox rect for item entities
+
+        # Dropdown state for object fields
+        self._dropdown_open = -1  # field index with open dropdown, -1=closed
+        self._dropdown_options = []  # [(value, label), ...]
+        self._dropdown_rects = []  # [pygame.Rect, ...] one per option
+        self._dropdown_field_rect = None  # Rect of the field that opened the dropdown
 
         # Selection mode
         self.select_mode = False
@@ -1096,38 +1101,101 @@ class TilemapEditor:
             t = self.font_label.render(f"Pos: {obj['x']}, {obj['y']}", True, self.COLOR_TEXT)
             surface.blit(t, (fields_x, fy)); fy += 16
 
-            # Contextual labels per entity type
-            if obj['type'] == self.ENT_DOOR:
-                field_labels = ["Larghezza:", "ID porta:", "Gruppo tile:"]
-                field_keys = ['subtype', 'param1', 'param2']
-            elif obj['type'] == self.ENT_ITEM:
-                p3_label = "Gruppo break:" if (obj['flags'] & 0x02) else "Armadio:"
-                field_labels = ["Subtype:", "Param1:", "Tile ID:", p3_label]
-                field_keys = ['subtype', 'param1', 'param2', 'param3']
+            # --- Build field descriptors per entity type ---
+            # Each field: (label, key, mode, options) where mode is 'numeric', 'dropdown', or 'hidden'
+            typed_fields = []
+            if obj['type'] == self.ENT_ITEM:
+                typed_fields = [
+                    ("Tipo:", 'subtype', 'dropdown',
+                     [(0, "Sconosciuto"), (1, "Chiave"), (2, "Generico")]),
+                    ("Apre porta:", 'param1', 'numeric' if obj['subtype'] == 1 else 'hidden', None),
+                    ("Tile ID:", 'param2', 'numeric', None),
+                    ("Posizione:", 'param3', 'dropdown', self._build_location_options()),
+                ]
+            elif obj['type'] == self.ENT_ELEVATOR:
+                typed_fields = [
+                    ("Velocita':", 'subtype', 'numeric', None),
+                    ("Gruppo tile:", 'param1', 'numeric', None),
+                    ("Distanza:", 'param2', 'numeric', None),
+                    ("Pausa:", 'param3', 'numeric', None),
+                    ("Direzione:", '_elev_dir', 'dropdown',
+                     [(0, "Verticale"), (1, "Orizzontale")]),
+                ]
+            elif obj['type'] == self.ENT_PUSHABLE:
+                typed_fields = [
+                    ("Gruppo tile:", 'param1', 'numeric', None),
+                ]
+            elif obj['type'] == self.ENT_SWITCH:
+                typed_fields = [
+                    ("Tipo:", 'subtype', 'dropdown',
+                     [(0, "Pressione"), (1, "Leva")]),
+                    ("Porta ID:", 'param1', 'numeric', None),
+                    ("Tile OFF:", 'param2', 'numeric', None),
+                    ("Tile ON:", 'param3', 'numeric', None),
+                ]
+            elif obj['type'] == self.ENT_DOOR:
+                typed_fields = [
+                    ("Larghezza:", 'subtype', 'numeric', None),
+                    ("ID porta:", 'param1', 'numeric', None),
+                    ("Gruppo tile:", 'param2', 'numeric', None),
+                ]
             else:
-                field_labels = ["Subtype:", "Param1:", "Param2:"]
-                field_keys = ['subtype', 'param1', 'param2']
+                typed_fields = [
+                    ("Subtype:", 'subtype', 'numeric', None),
+                    ("Param1:", 'param1', 'numeric', None),
+                    ("Param2:", 'param2', 'numeric', None),
+                ]
 
-            for fi, (flabel, fkey) in enumerate(zip(field_labels, field_keys)):
+            # --- Render fields using unified descriptor system ---
+            fi = 0
+            for flabel, fkey, fmode, foptions in typed_fields:
+                if fmode == 'hidden':
+                    fi += 1
+                    continue
+                # Virtual field for elevator direction (maps to flags bit 0)
+                if fkey == '_elev_dir':
+                    val = obj['flags'] & 0x01
+                else:
+                    val = obj[fkey]
                 t = self.font_label.render(flabel, True, self.COLOR_TEXT)
                 surface.blit(t, (fields_x, fy + 3))
-                frect = pygame.Rect(fields_x + 80, fy, 50, 18)
+                fw = 90 if fmode == 'dropdown' else 50
+                frect = pygame.Rect(fields_x + 80, fy, fw, 18)
                 self._obj_field_rects.append((frect, fi))
                 # Draw field box
-                fbg = (60, 60, 80) if self.obj_editing_field == fi else (50, 50, 50)
+                is_active = (self.obj_editing_field == fi and fmode == 'numeric')
+                is_dd_open = (self._dropdown_open == fi)
+                fbg = (60, 60, 80) if (is_active or is_dd_open) else (50, 50, 50)
                 pygame.draw.rect(surface, fbg, frect)
-                bc = (100, 150, 255) if self.obj_editing_field == fi else (100, 100, 100)
+                bc = (100, 150, 255) if (is_active or is_dd_open) else (100, 100, 100)
                 pygame.draw.rect(surface, bc, frect, 1)
                 # Display text
-                if self.obj_editing_field == fi:
-                    ftxt = self.obj_field_text + "|"
+                if fmode == 'dropdown' and foptions:
+                    dd_label = str(val)
+                    for ov, ol in foptions:
+                        if ov == val:
+                            dd_label = ol
+                            break
+                    ft = self.font_label.render(dd_label, True, (220, 220, 220))
+                    surface.blit(ft, (frect.x + 4, frect.y + 3))
+                    # Draw dropdown arrow
+                    ax = frect.right - 12
+                    ay = frect.y + 7
+                    pygame.draw.polygon(surface, (180, 180, 180),
+                        [(ax, ay), (ax + 8, ay), (ax + 4, ay + 5)])
                 else:
-                    ftxt = str(obj[fkey])
-                ft = self.font_label.render(ftxt, True, (220, 220, 220))
-                surface.blit(ft, (frect.x + 4, frect.y + 3))
+                    if is_active:
+                        ftxt = self.obj_field_text + "|"
+                    else:
+                        ftxt = str(val)
+                    ft = self.font_label.render(ftxt, True, (220, 220, 220))
+                    surface.blit(ft, (frect.x + 4, frect.y + 3))
                 fy += 22
+                fi += 1
 
             fy += 4
+            # --- Checkboxes section ---
+            self._extra_cb_rects = []
             if obj['type'] == self.ENT_DOOR:
                 is_wardrobe = (obj['flags'] & 0x02) != 0
                 # Wardrobe toggle checkbox
@@ -1140,29 +1208,41 @@ class TilemapEditor:
                 t = self.font_label.render("Armadio", True, self.COLOR_TEXT)
                 surface.blit(t, (fields_x + 16, fy))
                 self._wardrobe_cb_rect = cb_rect
-                self._breakable_cb_rect = None
                 fy += 16
-                t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
-            elif obj['type'] == self.ENT_ITEM:
-                in_breakable = (obj['flags'] & 0x02) != 0
-                # In-breakable toggle checkbox
+            elif obj['type'] == self.ENT_ELEVATOR:
+                self._wardrobe_cb_rect = None
+                # Invert checkbox (flag bit 1)
+                is_invert = (obj['flags'] & 0x02) != 0
                 cb_rect = pygame.Rect(fields_x, fy, 12, 12)
                 pygame.draw.rect(surface, (50, 50, 50), cb_rect)
                 pygame.draw.rect(surface, (100, 100, 100), cb_rect, 1)
-                if in_breakable:
+                if is_invert:
                     pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+2, cb_rect.y+6), (cb_rect.x+5, cb_rect.y+9), 2)
                     pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+5, cb_rect.y+9), (cb_rect.x+10, cb_rect.y+2), 2)
-                t = self.font_label.render("In breakable", True, self.COLOR_TEXT)
+                t = self.font_label.render("Inverti", True, self.COLOR_TEXT)
                 surface.blit(t, (fields_x + 16, fy))
-                self._breakable_cb_rect = cb_rect
-                self._wardrobe_cb_rect = None
+                self._extra_cb_rects.append((cb_rect, 'elev_invert'))
                 fy += 16
+            elif obj['type'] == self.ENT_PUSHABLE:
+                self._wardrobe_cb_rect = None
+                # Pullable checkbox (flag bit 0)
+                is_pull = (obj['flags'] & 0x01) != 0
+                cb_rect = pygame.Rect(fields_x, fy, 12, 12)
+                pygame.draw.rect(surface, (50, 50, 50), cb_rect)
+                pygame.draw.rect(surface, (100, 100, 100), cb_rect, 1)
+                if is_pull:
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+2, cb_rect.y+6), (cb_rect.x+5, cb_rect.y+9), 2)
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+5, cb_rect.y+9), (cb_rect.x+10, cb_rect.y+2), 2)
+                t = self.font_label.render("Tirabile", True, self.COLOR_TEXT)
+                surface.blit(t, (fields_x + 16, fy))
+                self._extra_cb_rects.append((cb_rect, 'push_pullable'))
+                fy += 16
+            elif obj['type'] != self.ENT_ITEM:
+                self._wardrobe_cb_rect = None
                 t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
+                surface.blit(t, (fields_x, fy)); fy += 14
             else:
                 self._wardrobe_cb_rect = None
-                self._breakable_cb_rect = None
-                t = self.font_label.render(f"Flags: {obj['flags']}", True, self.COLOR_TEXT)
-            surface.blit(t, (fields_x, fy)); fy += 14
             t = self.font_label.render("DEL = elimina", True, self.COLOR_TEXT)
             surface.blit(t, (fields_x, fy)); fy += 16
         else:
@@ -1178,18 +1258,29 @@ class TilemapEditor:
                 palette_colors is not None):
             self._render_door_preview(surface, palette_colors, fields_x, fy + 8)
 
-        # Item tile preview (right column, below fields)
+        # Tile preview for item/pushable/switch (right column, below fields)
         if (0 <= self.selected_object < len(self.objects) and
-                self.objects[self.selected_object]['type'] == self.ENT_ITEM and
-                palette_colors is not None):
-            tile_id = self.objects[self.selected_object].get('param2', 0)
-            if tile_id > 0 and self.tileset_data is not None:
-                t = self.font_label.render("Tile preview:", True, self.COLOR_TEXT)
+                palette_colors is not None and self.tileset_data is not None):
+            sel_obj = self.objects[self.selected_object]
+            preview_tiles = []
+            if sel_obj['type'] == self.ENT_ITEM:
+                tid = sel_obj.get('param2', 0)
+                if tid > 0:
+                    preview_tiles = [("Tile preview:", tid)]
+            elif sel_obj['type'] == self.ENT_SWITCH:
+                tid_off = sel_obj.get('param2', 0)
+                tid_on = sel_obj.get('param3', 0)
+                if tid_off > 0:
+                    preview_tiles.append(("OFF:", tid_off))
+                if tid_on > 0:
+                    preview_tiles.append(("ON:", tid_on))
+            for plabel, ptid in preview_tiles:
+                t = self.font_label.render(plabel, True, self.COLOR_TEXT)
                 surface.blit(t, (fields_x, fy + 8))
                 ts = self.TILE_SIZE
                 scale = 2
-                sx = (tile_id % 16) * ts
-                sy = (tile_id // 16) * ts
+                sx = (ptid % 16) * ts
+                sy = (ptid // 16) * ts
                 for row in range(ts):
                     for col in range(ts):
                         ci = int(self.tileset_data[sy + row, sx + col])
@@ -1199,6 +1290,67 @@ class TilemapEditor:
                                 (fields_x + col * scale, fy + 22 + row * scale,
                                  scale, scale))
                 fy += 22 + ts * scale + 4
+
+        # --- Dropdown overlay (drawn last so it appears on top) ---
+        if self._dropdown_open >= 0 and self._dropdown_options and self._dropdown_field_rect:
+            self._render_dropdown_overlay(surface)
+
+    def _build_location_options(self):
+        """Build (value, label) list for item Posizione dropdown."""
+        options = [(0, "Visibile")]
+        for gid in range(1, 16):
+            # Determine if this group is used by a door (wardrobe/door) or breakable tiles
+            has_door = any(
+                o['type'] == self.ENT_DOOR and o['param2'] == gid
+                for o in self.objects
+            )
+            has_tiles = int(np.any(self.group_ids == gid))
+            if has_door:
+                suffix = " (armadio)"
+            elif has_tiles:
+                suffix = " (breakable)"
+            else:
+                suffix = ""
+            options.append((gid, f"Gruppo {gid}{suffix}"))
+        return options
+
+    def _apply_item_location(self, obj, group_id):
+        """Set param3 and flags for an item based on group selection."""
+        obj['param3'] = group_id
+        if group_id == 0:
+            obj['flags'] &= ~0x03  # Clear HIDDEN and IN_BREAKABLE
+        else:
+            # Auto-detect: is there a door using this group?
+            has_door = any(
+                o['type'] == self.ENT_DOOR and o['param2'] == group_id
+                for o in self.objects
+            )
+            if has_door:
+                obj['flags'] &= ~0x02  # Not in breakable (wardrobe)
+            else:
+                obj['flags'] |= 0x02  # In breakable
+
+    def _render_dropdown_overlay(self, surface):
+        """Render the open dropdown list overlay."""
+        fr = self._dropdown_field_rect
+        self._dropdown_rects = []
+        mouse_pos = pygame.mouse.get_pos()
+        dd_x = fr.x
+        dd_y = fr.bottom
+        dd_w = fr.width
+        opt_h = 18
+        total_h = len(self._dropdown_options) * opt_h
+        # Background
+        bg_rect = pygame.Rect(dd_x, dd_y, dd_w, total_h)
+        pygame.draw.rect(surface, (40, 40, 50), bg_rect)
+        pygame.draw.rect(surface, (100, 150, 255), bg_rect, 1)
+        for i, (val, label) in enumerate(self._dropdown_options):
+            orect = pygame.Rect(dd_x, dd_y + i * opt_h, dd_w, opt_h)
+            self._dropdown_rects.append(orect)
+            if orect.collidepoint(mouse_pos):
+                pygame.draw.rect(surface, (60, 80, 120), orect)
+            t = self.font_label.render(label, True, (220, 220, 220))
+            surface.blit(t, (orect.x + 4, orect.y + 3))
 
     def _render_door_preview(self, surface: pygame.Surface, palette_colors: list,
                              px: int = None, py: int = None) -> None:
@@ -1217,7 +1369,7 @@ class TilemapEditor:
             return
 
         # Use FG tile_ids for wardrobes, BG for normal doors
-        tile_source = self.fg_tile_ids if is_wardrobe else self.tile_ids
+        tile_source = self.fg_tile_ids  # All doors use FG layer
 
         min_row = positions[:, 0].min()
         max_row = positions[:, 0].max()
@@ -1694,9 +1846,24 @@ class TilemapEditor:
         self._handle_controls_click(mouse_x, mouse_y)
 
     def _handle_picker_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle tile picker clicks - start drag selection"""
+        """Handle tile picker clicks - start drag selection, or set tile ID field"""
         tile_id = self._picker_tile_at(mouse_x, mouse_y)
         if tile_id >= 0:
+            # If editing a tile ID field in object mode, set the value directly
+            if (self.object_mode and self.obj_editing_field >= 0 and
+                    0 <= self.selected_object < len(self.objects)):
+                obj = self.objects[self.selected_object]
+                field_keys = self._get_obj_field_keys()
+                if self.obj_editing_field < len(field_keys):
+                    fkey = field_keys[self.obj_editing_field]
+                    # Only apply to known tile ID fields (not group IDs)
+                    if ((obj['type'] == self.ENT_ITEM and fkey == 'param2') or
+                            (obj['type'] == self.ENT_SWITCH and fkey in ('param2', 'param3'))):
+                        obj[fkey] = tile_id
+                        self.obj_editing_field = -1
+                        self.obj_field_text = ""
+                        self.dirty = True
+                        return
             self._picker_dragging = True
             self.picker_drag_start = tile_id
             self.picker_drag_end = tile_id
@@ -1951,15 +2118,42 @@ class TilemapEditor:
                     self.dirty = True
             return
 
-        # In-breakable checkbox toggle (for items)
-        if (self.object_mode and hasattr(self, '_breakable_cb_rect') and
-                self._breakable_cb_rect is not None and
-                self._breakable_cb_rect.collidepoint(mouse_x, mouse_y)):
-            if 0 <= self.selected_object < len(self.objects):
-                obj = self.objects[self.selected_object]
-                if obj['type'] == self.ENT_ITEM:
-                    obj['flags'] ^= 0x02  # Toggle ITEM_IN_BREAKABLE
-                    self.dirty = True
+        # Extra checkboxes (elevator invert, pushable pullable)
+        if self.object_mode and hasattr(self, '_extra_cb_rects'):
+            for cb_rect, cb_id in self._extra_cb_rects:
+                if cb_rect.collidepoint(mouse_x, mouse_y):
+                    if 0 <= self.selected_object < len(self.objects):
+                        obj = self.objects[self.selected_object]
+                        if cb_id == 'elev_invert':
+                            obj['flags'] ^= 0x02  # Toggle ELEV_INVERT
+                        elif cb_id == 'push_pullable':
+                            obj['flags'] ^= 0x01  # Toggle PUSH_PULLABLE
+                        self.dirty = True
+                    return
+
+        # Dropdown option click (if dropdown is open)
+        if self.object_mode and self._dropdown_open >= 0 and self._dropdown_rects:
+            for i, orect in enumerate(self._dropdown_rects):
+                if orect.collidepoint(mouse_x, mouse_y):
+                    if 0 <= self.selected_object < len(self.objects):
+                        obj = self.objects[self.selected_object]
+                        val, label = self._dropdown_options[i]
+                        field_keys = self._get_obj_field_keys()
+                        fi = self._dropdown_open
+                        if fi < len(field_keys):
+                            fkey = field_keys[fi]
+                            if obj['type'] == self.ENT_ITEM and fkey == 'param3':
+                                self._apply_item_location(obj, val)
+                            elif fkey == '_elev_dir':
+                                # Virtual field: set/clear bit 0 of flags
+                                obj['flags'] = (obj['flags'] & ~0x01) | (val & 0x01)
+                            else:
+                                obj[fkey] = val
+                            self.dirty = True
+                    self._close_dropdown()
+                    return
+            # Clicked outside dropdown — close it
+            self._close_dropdown()
             return
 
         # Object field editing (click on subtype/param1/param2/param3 fields)
@@ -1967,14 +2161,31 @@ class TilemapEditor:
             for frect, fi in self._obj_field_rects:
                 if frect.collidepoint(mouse_x, mouse_y):
                     if 0 <= self.selected_object < len(self.objects):
-                        field_keys = self._get_obj_field_keys()
-                        if fi < len(field_keys):
-                            self.obj_editing_field = fi
-                            self.obj_field_text = str(self.objects[self.selected_object][field_keys[fi]])
+                        obj = self.objects[self.selected_object]
+                        item_dd_fields = self._get_item_dropdown_fields(obj)
+                        if fi in item_dd_fields:
+                            # Open dropdown
+                            self._dropdown_open = fi
+                            self._dropdown_options = item_dd_fields[fi]
+                            self._dropdown_field_rect = frect
+                            self._dropdown_rects = []
+                            self.obj_editing_field = -1
+                        else:
+                            field_keys = self._get_obj_field_keys()
+                            if fi < len(field_keys):
+                                fkey = field_keys[fi]
+                                self._close_dropdown()
+                                self.obj_editing_field = fi
+                                if fkey == '_elev_dir':
+                                    self.obj_field_text = str(obj['flags'] & 0x01)
+                                else:
+                                    self.obj_field_text = str(obj[fkey])
                     return
             # Clicking outside fields while editing: commit
             if self.obj_editing_field >= 0:
                 self._commit_obj_field()
+            if self._dropdown_open >= 0:
+                self._close_dropdown()
 
         # Shift buttons
         if hasattr(self, 'btn_shift_left') and self.btn_shift_left.collidepoint(mouse_x, mouse_y):
@@ -2170,9 +2381,33 @@ class TilemapEditor:
     def _get_obj_field_keys(self):
         """Return field keys for the currently selected object type."""
         if 0 <= self.selected_object < len(self.objects):
-            if self.objects[self.selected_object]['type'] == self.ENT_ITEM:
+            otype = self.objects[self.selected_object]['type']
+            if otype == self.ENT_ITEM:
+                return ['subtype', 'param1', 'param2', 'param3']
+            if otype == self.ENT_ELEVATOR:
+                return ['subtype', 'param1', 'param2', 'param3', '_elev_dir']
+            if otype == self.ENT_PUSHABLE:
+                return ['param1']
+            if otype == self.ENT_SWITCH:
                 return ['subtype', 'param1', 'param2', 'param3']
         return ['subtype', 'param1', 'param2']
+
+    def _get_item_dropdown_fields(self, obj):
+        """Return dict of {field_index: [(value, label), ...]} for dropdown fields."""
+        if obj['type'] == self.ENT_ITEM:
+            return {
+                0: [(0, "Sconosciuto"), (1, "Chiave"), (2, "Generico")],
+                3: self._build_location_options(),
+            }
+        if obj['type'] == self.ENT_ELEVATOR:
+            return {
+                4: [(0, "Verticale"), (1, "Orizzontale")],  # _elev_dir
+            }
+        if obj['type'] == self.ENT_SWITCH:
+            return {
+                0: [(0, "Pressione"), (1, "Leva")],
+            }
+        return {}
 
     def _commit_obj_field(self):
         """Commit the currently edited object field value."""
@@ -2192,15 +2427,30 @@ class TilemapEditor:
                     val = -32768
                 if val > 32767:
                     val = 32767
-                self.objects[self.selected_object][fkey] = val
+                if fkey == '_elev_dir':
+                    obj = self.objects[self.selected_object]
+                    obj['flags'] = (obj['flags'] & ~0x01) | (val & 0x01)
+                else:
+                    self.objects[self.selected_object][fkey] = val
                 self.dirty = True
             except ValueError:
                 pass
         self.obj_editing_field = -1
         self.obj_field_text = ""
 
+    def _close_dropdown(self):
+        """Close any open dropdown."""
+        self._dropdown_open = -1
+        self._dropdown_options = []
+        self._dropdown_rects = []
+        self._dropdown_field_rect = None
+
     def handle_key_event(self, event) -> bool:
         """Handle full key event for text fields. Returns True if consumed."""
+        # Close dropdown on Escape
+        if self._dropdown_open >= 0 and event.key == pygame.K_ESCAPE:
+            self._close_dropdown()
+            return True
         # Object field editing
         if self.obj_editing_field >= 0:
             if event.key == pygame.K_RETURN:
@@ -2216,7 +2466,11 @@ class TilemapEditor:
                 field_keys = self._get_obj_field_keys()
                 self.obj_editing_field = (self.obj_editing_field + 1) % len(field_keys)
                 if 0 <= self.selected_object < len(self.objects):
-                    self.obj_field_text = str(self.objects[self.selected_object][field_keys[self.obj_editing_field]])
+                    fkey = field_keys[self.obj_editing_field]
+                    if fkey == '_elev_dir':
+                        self.obj_field_text = str(self.objects[self.selected_object]['flags'] & 0x01)
+                    else:
+                        self.obj_field_text = str(self.objects[self.selected_object][fkey])
                 return True
             elif event.key == pygame.K_BACKSPACE:
                 self.obj_field_text = self.obj_field_text[:-1]

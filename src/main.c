@@ -597,6 +597,13 @@ void demo_with_background(void) {
     int old_bul_sx[MAX_BULLETS];
     int old_bul_sy[MAX_BULLETS];
     int old_bul_act[MAX_BULLETS];
+    int elev_prev_x[MAX_ENTITIES];
+    int elev_prev_y[MAX_ENTITIES];
+    int old_ent_sx[MAX_ENTITIES];
+    int old_ent_sy[MAX_ENTITIES];
+    int old_ent_w[MAX_ENTITIES];
+    int old_ent_h[MAX_ENTITIES];
+    int old_ent_vis[MAX_ENTITIES];
     int player_speed = 2;
     int last_player_x = 0;
     int last_player_y = 0;
@@ -626,6 +633,7 @@ void demo_with_background(void) {
     /* Try loading custom palette */
     memset(palette, 0, 768);
     memset(old_bul_act, 0, sizeof(old_bul_act));
+    memset(old_ent_vis, 0, sizeof(old_ent_vis));
     memset(player_keys, 0, sizeof(player_keys));
     fp = fopen("ASSETS\\BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("ASSETS/BG_PAL.RAW", "rb");
@@ -732,6 +740,189 @@ void demo_with_background(void) {
                     }
                 }
             }
+            /* Spawn elevators (pixel-based, tiles extracted from tilemap) */
+            if (obj->type == ENT_ELEVATOR) {
+                Entity *elev = spawn_entity(ENT_ELEVATOR, obj->x, obj->y, NULL);
+                if (elev != NULL) {
+                    int elev_idx = (int)(elev - entities);
+                    int gid = obj->param1;
+                    int map_s = tilemap->header.width * tilemap->header.height;
+                    int min_tx, min_ty, max_tx, max_ty, n, j;
+                    PushableGroup *pg = &push_groups[elev_idx];
+
+                    elev->subtype = obj->subtype;  /* speed in px/frame */
+                    elev->param1 = obj->param1;    /* group_id of tiles */
+                    elev->param2 = obj->param2;    /* travel distance in tiles */
+                    elev->param3 = obj->param3;    /* pause ticks at endpoints */
+                    elev->flags = obj->flags;
+                    elev->state = ELEV_MOVING_FWD;
+                    elev->health = 0;  /* current pixel offset */
+
+                    /* Scan tilemap for group tiles */
+                    min_tx = tilemap->header.width;
+                    min_ty = tilemap->header.height;
+                    max_tx = 0; max_ty = 0;
+                    n = 0;
+                    for (j = 0; j < map_s && n < MAX_PUSH_TILES; j++) {
+                        if (tilemap->layers[0].group_ids[j] == (unsigned char)gid) {
+                            int ctx = j % tilemap->header.width;
+                            int cty = j / tilemap->header.width;
+                            if (tilemap->header.layer_count >= 2 &&
+                                tilemap->layers[1].tile_ids[j] != 0)
+                                pg->tile_ids[n] = tilemap->layers[1].tile_ids[j];
+                            else
+                                pg->tile_ids[n] = tilemap->layers[0].tile_ids[j];
+                            pg->rel_tx[n] = (signed char)ctx;
+                            pg->rel_ty[n] = (signed char)cty;
+                            if (ctx < min_tx) min_tx = ctx;
+                            if (ctx > max_tx) max_tx = ctx;
+                            if (cty < min_ty) min_ty = cty;
+                            if (cty > max_ty) max_ty = cty;
+                            n++;
+                        }
+                    }
+                    pg->count = n;
+
+                    if (n > 0) {
+                        elev->x = min_tx * tilemap->tile_size;
+                        elev->y = min_ty * tilemap->tile_size;
+                        elev->w = (max_tx - min_tx + 1) * tilemap->tile_size;
+                        elev->h = (max_ty - min_ty + 1) * tilemap->tile_size;
+                        for (j = 0; j < n; j++) {
+                            pg->rel_tx[j] -= (signed char)min_tx;
+                            pg->rel_ty[j] -= (signed char)min_ty;
+                        }
+                    }
+
+                    /* Remove tiles from tilemap (keep BG for background) */
+                    for (j = 0; j < map_s; j++) {
+                        if (tilemap->layers[0].group_ids[j] == (unsigned char)gid) {
+                            if (tilemap->header.layer_count >= 2) {
+                                if (tilemap->layers[1].tile_ids[j] != 0)
+                                    tilemap->layers[1].tile_ids[j] = 0;
+                                else
+                                    tilemap->layers[0].tile_ids[j] = 0;
+                            } else {
+                                tilemap->layers[0].tile_ids[j] = 0;
+                            }
+                            tilemap->layers[0].attributes[j] = 0;
+                            tilemap->layers[0].group_ids[j] = 0;
+                        }
+                    }
+                }
+            }
+            /* Spawn pushables (group-based, multi-tile) */
+            if (obj->type == ENT_PUSHABLE) {
+                Entity *push = spawn_entity(ENT_PUSHABLE, obj->x, obj->y, NULL);
+                if (push != NULL) {
+                    int push_idx = (int)(push - entities);
+                    int gid = obj->param1;
+                    int map_s = tilemap->header.width * tilemap->header.height;
+                    int min_tx, min_ty, max_tx, max_ty, n, j;
+                    PushableGroup *pg = &push_groups[push_idx];
+
+                    push->param1 = gid;  /* group_id */
+                    push->flags = obj->flags;
+                    push->state = PUSH_IDLE;
+                    push->on_ground = 0;
+
+                    /* Scan tilemap for group tiles */
+                    min_tx = tilemap->header.width;
+                    min_ty = tilemap->header.height;
+                    max_tx = 0; max_ty = 0;
+                    n = 0;
+                    for (j = 0; j < map_s && n < MAX_PUSH_TILES; j++) {
+                        if (tilemap->layers[0].group_ids[j] == (unsigned char)gid) {
+                            int ctx = j % tilemap->header.width;
+                            int cty = j / tilemap->header.width;
+                            /* Get tile from FG if present, else BG */
+                            if (tilemap->header.layer_count >= 2 &&
+                                tilemap->layers[1].tile_ids[j] != 0)
+                                pg->tile_ids[n] = tilemap->layers[1].tile_ids[j];
+                            else
+                                pg->tile_ids[n] = tilemap->layers[0].tile_ids[j];
+                            pg->rel_tx[n] = (signed char)ctx;
+                            pg->rel_ty[n] = (signed char)cty;
+                            if (ctx < min_tx) min_tx = ctx;
+                            if (ctx > max_tx) max_tx = ctx;
+                            if (cty < min_ty) min_ty = cty;
+                            if (cty > max_ty) max_ty = cty;
+                            n++;
+                        }
+                    }
+                    pg->count = n;
+
+                    /* Convert to relative coords, set entity position */
+                    if (n > 0) {
+                        push->x = min_tx * tilemap->tile_size;
+                        push->y = min_ty * tilemap->tile_size;
+                        push->w = (max_tx - min_tx + 1) * tilemap->tile_size;
+                        push->h = (max_ty - min_ty + 1) * tilemap->tile_size;
+                        for (j = 0; j < n; j++) {
+                            pg->rel_tx[j] -= (signed char)min_tx;
+                            pg->rel_ty[j] -= (signed char)min_ty;
+                        }
+                    }
+
+                    /* Check breakable: copy group HP */
+                    if (gid > 0 && tilemap->group_hp[(unsigned char)gid] > 0)
+                        push->health = tilemap->group_hp[(unsigned char)gid];
+                    else
+                        push->health = 0;
+
+                    /* Remove group tiles from tilemap (keep BG for background) */
+                    for (j = 0; j < map_s; j++) {
+                        if (tilemap->layers[0].group_ids[j] == (unsigned char)gid) {
+                            if (tilemap->header.layer_count >= 2) {
+                                if (tilemap->layers[1].tile_ids[j] != 0)
+                                    tilemap->layers[1].tile_ids[j] = 0;
+                                else
+                                    tilemap->layers[0].tile_ids[j] = 0;
+                            } else {
+                                tilemap->layers[0].tile_ids[j] = 0;
+                            }
+                            tilemap->layers[0].attributes[j] = 0;
+                            tilemap->layers[0].group_ids[j] = 0;
+                        }
+                    }
+                }
+            }
+            /* Spawn switches */
+            if (obj->type == ENT_SWITCH) {
+                Entity *sw = spawn_entity(ENT_SWITCH, obj->x, obj->y, NULL);
+                if (sw != NULL) {
+                    int stx, sty, sidx;
+                    sw->subtype = obj->subtype;  /* 0=pressure, 1=lever */
+                    sw->param1 = obj->param1;    /* target door_id */
+                    sw->param2 = obj->param2;    /* tile_id OFF */
+                    sw->param3 = obj->param3;    /* tile_id ON */
+                    sw->state = SWITCH_OFF;
+                    sw->w = 16;
+                    sw->h = 16;
+                    stx = obj->x / tilemap->tile_size;
+                    sty = obj->y / tilemap->tile_size;
+                    /* Auto-detect OFF tile from tilemap if not specified */
+                    if (sw->param2 == 0 && stx >= 0 && sty >= 0 &&
+                        stx < tilemap->header.width && sty < tilemap->header.height) {
+                        sidx = sty * tilemap->header.width + stx;
+                        if (tilemap->header.layer_count >= 2 &&
+                            tilemap->layers[1].tile_ids[sidx] > 0)
+                            sw->param2 = tilemap->layers[1].tile_ids[sidx];
+                        else if (tilemap->layers[0].tile_ids[sidx] > 0)
+                            sw->param2 = tilemap->layers[0].tile_ids[sidx];
+                    }
+                    /* Write OFF tile to tilemap so it's visible */
+                    if (stx >= 0 && sty >= 0 &&
+                        stx < tilemap->header.width && sty < tilemap->header.height &&
+                        sw->param2 > 0) {
+                        sidx = sty * tilemap->header.width + stx;
+                        if (tilemap->header.layer_count >= 2)
+                            tilemap->layers[1].tile_ids[sidx] = (unsigned char)sw->param2;
+                        else
+                            tilemap->layers[0].tile_ids[sidx] = (unsigned char)sw->param2;
+                    }
+                }
+            }
         }
     }
 
@@ -769,6 +960,7 @@ void demo_with_background(void) {
     /* Main game loop */
     for (frame = 0; frame < 50000u; frame++) {
         int screen_x, screen_y;
+        int riding_elev = -1;
 
         if (is_key_pressed(KEY_ESC)) break;
         if (player == NULL) break;
@@ -796,8 +988,114 @@ void demo_with_background(void) {
             }
         }
 
+        /* Save elevator positions before update */
+        {
+            int ei;
+            for (ei = 0; ei < MAX_ENTITIES; ei++) {
+                elev_prev_x[ei] = entities[ei].x;
+                elev_prev_y[ei] = entities[ei].y;
+            }
+        }
+
+        /* Update elevators (before physics for smooth riding) */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            int speed, max_off, edx, edy;
+            if (e->type != ENT_ELEVATOR || !e->active) continue;
+            speed = (e->subtype > 0) ? e->subtype : 1;
+            max_off = e->param2 * tilemap->tile_size;
+
+            switch (e->state) {
+            case ELEV_MOVING_FWD:
+                edx = 0; edy = 0;
+                if (e->flags & ELEV_HORIZONTAL)
+                    edx = (e->flags & ELEV_INVERT) ? -speed : speed;
+                else
+                    edy = (e->flags & ELEV_INVERT) ? -speed : speed;
+                e->x += edx;
+                e->y += edy;
+                e->health += speed;
+                if (e->health >= max_off) {
+                    e->health = max_off;
+                    if (e->param3 > 0) {
+                        e->state = ELEV_PAUSE_FWD;
+                        e->timer = e->param3;
+                    } else {
+                        e->state = ELEV_MOVING_BACK;
+                    }
+                }
+                break;
+            case ELEV_PAUSE_FWD:
+                e->timer--;
+                if (e->timer <= 0) e->state = ELEV_MOVING_BACK;
+                break;
+            case ELEV_MOVING_BACK:
+                edx = 0; edy = 0;
+                if (e->flags & ELEV_HORIZONTAL)
+                    edx = (e->flags & ELEV_INVERT) ? speed : -speed;
+                else
+                    edy = (e->flags & ELEV_INVERT) ? speed : -speed;
+                e->x += edx;
+                e->y += edy;
+                e->health -= speed;
+                if (e->health <= 0) {
+                    e->health = 0;
+                    if (e->param3 > 0) {
+                        e->state = ELEV_PAUSE_BACK;
+                        e->timer = e->param3;
+                    } else {
+                        e->state = ELEV_MOVING_FWD;
+                    }
+                }
+                break;
+            case ELEV_PAUSE_BACK:
+                e->timer--;
+                if (e->timer <= 0) e->state = ELEV_MOVING_FWD;
+                break;
+            }
+        }
+
+        /* Pre-physics: keep player attached to riding elevator.
+           Use elev_prev (pre-update) positions so we only match if
+           the player was on the elevator LAST frame, not if an elevator
+           just arrived at the player's level. */
+        riding_elev = -1;
+        if (player != NULL && player->on_ground) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                int feet;
+                if (e->type != ENT_ELEVATOR || !e->active) continue;
+                feet = player->y + player->h;
+                if (feet >= elev_prev_y[i] - 1 && feet <= elev_prev_y[i] + 1 &&
+                    player->x + player->w > elev_prev_x[i] &&
+                    player->x < elev_prev_x[i] + e->w) {
+                    int edx = e->x - elev_prev_x[i];
+                    int edy = e->y - elev_prev_y[i];
+                    player->x += edx;
+                    player->y += edy;
+                    player->vy = 0;
+                    player->on_ground = 1;
+                    riding_elev = i;
+                    break;
+                }
+            }
+        }
+
         /* Update physics */
         update_player_physics(player, player_speed);
+
+        /* Post-physics: re-establish on_ground for elevator rider.
+           Physics resets on_ground=0 but elevator floor isn't in tilemap,
+           so the normal floor check can't detect it. */
+        if (riding_elev >= 0 && player != NULL && player->vy >= 0) {
+            Entity *re = &entities[riding_elev];
+            if (re->type == ENT_ELEVATOR && re->active &&
+                player->x + player->w > re->x && player->x < re->x + re->w) {
+                player->y = re->y - player->h;
+                player->vy = 0;
+                player->on_ground = 1;
+            }
+        }
 
         /* ── Shooting ─────────────────────────────────────────────────── */
         if (shoot_cooldown > 0) shoot_cooldown--;
@@ -917,7 +1215,7 @@ void demo_with_background(void) {
             int door_step;
             if (e->type != ENT_DOOR || !e->active) continue;
 
-            door_layer = (e->flags & DOOR_WARDROBE) ? 1 : 0;
+            door_layer = 1;  /* All doors animate on FG layer */
             door_step = e->subtype > 0 ? e->subtype : 1;
 
             if (e->state == DOOR_OPENING) {
@@ -996,7 +1294,265 @@ void demo_with_background(void) {
             }
         }
 
-        /* Door tiles changed: force background rebuild this frame */
+        /* === Player landing on elevator from above === */
+        if (player != NULL && player->vy >= 0 && !player->on_ground) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                if (e->type != ENT_ELEVATOR || !e->active) continue;
+                if (!(player->x + player->w > e->x && player->x < e->x + e->w))
+                    continue;
+                if (last_player_y + player->h <= e->y &&
+                    player->y + player->h > e->y) {
+                    player->y = e->y - player->h;
+                    player->vy = 0;
+                    player->on_ground = 1;
+                    break;
+                }
+            }
+        }
+
+        /* === Pushable update (sliding + gravity) === */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            int ts;
+            if (e->type != ENT_PUSHABLE || !e->active) continue;
+            ts = tilemap->tile_size;
+
+            if (e->state == PUSH_SLIDING) {
+                /* Continue smooth slide toward grid position */
+                e->x += e->vx;
+                e->y += e->vy;
+                e->timer -= (e->vx != 0) ? abs(e->vx) : abs(e->vy);
+                if (e->timer <= 0) {
+                    /* Snap to grid */
+                    e->x = ((e->x + ts / 2) / ts) * ts;
+                    e->y = ((e->y + ts / 2) / ts) * ts;
+                    e->vx = 0;
+                    e->vy = 0;
+                    e->state = PUSH_IDLE;
+                    /* Check ground after slide */
+                    if (!check_tilemap_collision(tilemap, 0, e->x, e->y + e->h, e->w, 1,
+                                                TILE_SOLID | TILE_PLATFORM))
+                        e->on_ground = 0;
+                }
+            } else {
+                /* IDLE: apply gravity */
+                if (!e->on_ground) {
+                    e->vy += GRAVITY;
+                    if (e->vy > TERMINAL_VELOCITY) e->vy = TERMINAL_VELOCITY;
+                    e->y += e->vy;
+                    if (e->vy >= 0) {
+                        if (check_tilemap_collision(tilemap, 0, e->x, e->y + e->h - 1,
+                                                    e->w, 1, TILE_SOLID | TILE_PLATFORM)) {
+                            e->y = ((e->y + e->h) / ts) * ts - e->h;
+                            e->vy = 0;
+                            e->on_ground = 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        /* === Player push/pull interaction (grid-snap sliding) === */
+        if (player != NULL) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                int player_left, push_dir;
+                if (e->type != ENT_PUSHABLE || !e->active) continue;
+                /* Check AABB overlap */
+                if (!(player->x < e->x + e->w && player->x + player->w > e->x &&
+                      player->y < e->y + e->h && player->y + player->h > e->y))
+                    continue;
+
+                /* Determine which side player is on */
+                player_left = (player->x + player->w / 2 < e->x + e->w / 2);
+
+                /* Try to start push/pull if pushable is idle */
+                if (e->state == PUSH_IDLE) {
+                    push_dir = 0;
+                    /* PUSH: player moving toward pushable */
+                    if (player->vx > 0 && player_left) push_dir = 1;
+                    else if (player->vx < 0 && !player_left) push_dir = -1;
+                    /* PULL: ALT + moving away from pushable */
+                    if (push_dir == 0 && (e->flags & PUSH_PULLABLE) &&
+                        is_key_pressed(KEY_ALT)) {
+                        if (player->vx > 0 && !player_left) push_dir = 1;
+                        else if (player->vx < 0 && player_left) push_dir = -1;
+                    }
+                    if (push_dir != 0) {
+                        int target_x = e->x + push_dir * tilemap->tile_size;
+                        if (!check_tilemap_collision(tilemap, 0, target_x, e->y,
+                                                     e->w, e->h, TILE_SOLID)) {
+                            e->state = PUSH_SLIDING;
+                            e->vx = push_dir * player_speed;
+                            e->vy = 0;
+                            e->timer = tilemap->tile_size;
+                        }
+                    }
+                }
+
+                /* Resolve overlap: push player to edge of pushable */
+                if (player_left)
+                    player->x = e->x - player->w;
+                else
+                    player->x = e->x + e->w;
+                player->vx = 0;
+            }
+        }
+
+        /* === Player landing on pushable === */
+        if (player != NULL && player->vy >= 0 && !player->on_ground) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                int push_top, prev_bottom;
+                if (e->type != ENT_PUSHABLE || !e->active) continue;
+                push_top = e->y;
+                prev_bottom = last_player_y + player->h;
+                if (prev_bottom <= push_top &&
+                    player->y + player->h > push_top &&
+                    player->x + player->w > e->x &&
+                    player->x < e->x + e->w) {
+                    player->y = push_top - player->h;
+                    player->vy = 0;
+                    player->on_ground = 1;
+                    break;
+                }
+            }
+        }
+
+        /* === Player head-hit breakable pushable === */
+        if (player != NULL && player->vy < 0) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                if (e->type != ENT_PUSHABLE || !e->active) continue;
+                if (e->health <= 0) continue;  /* Not breakable */
+                /* Check head collision: player top inside pushable, horizontal overlap */
+                if (player->y < e->y + e->h && player->y > e->y &&
+                    player->x + player->w > e->x && player->x < e->x + e->w) {
+                    e->health--;
+                    player->vy = 0;
+                    if (e->health <= 0) {
+                        /* Break: reveal hidden items, deactivate entity */
+                        int ri;
+                        unsigned char gid = (unsigned char)e->param1;
+                        for (ri = 0; ri < MAX_ENTITIES; ri++) {
+                            Entity *re = &entities[ri];
+                            if (re->type == ENT_ITEM && re->active &&
+                                (re->flags & ITEM_IN_BREAKABLE) &&
+                                (unsigned char)re->param3 == gid) {
+                                re->flags &= ~ITEM_HIDDEN;
+                            }
+                        }
+                        e->active = 0;
+                        e->type = ENT_NONE;
+                        bg_rebuild = 1;
+                        clean_bg_valid = 0;
+                    }
+                    break;
+                }
+            }
+        }
+
+        /* === Switch update === */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            int tx, ty, idx, was_on, is_on, j;
+            if (e->type != ENT_SWITCH || !e->active) continue;
+
+            tx = e->x / tilemap->tile_size;
+            ty = e->y / tilemap->tile_size;
+            if (tx < 0 || ty < 0 || tx >= tilemap->header.width || ty >= tilemap->header.height)
+                continue;
+            idx = ty * tilemap->header.width + tx;
+
+            if (e->subtype == SWITCH_PRESSURE) {
+                was_on = e->state;
+                is_on = 0;
+                /* Check player overlap */
+                if (player != NULL &&
+                    player->x < e->x + e->w && player->x + player->w > e->x &&
+                    player->y < e->y + e->h && player->y + player->h > e->y)
+                    is_on = 1;
+                /* Check pushable overlap */
+                if (!is_on) {
+                    for (j = 0; j < MAX_ENTITIES; j++) {
+                        Entity *p = &entities[j];
+                        if (p->type != ENT_PUSHABLE || !p->active) continue;
+                        if (p->x < e->x + e->w && p->x + p->w > e->x &&
+                            p->y < e->y + e->h && p->y + p->h > e->y) {
+                            is_on = 1; break;
+                        }
+                    }
+                }
+                if (is_on != was_on) {
+                    e->state = is_on ? SWITCH_ON : SWITCH_OFF;
+                    /* Swap tile in tilemap */
+                    if (tilemap->header.layer_count >= 2)
+                        tilemap->layers[1].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
+                    else
+                        tilemap->layers[0].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
+                    /* Toggle target doors */
+                    for (j = 0; j < MAX_ENTITIES; j++) {
+                        Entity *d = &entities[j];
+                        if (d->type != ENT_DOOR || !d->active) continue;
+                        if ((unsigned char)d->param1 == (unsigned char)e->param1) {
+                            if (is_on) d->flags |= DOOR_UNLOCKED;
+                            else d->flags &= ~DOOR_UNLOCKED;
+                        }
+                    }
+                    bg_rebuild = 1;
+                    clean_bg_valid = 0;
+                }
+            } else if (e->subtype == SWITCH_LEVER) {
+                /* Lever toggle handled in ALT input section below */
+            }
+        }
+
+        /* === Lever interaction (ALT pressed) === */
+        if (is_key_pressed(KEY_ALT) && player != NULL) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                Entity *e = &entities[i];
+                int tx, ty, idx, j, new_state;
+                if (e->type != ENT_SWITCH || !e->active) continue;
+                if (e->subtype != SWITCH_LEVER) continue;
+                /* Proximity check */
+                if (!(player->x - 8 < e->x + e->w && player->x + player->w + 8 > e->x &&
+                      player->y - 8 < e->y + e->h && player->y + player->h + 8 > e->y))
+                    continue;
+                /* Only toggle once per press (use timer as cooldown) */
+                if (e->timer > 0) continue;
+                e->timer = 10;  /* cooldown ticks */
+                e->state ^= 1;
+                new_state = e->state;
+                tx = e->x / tilemap->tile_size;
+                ty = e->y / tilemap->tile_size;
+                idx = ty * tilemap->header.width + tx;
+                /* Swap tile */
+                if (tilemap->header.layer_count >= 2)
+                    tilemap->layers[1].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
+                else
+                    tilemap->layers[0].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
+                /* Toggle target doors */
+                for (j = 0; j < MAX_ENTITIES; j++) {
+                    Entity *d = &entities[j];
+                    if (d->type != ENT_DOOR || !d->active) continue;
+                    if ((unsigned char)d->param1 == (unsigned char)e->param1) {
+                        if (new_state) d->flags |= DOOR_UNLOCKED;
+                        else d->flags &= ~DOOR_UNLOCKED;
+                    }
+                }
+                bg_rebuild = 1;
+                clean_bg_valid = 0;
+            }
+        }
+        /* Lever cooldown tick-down */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            if (e->type == ENT_SWITCH && e->subtype == SWITCH_LEVER && e->timer > 0)
+                e->timer--;
+        }
+
+        /* Door/elevator tiles changed: force background rebuild this frame */
         if (tilemap != NULL && tilemap->modified) {
             tilemap->modified = 0;
             clean_bg_valid = 0;
@@ -1175,6 +1731,33 @@ void demo_with_background(void) {
                     }
                 }
 
+                /* Erase old entity ghosts (shifted by scroll delta) */
+                for (i = 0; i < MAX_ENTITIES; i++) {
+                    if (old_ent_vis[i] && tilemap != NULL) {
+                        int gx = old_ent_sx[i] - dx;
+                        int gy = old_ent_sy[i] - dy;
+                        int gw = old_ent_w[i];
+                        int gh = old_ent_h[i];
+                        int nsx = entities[i].x - camera_x;
+                        int nsy = entities[i].y - camera_y;
+                        int row, cx1, cx2;
+                        /* Skip if entity didn't move (no ghost) */
+                        if (nsx == gx && nsy == gy) continue;
+                        for (row = gy; row < gy + gh; row++) {
+                            if (row < 0 || row >= VIEWPORT_H) continue;
+                            cx1 = (gx < 0) ? 0 : gx;
+                            cx2 = (gx + gw > 320) ? 320 : gx + gw;
+                            if (cx1 < cx2)
+                                memset(&buffer[row * 320 + cx1], SKY_COLOR, cx2 - cx1);
+                        }
+                        draw_tilemap_strip(buffer, tilemap, 0,
+                                           camera_x, camera_y, gx, gy, gw, gh);
+                        if (tilemap->header.layer_count >= 2)
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y, gx, gy, gw, gh);
+                    }
+                }
+
                 /* Redraw only animated tiles after incremental scroll */
                 if (anim_ticked && tilemap != NULL) {
                     draw_animated_tiles_only(buffer, tilemap, 0,
@@ -1212,6 +1795,7 @@ void demo_with_background(void) {
             last_camera_y = camera_y;
             bg_rebuild = 0;
             clean_bg_valid = 0;
+            memset(old_ent_vis, 0, sizeof(old_ent_vis));
 
         } else {
             /* Camera static: dirty rect optimization */
@@ -1238,6 +1822,7 @@ void demo_with_background(void) {
                 }
                 memcpy(buffer, clean_bg, 64000u);
                 clean_bg_valid = 1;
+                memset(old_ent_vis, 0, sizeof(old_ent_vis));
 
                 /* Draw entities + bullets + FG overlay for transition frame */
                 draw_entities(buffer, tilemap, camera_x, camera_y);
@@ -1259,6 +1844,14 @@ void demo_with_background(void) {
                     if (old_bul_act[i]) {
                         restore_rect(buffer, clean_bg,
                                      old_bul_sx[i] - 2, old_bul_sy[i] - 2, 5, 5);
+                    }
+                }
+
+                /* 2b. Erase old entity positions from clean_bg */
+                for (i = 0; i < MAX_ENTITIES; i++) {
+                    if (old_ent_vis[i]) {
+                        restore_rect(buffer, clean_bg, old_ent_sx[i], old_ent_sy[i],
+                                     old_ent_w[i], old_ent_h[i]);
                     }
                 }
 
@@ -1318,6 +1911,32 @@ void demo_with_background(void) {
                                               bullets[i].y - camera_y + 4);
                         }
                     }
+
+                    /* 9. Partial flip: entity dirty rects (single union) */
+                    {
+                        int ux1 = 320, uy1 = VIEWPORT_H, ux2 = 0, uy2 = 0;
+                        for (i = 0; i < MAX_ENTITIES; i++) {
+                            if (old_ent_vis[i]) {
+                                if (old_ent_sx[i] < ux1) ux1 = old_ent_sx[i];
+                                if (old_ent_sy[i] < uy1) uy1 = old_ent_sy[i];
+                                if (old_ent_sx[i] + old_ent_w[i] > ux2) ux2 = old_ent_sx[i] + old_ent_w[i];
+                                if (old_ent_sy[i] + old_ent_h[i] > uy2) uy2 = old_ent_sy[i] + old_ent_h[i];
+                            }
+                            if (entities[i].type != ENT_NONE && entities[i].active &&
+                                entities[i].type != ENT_DOOR && entities[i].type != ENT_SWITCH &&
+                                !(entities[i].type == ENT_ITEM && (entities[i].flags & ITEM_HIDDEN)) &&
+                                &entities[i] != player) {
+                                int nsx = entities[i].x - camera_x;
+                                int nsy = entities[i].y - camera_y;
+                                if (nsx < ux1) ux1 = nsx;
+                                if (nsy < uy1) uy1 = nsy;
+                                if (nsx + entities[i].w > ux2) ux2 = nsx + entities[i].w;
+                                if (nsy + entities[i].h > uy2) uy2 = nsy + entities[i].h;
+                            }
+                        }
+                        if (ux2 > ux1 && uy2 > uy1)
+                            flip_buffer_dirty(ux1, uy1, ux2, uy2);
+                    }
                 }
             }
         }
@@ -1325,6 +1944,23 @@ void demo_with_background(void) {
         /* Save sprite screen position for next frame */
         old_screen_x = screen_x;
         old_screen_y = screen_y;
+
+        /* Save entity screen positions for next frame's dirty rect erase */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            Entity *e = &entities[i];
+            if (e->type != ENT_NONE && e->active &&
+                e->type != ENT_DOOR && e->type != ENT_SWITCH &&
+                !(e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) &&
+                e != player) {
+                old_ent_vis[i] = 1;
+                old_ent_sx[i] = e->x - camera_x;
+                old_ent_sy[i] = e->y - camera_y;
+                old_ent_w[i] = e->w;
+                old_ent_h[i] = e->h;
+            } else {
+                old_ent_vis[i] = 0;
+            }
+        }
 
         /* Save bullet screen positions for next frame's ghost erasure */
         for (i = 0; i < MAX_BULLETS; i++) {

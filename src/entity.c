@@ -5,9 +5,13 @@
 /* Global entity array */
 Entity entities[MAX_ENTITIES];
 
+/* Pushable tile group data (indexed by entity slot) */
+PushableGroup push_groups[MAX_ENTITIES];
+
 /* Initialize all entity slots to empty */
 void init_entities(void) {
     memset(entities, 0, sizeof(entities));
+    memset(push_groups, 0, sizeof(push_groups));
 }
 
 /* Spawn entity in first free slot */
@@ -86,8 +90,9 @@ void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
         e = &entities[i];
         if (e->type == ENT_NONE || !e->active) continue;
 
-        /* ENT_DOOR has no sprite — door visuals are tilemap tiles */
+        /* ENT_DOOR/ENT_SWITCH: visuals are tilemap tiles */
         if (e->type == ENT_DOOR) continue;
+        if (e->type == ENT_SWITCH) continue;
 
         /* Hidden items (inside closed wardrobe) are not drawn */
         if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
@@ -102,6 +107,19 @@ void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
         /* Tile-based item: draw tile from tileset instead of sprite */
         if (e->type == ENT_ITEM && e->sprite == NULL && e->param2 > 0 && map != NULL) {
             draw_tilemap_tile_transparent(buf, map, e->param2, screen_x, screen_y);
+            continue;
+        }
+
+        /* ENT_PUSHABLE / ENT_ELEVATOR: draw all tiles from group */
+        if ((e->type == ENT_PUSHABLE || e->type == ENT_ELEVATOR) && map != NULL) {
+            PushableGroup *pg = &push_groups[i];
+            int ti;
+            for (ti = 0; ti < pg->count; ti++) {
+                int tx = screen_x + pg->rel_tx[ti] * map->tile_size;
+                int ty = screen_y + pg->rel_ty[ti] * map->tile_size;
+                if (pg->tile_ids[ti] > 0)
+                    draw_tilemap_tile_transparent(buf, map, pg->tile_ids[ti], tx, ty);
+            }
             continue;
         }
 
@@ -125,15 +143,19 @@ void draw_fg_over_entities(unsigned char *buf, Tilemap *map, int layer,
         e = &entities[i];
         if (e->type == ENT_NONE || !e->active) continue;
         if (e->type == ENT_DOOR) continue;
+        if (e->type == ENT_SWITCH) continue;
         if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
 
-        /* Determine size: use sprite dimensions or tile_size for tile-based items */
+        /* Determine size: use sprite dimensions or tile_size for tile-based items/pushables */
         if (e->sprite != NULL) {
             ew = e->w;
             eh = e->h;
         } else if (e->type == ENT_ITEM && e->param2 > 0) {
             ew = map->tile_size;
             eh = map->tile_size;
+        } else if (e->type == ENT_PUSHABLE || e->type == ENT_ELEVATOR) {
+            ew = e->w;
+            eh = e->h;
         } else {
             continue;
         }

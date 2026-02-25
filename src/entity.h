@@ -34,6 +34,42 @@
 #define DOOR_UNLOCKED    0x01 /* Door unlocked by teleport (no key needed) */
 #define DOOR_WARDROBE    0x02 /* Wardrobe: animates FG, no teleport */
 
+/* Elevator states */
+#define ELEV_MOVING_FWD  0  /* Moving toward destination */
+#define ELEV_PAUSE_FWD   1  /* Paused at destination */
+#define ELEV_MOVING_BACK 2  /* Moving back to origin */
+#define ELEV_PAUSE_BACK  3  /* Paused at origin */
+
+/* Elevator flags */
+#define ELEV_HORIZONTAL  0x01  /* 0=vertical, 1=horizontal */
+#define ELEV_INVERT      0x02  /* Start moving in reverse direction */
+
+/* Pushable flags */
+#define PUSH_PULLABLE    0x01  /* Player can also pull (ALT + direction away) */
+
+/* Pushable states */
+#define PUSH_IDLE        0  /* Stationary, grid-aligned */
+#define PUSH_SLIDING     1  /* Smoothly moving toward next grid position */
+
+/* Pushable tile group: stores tiles extracted from tilemap for rendering */
+#define MAX_PUSH_TILES  16
+typedef struct {
+    int count;
+    signed char rel_tx[MAX_PUSH_TILES]; /* Relative tile X from entity top-left */
+    signed char rel_ty[MAX_PUSH_TILES]; /* Relative tile Y from entity top-left */
+    unsigned char tile_ids[MAX_PUSH_TILES];
+} PushableGroup;
+
+extern PushableGroup push_groups[MAX_ENTITIES];
+
+/* Switch subtypes */
+#define SWITCH_PRESSURE  0  /* Activates when player/pushable stands on it */
+#define SWITCH_LEVER     1  /* Toggle with ALT key */
+
+/* Switch states */
+#define SWITCH_OFF       0
+#define SWITCH_ON        1
+
 /* Door animation */
 #define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */
 #define DOOR_ANIM_SPEED  4   /* Game ticks per animation step */

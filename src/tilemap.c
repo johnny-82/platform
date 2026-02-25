@@ -372,6 +372,55 @@ void advance_door_tiles(Tilemap *map, int layer, unsigned char group_id, int ste
     map->modified = 1;
 }
 
+/* Move all tiles with matching group_id by (dx,dy) in tile coordinates.
+   2-pass: collect, clear old, write new. Max 16 tiles per group. */
+void move_group_tiles(Tilemap *map, int layer, unsigned char group_id, int dx, int dy) {
+    int i, n, map_size, width;
+    int positions[16];   /* indices of matching cells */
+    unsigned char tids[16];
+    unsigned char attrs[16];
+    if (map == NULL || group_id == 0) return;
+    if (layer < 0 || layer >= map->header.layer_count) return;
+
+    width = map->header.width;
+    map_size = width * map->header.height;
+    n = 0;
+
+    /* Pass 1: collect all cells in group */
+    for (i = 0; i < map_size && n < 16; i++) {
+        if (map->layers[0].group_ids[i] == group_id) {
+            positions[n] = i;
+            tids[n] = map->layers[layer].tile_ids[i];
+            attrs[n] = map->layers[0].attributes[i];
+            n++;
+        }
+    }
+
+    /* Pass 2: clear old positions */
+    for (i = 0; i < n; i++) {
+        map->layers[layer].tile_ids[positions[i]] = 0;
+        map->layers[0].attributes[positions[i]] = 0;
+        map->layers[0].group_ids[positions[i]] = 0;
+    }
+
+    /* Pass 3: write at new positions */
+    for (i = 0; i < n; i++) {
+        int old_tx = positions[i] % width;
+        int old_ty = positions[i] / width;
+        int new_tx = old_tx + dx;
+        int new_ty = old_ty + dy;
+        int new_idx;
+        if (new_tx < 0 || new_tx >= width ||
+            new_ty < 0 || new_ty >= map->header.height) continue;
+        new_idx = new_ty * width + new_tx;
+        map->layers[layer].tile_ids[new_idx] = tids[i];
+        map->layers[0].attributes[new_idx] = attrs[i];
+        map->layers[0].group_ids[new_idx] = group_id;
+    }
+
+    map->modified = 1;
+}
+
 /* Revert tile_id by -step for all cells with matching group_id (close door).
    Mirror of advance_door_tiles. */
 void revert_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step) {
