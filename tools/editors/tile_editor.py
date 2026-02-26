@@ -427,6 +427,18 @@ class TileEditor:
         self.update_selected_tile()
         self.dirty = True
 
+    def flip_horizontal(self) -> None:
+        """Flip canvas left↔right (treats multi-tile as single image), then save"""
+        self.canvas.pixel_data = np.fliplr(self.canvas.pixel_data)
+        self.update_selected_tile()
+        self.dirty = True
+
+    def flip_vertical(self) -> None:
+        """Flip canvas top↔bottom (treats multi-tile as single image), then save"""
+        self.canvas.pixel_data = np.flipud(self.canvas.pixel_data)
+        self.update_selected_tile()
+        self.dirty = True
+
     def shift_canvas(self, dx: int, dy: int) -> None:
         """Shift all canvas pixels by (dx, dy) with wrap-around, then save"""
         self.canvas.pixel_data = np.roll(self.canvas.pixel_data, dy, axis=0)
@@ -690,6 +702,8 @@ class TileEditor:
             ("Scambia", (120, 100, 60), has_clip),
             ("Sposta", (100, 80, 60), has_clip),
             ("Cancella", (120, 60, 60), True),
+            ("FlipH", (80, 80, 120), True),
+            ("FlipV", (80, 80, 120), True),
             ("Import", (80, 100, 60), True),
             ("Tiling", (60, 140, 140) if self.tiling_preview else (60, 60, 60), True),
         ]
@@ -1068,6 +1082,8 @@ class TileEditor:
             self.swap_tiles,
             self.move_tile,
             self.clear_tile,
+            self.flip_horizontal,
+            self.flip_vertical,
             self._import_image,
             lambda: (setattr(self, 'tiling_preview', not self.tiling_preview),
                      self.select_tile(self.selected_tile_id)),

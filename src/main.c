@@ -468,8 +468,10 @@ void update_player_physics(Entity *p, int player_speed) {
     int foot_w = 1;
 
     if (p->vy >= 0) {
-        /* Falling or stationary: check SOLID landing */
-        if (check_tilemap_collision(tilemap, 0, foot_x, p->y, foot_w, p->h, TILE_SOLID)) {
+        /* Falling or stationary: check SOLID landing.
+           Check 1px below feet (not full body) to prevent catching
+           wall tiles at body level when walking off ledges. */
+        if (check_tilemap_collision(tilemap, 0, foot_x, p->y + p->h, foot_w, 1, TILE_SOLID)) {
             /* Snap to top of solid tile */
             p->y = ((p->y + p->h) / tile_size) * tile_size - p->h;
             p->vy = 0;
@@ -960,7 +962,7 @@ void demo_with_background(void) {
     /* Main game loop */
     for (frame = 0; frame < 50000u; frame++) {
         int screen_x, screen_y;
-        int riding_elev = -1;
+        static int riding_elev = -1;
 
         if (is_key_pressed(KEY_ESC)) break;
         if (player == NULL) break;
@@ -1056,11 +1058,32 @@ void demo_with_background(void) {
         }
 
         /* Pre-physics: keep player attached to riding elevator.
-           Use elev_prev (pre-update) positions so we only match if
-           the player was on the elevator LAST frame, not if an elevator
-           just arrived at the player's level. */
-        riding_elev = -1;
-        if (player != NULL && player->on_ground) {
+           Two paths:
+           1) riding_elev >= 0: player already on elevator, stay attached
+              unless jumped (vy < 0) or lost X overlap.
+           2) riding_elev < 0: scan for new elevator under feet, but only
+              if no solid tilemap ground beneath (prevents distant hook). */
+        if (player != NULL && riding_elev >= 0) {
+            /* Fast path: already riding */
+            Entity *re = &entities[riding_elev];
+            int margin = player->w / 4;
+            if (re->type != ENT_ELEVATOR || !re->active || player->vy < 0) {
+                riding_elev = -1;
+            } else if (player->x + margin < re->x || player->x + player->w - margin >= re->x + re->w) {
+                /* 3/4 of body walked off the side */
+                riding_elev = -1;
+            } else {
+                int edx = re->x - elev_prev_x[riding_elev];
+                int edy = re->y - elev_prev_y[riding_elev];
+                player->x += edx;
+                player->y += edy;
+                player->vy = 0;
+                player->on_ground = 1;
+            }
+        }
+        if (player != NULL && riding_elev < 0 && player->on_ground &&
+            !check_tilemap_collision(tilemap, 0, player->x, player->y + player->h,
+                                     player->w, 1, TILE_SOLID | TILE_PLATFORM | TILE_BREAKABLE)) {
             for (i = 0; i < MAX_ENTITIES; i++) {
                 Entity *e = &entities[i];
                 int feet;
@@ -1086,14 +1109,23 @@ void demo_with_background(void) {
 
         /* Post-physics: re-establish on_ground for elevator rider.
            Physics resets on_ground=0 but elevator floor isn't in tilemap,
-           so the normal floor check can't detect it. */
-        if (riding_elev >= 0 && player != NULL && player->vy >= 0) {
-            Entity *re = &entities[riding_elev];
-            if (re->type == ENT_ELEVATOR && re->active &&
-                player->x + player->w > re->x && player->x < re->x + re->w) {
-                player->y = re->y - player->h;
-                player->vy = 0;
-                player->on_ground = 1;
+           so the normal floor check can't detect it.
+           Detach if: jumped (vy<0), landed on solid ground, or lost overlap. */
+        if (riding_elev >= 0 && player != NULL) {
+            if (player->vy < 0 || player->on_ground) {
+                /* Jumped off, or physics found solid ground → detach */
+                riding_elev = -1;
+            } else {
+                Entity *re = &entities[riding_elev];
+                if (re->type == ENT_ELEVATOR && re->active &&
+                    player->x + player->w - player->w / 4 > re->x &&
+                    player->x + player->w / 4 < re->x + re->w) {
+                    player->y = re->y - player->h;
+                    player->vy = 0;
+                    player->on_ground = 1;
+                } else {
+                    riding_elev = -1;
+                }
             }
         }
 
@@ -1306,6 +1338,7 @@ void demo_with_background(void) {
                     player->y = e->y - player->h;
                     player->vy = 0;
                     player->on_ground = 1;
+                    riding_elev = i;
                     break;
                 }
             }
@@ -1586,7 +1619,7 @@ void demo_with_background(void) {
             int dx = camera_x - last_camera_x;
             int dy = camera_y - last_camera_y;
 
-            if (bg_rebuild || abs(dx) >= 160 || abs(dy) >= VIEWPORT_H / 2) {
+            if ((bg_rebuild && dx == 0 && dy == 0) || abs(dx) >= 160 || abs(dy) >= VIEWPORT_H / 2) {
                 /* Full redraw: BG + FG composited */
                 sprite_under_valid = 0;
                 memset(buffer, SKY_COLOR, 64000u);
@@ -1731,7 +1764,9 @@ void demo_with_background(void) {
                     }
                 }
 
-                /* Erase old entity ghosts (shifted by scroll delta) */
+                /* Erase old entity ghosts (shifted by scroll delta).
+                   Clear old rect to SKY + redraw BG only (skip FG —
+                   draw_fg_over_entities handles it at the new position). */
                 for (i = 0; i < MAX_ENTITIES; i++) {
                     if (old_ent_vis[i] && tilemap != NULL) {
                         int gx = old_ent_sx[i] - dx;
@@ -1752,9 +1787,6 @@ void demo_with_background(void) {
                         }
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y, gx, gy, gw, gh);
-                        if (tilemap->header.layer_count >= 2)
-                            draw_tilemap_strip(buffer, tilemap, 1,
-                                               camera_x, camera_y, gx, gy, gw, gh);
                     }
                 }
 
