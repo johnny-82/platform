@@ -1120,6 +1120,8 @@ class TilemapEditor:
                     ("Pausa:", 'param3', 'numeric', None),
                     ("Direzione:", '_elev_dir', 'dropdown',
                      [(0, "Verticale"), (1, "Orizzontale")]),
+                    ("Fermo:", '_elev_frozen', 'dropdown',
+                     [(0, "No"), (1, "Si")]),
                 ]
             elif obj['type'] == self.ENT_PUSHABLE:
                 typed_fields = [
@@ -1129,7 +1131,9 @@ class TilemapEditor:
                 typed_fields = [
                     ("Tipo:", 'subtype', 'dropdown',
                      [(0, "Pressione"), (1, "Leva")]),
-                    ("Porta ID:", 'param1', 'numeric', None),
+                    ("Azione:", '_sw_action', 'dropdown',
+                     [(0, "Porta"), (1, "Ascensore"), (2, "Passaggio")]),
+                    ("Target ID:", 'param1', 'numeric', None),
                     ("Tile OFF:", 'param2', 'numeric', None),
                     ("Tile ON:", 'param3', 'numeric', None),
                 ]
@@ -1155,6 +1159,10 @@ class TilemapEditor:
                 # Virtual field for elevator direction (maps to flags bit 0)
                 if fkey == '_elev_dir':
                     val = obj['flags'] & 0x01
+                elif fkey == '_elev_frozen':
+                    val = (obj['flags'] >> 2) & 0x01
+                elif fkey == '_sw_action':
+                    val = obj['flags'] & 0x07
                 else:
                     val = obj[fkey]
                 t = self.font_label.render(flabel, True, self.COLOR_TEXT)
@@ -2145,8 +2153,11 @@ class TilemapEditor:
                             if obj['type'] == self.ENT_ITEM and fkey == 'param3':
                                 self._apply_item_location(obj, val)
                             elif fkey == '_elev_dir':
-                                # Virtual field: set/clear bit 0 of flags
                                 obj['flags'] = (obj['flags'] & ~0x01) | (val & 0x01)
+                            elif fkey == '_elev_frozen':
+                                obj['flags'] = (obj['flags'] & ~0x04) | ((val & 0x01) << 2)
+                            elif fkey == '_sw_action':
+                                obj['flags'] = (obj['flags'] & ~0x07) | (val & 0x07)
                             else:
                                 obj[fkey] = val
                             self.dirty = True
@@ -2178,6 +2189,10 @@ class TilemapEditor:
                                 self.obj_editing_field = fi
                                 if fkey == '_elev_dir':
                                     self.obj_field_text = str(obj['flags'] & 0x01)
+                                elif fkey == '_elev_frozen':
+                                    self.obj_field_text = str((obj['flags'] >> 2) & 0x01)
+                                elif fkey == '_sw_action':
+                                    self.obj_field_text = str(obj['flags'] & 0x07)
                                 else:
                                     self.obj_field_text = str(obj[fkey])
                     return
@@ -2385,11 +2400,11 @@ class TilemapEditor:
             if otype == self.ENT_ITEM:
                 return ['subtype', 'param1', 'param2', 'param3']
             if otype == self.ENT_ELEVATOR:
-                return ['subtype', 'param1', 'param2', 'param3', '_elev_dir']
+                return ['subtype', 'param1', 'param2', 'param3', '_elev_dir', '_elev_frozen']
             if otype == self.ENT_PUSHABLE:
                 return ['param1']
             if otype == self.ENT_SWITCH:
-                return ['subtype', 'param1', 'param2', 'param3']
+                return ['subtype', '_sw_action', 'param1', 'param2', 'param3']
         return ['subtype', 'param1', 'param2']
 
     def _get_item_dropdown_fields(self, obj):
@@ -2402,10 +2417,12 @@ class TilemapEditor:
         if obj['type'] == self.ENT_ELEVATOR:
             return {
                 4: [(0, "Verticale"), (1, "Orizzontale")],  # _elev_dir
+                5: [(0, "No"), (1, "Si")],  # _elev_frozen
             }
         if obj['type'] == self.ENT_SWITCH:
             return {
                 0: [(0, "Pressione"), (1, "Leva")],
+                1: [(0, "Porta"), (1, "Ascensore"), (2, "Passaggio")],  # _sw_action
             }
         return {}
 
@@ -2430,6 +2447,12 @@ class TilemapEditor:
                 if fkey == '_elev_dir':
                     obj = self.objects[self.selected_object]
                     obj['flags'] = (obj['flags'] & ~0x01) | (val & 0x01)
+                elif fkey == '_elev_frozen':
+                    obj = self.objects[self.selected_object]
+                    obj['flags'] = (obj['flags'] & ~0x04) | ((val & 0x01) << 2)
+                elif fkey == '_sw_action':
+                    obj = self.objects[self.selected_object]
+                    obj['flags'] = (obj['flags'] & ~0x07) | (val & 0x07)
                 else:
                     self.objects[self.selected_object][fkey] = val
                 self.dirty = True
@@ -2469,6 +2492,10 @@ class TilemapEditor:
                     fkey = field_keys[self.obj_editing_field]
                     if fkey == '_elev_dir':
                         self.obj_field_text = str(self.objects[self.selected_object]['flags'] & 0x01)
+                    elif fkey == '_elev_frozen':
+                        self.obj_field_text = str((self.objects[self.selected_object]['flags'] >> 2) & 0x01)
+                    elif fkey == '_sw_action':
+                        self.obj_field_text = str(self.objects[self.selected_object]['flags'] & 0x07)
                     else:
                         self.obj_field_text = str(self.objects[self.selected_object][fkey])
                 return True

@@ -43,6 +43,7 @@
 /* Elevator flags */
 #define ELEV_HORIZONTAL  0x01  /* 0=vertical, 1=horizontal */
 #define ELEV_INVERT      0x02  /* Start moving in reverse direction */
+#define ELEV_FROZEN      0x04  /* Frozen until activated by switch */
 
 /* Pushable flags */
 #define PUSH_PULLABLE    0x01  /* Player can also pull (ALT + direction away) */
@@ -66,9 +67,29 @@ extern PushableGroup push_groups[MAX_ENTITIES];
 #define SWITCH_PRESSURE  0  /* Activates when player/pushable stands on it */
 #define SWITCH_LEVER     1  /* Toggle with ALT key */
 
+/* Switch action types (stored in flags bits 0-2) */
+#define SWACT_DOOR       0  /* Toggle DOOR_UNLOCKED on doors (default) */
+#define SWACT_ELEVATOR   1  /* Freeze/unfreeze elevators by group_id */
+#define SWACT_PASSAGE    2  /* Clear/restore tile group by group_id */
+#define SWACT_MASK       0x07
+
 /* Switch states */
 #define SWITCH_OFF       0
 #define SWITCH_ON        1
+
+/* Saved passage tiles for reversible switch actions */
+#define MAX_PASSAGE_TILES 32
+#define MAX_PASSAGES       4
+
+typedef struct {
+    unsigned char group_id;
+    unsigned char layer[MAX_PASSAGE_TILES];
+    int count;
+    short tx[MAX_PASSAGE_TILES];
+    short ty[MAX_PASSAGE_TILES];
+    unsigned char tile_ids[MAX_PASSAGE_TILES];
+    unsigned char attrs[MAX_PASSAGE_TILES];
+} PassageSave;
 
 /* Door animation */
 #define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */

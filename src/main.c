@@ -588,6 +588,94 @@ world_bounds:
     }
 }
 
+/* Saved passage tiles for reversible switch actions */
+static PassageSave passage_saves[MAX_PASSAGES];
+
+static void passage_clear_group(Tilemap *map, unsigned char group_id) {
+    int j, n, map_s, layer;
+    PassageSave *ps = NULL;
+    int pi;
+    for (pi = 0; pi < MAX_PASSAGES; pi++) {
+        if (passage_saves[pi].group_id == 0 ||
+            passage_saves[pi].group_id == group_id) {
+            ps = &passage_saves[pi];
+            break;
+        }
+    }
+    if (ps == NULL) return;
+    map_s = map->header.width * map->header.height;
+    n = 0;
+    for (j = 0; j < map_s && n < MAX_PASSAGE_TILES; j++) {
+        if (map->layers[0].group_ids[j] == group_id) {
+            ps->tx[n] = (short)(j % map->header.width);
+            ps->ty[n] = (short)(j / map->header.width);
+            layer = (map->header.layer_count >= 2 &&
+                     map->layers[1].tile_ids[j] != 0) ? 1 : 0;
+            ps->layer[n] = (unsigned char)layer;
+            ps->tile_ids[n] = map->layers[layer].tile_ids[j];
+            ps->attrs[n] = map->layers[0].attributes[j];
+            map->layers[layer].tile_ids[j] = 0;
+            map->layers[0].attributes[j] = 0;
+            n++;
+        }
+    }
+    ps->count = n;
+    ps->group_id = group_id;
+}
+
+static void passage_restore_group(Tilemap *map, unsigned char group_id) {
+    int j;
+    PassageSave *ps = NULL;
+    int pi;
+    for (pi = 0; pi < MAX_PASSAGES; pi++) {
+        if (passage_saves[pi].group_id == group_id) {
+            ps = &passage_saves[pi];
+            break;
+        }
+    }
+    if (ps == NULL) return;
+    for (j = 0; j < ps->count; j++) {
+        int idx = ps->ty[j] * map->header.width + ps->tx[j];
+        int layer = ps->layer[j];
+        map->layers[layer].tile_ids[idx] = ps->tile_ids[j];
+        map->layers[0].attributes[idx] = ps->attrs[j];
+    }
+    ps->group_id = 0;
+}
+
+static void switch_activate(Entity *sw, int new_state, Tilemap *map) {
+    int j;
+    unsigned char action = sw->flags & SWACT_MASK;
+    unsigned char target = (unsigned char)sw->param1;
+
+    switch (action) {
+    case SWACT_DOOR:
+        for (j = 0; j < MAX_ENTITIES; j++) {
+            Entity *d = &entities[j];
+            if (d->type != ENT_DOOR || !d->active) continue;
+            if ((unsigned char)d->param1 == target) {
+                if (new_state) d->flags |= DOOR_UNLOCKED;
+                else d->flags &= ~DOOR_UNLOCKED;
+            }
+        }
+        break;
+    case SWACT_ELEVATOR:
+        for (j = 0; j < MAX_ENTITIES; j++) {
+            Entity *d = &entities[j];
+            if (d->type != ENT_ELEVATOR || !d->active) continue;
+            if ((unsigned char)d->param1 == target) {
+                if (new_state) d->flags &= ~ELEV_FROZEN;
+                else d->flags |= ELEV_FROZEN;
+            }
+        }
+        break;
+    case SWACT_PASSAGE:
+        if (new_state) passage_clear_group(map, target);
+        else passage_restore_group(map, target);
+        break;
+    }
+}
+
 /* Main game demo */
 void demo_with_background(void) {
     unsigned int frame = 0;
@@ -895,9 +983,10 @@ void demo_with_background(void) {
                 if (sw != NULL) {
                     int stx, sty, sidx;
                     sw->subtype = obj->subtype;  /* 0=pressure, 1=lever */
-                    sw->param1 = obj->param1;    /* target door_id */
+                    sw->param1 = obj->param1;    /* target id */
                     sw->param2 = obj->param2;    /* tile_id OFF */
                     sw->param3 = obj->param3;    /* tile_id ON */
+                    sw->flags = obj->flags;      /* bits 0-2 = action type */
                     sw->state = SWITCH_OFF;
                     sw->w = 16;
                     sw->h = 16;
@@ -1004,6 +1093,7 @@ void demo_with_background(void) {
             Entity *e = &entities[i];
             int speed, max_off, edx, edy;
             if (e->type != ENT_ELEVATOR || !e->active) continue;
+            if (e->flags & ELEV_FROZEN) continue;
             speed = (e->subtype > 0) ? e->subtype : 1;
             max_off = e->param2 * tilemap->tile_size;
 
@@ -1519,20 +1609,12 @@ void demo_with_background(void) {
                 }
                 if (is_on != was_on) {
                     e->state = is_on ? SWITCH_ON : SWITCH_OFF;
-                    /* Swap tile in tilemap */
+                    /* Swap switch tile in tilemap */
                     if (tilemap->header.layer_count >= 2)
                         tilemap->layers[1].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
                     else
                         tilemap->layers[0].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
-                    /* Toggle target doors */
-                    for (j = 0; j < MAX_ENTITIES; j++) {
-                        Entity *d = &entities[j];
-                        if (d->type != ENT_DOOR || !d->active) continue;
-                        if ((unsigned char)d->param1 == (unsigned char)e->param1) {
-                            if (is_on) d->flags |= DOOR_UNLOCKED;
-                            else d->flags &= ~DOOR_UNLOCKED;
-                        }
-                    }
+                    switch_activate(e, is_on, tilemap);
                     bg_rebuild = 1;
                     clean_bg_valid = 0;
                 }
@@ -1560,20 +1642,12 @@ void demo_with_background(void) {
                 tx = e->x / tilemap->tile_size;
                 ty = e->y / tilemap->tile_size;
                 idx = ty * tilemap->header.width + tx;
-                /* Swap tile */
+                /* Swap switch tile */
                 if (tilemap->header.layer_count >= 2)
                     tilemap->layers[1].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
                 else
                     tilemap->layers[0].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
-                /* Toggle target doors */
-                for (j = 0; j < MAX_ENTITIES; j++) {
-                    Entity *d = &entities[j];
-                    if (d->type != ENT_DOOR || !d->active) continue;
-                    if ((unsigned char)d->param1 == (unsigned char)e->param1) {
-                        if (new_state) d->flags |= DOOR_UNLOCKED;
-                        else d->flags &= ~DOOR_UNLOCKED;
-                    }
-                }
+                switch_activate(e, new_state, tilemap);
                 bg_rebuild = 1;
                 clean_bg_valid = 0;
             }
