@@ -1,6 +1,7 @@
 """Tilemap editor for level design with collision attributes"""
 
 import copy
+import colorsys
 import pygame
 import sys
 import numpy as np
@@ -108,7 +109,7 @@ class TilemapEditor:
         TILE_FOREGROUND: (200, 0, 200),
     }
 
-    # 15 distinct colors for group IDs 1-15
+    # 32 distinct colors for group IDs 1-32
     GROUP_COLORS = [
         (0, 0, 0),         # 0 = unused (no group)
         (255, 80, 80),     # 1 red
@@ -126,6 +127,9 @@ class TilemapEditor:
         (200, 120, 80),    # 13 brown
         (160, 255, 120),   # 14 light green
         (200, 160, 255),   # 15 lavender
+    ] + [  # 16-32: generated via HSV with varying hue/saturation
+        tuple(int(c * 255) for c in colorsys.hsv_to_rgb((i - 16) / 17.0, 0.7 + 0.3 * ((i - 16) % 2), 0.9))
+        for i in range(16, 33)
     ]
 
     def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
@@ -181,7 +185,15 @@ class TilemapEditor:
 
         # Group painting mode
         self.paint_groups = False
-        self.selected_group_id = 1  # 1-15
+        self.selected_group_id = 1  # 1-32
+
+        # Group drag state (right-click drag to move group_ids)
+        self._grp_dragging = False
+        self._grp_drag_gid = 0
+        self._grp_drag_tiles = []  # list of (rel_x, rel_y) relative to bbox top-left
+        self._grp_drag_origin = (0, 0)  # bbox top-left in tile coords
+        self._grp_drag_offset = (0, 0)  # click offset inside bbox
+        self._grp_drag_current = (0, 0)  # current drag position (tile coords)
 
         # Hover state for attribute display
         self.hover_attribute = 0
@@ -224,6 +236,7 @@ class TilemapEditor:
         self.object_mode = False
         self.selected_object = -1  # index into self.objects, -1 = none
         self.dragging_object = False
+        self._obj_drag_button = 1  # 1=left, 3=right
         self.object_drag_offset = (0, 0)
         self.object_place_type = self.ENT_PLAYER  # type to place on click
 
@@ -592,11 +605,60 @@ class TilemapEditor:
         self.dirty = True
 
     def handle_right_click(self, mouse_x: int, mouse_y: int) -> None:
-        """Handle right mouse button: start selection move if clicking on selection."""
+        """Handle right mouse button: group drag, object drag, or selection move."""
+        # Group mode: right-click drag to move group_ids
+        if self.paint_groups:
+            mx, my = self._map_coords_at(mouse_x, mouse_y)
+            if mx >= 0:
+                gid = int(self.group_ids[my, mx])
+                if gid > 0:
+                    # Find all tiles with this group_id and compute bounding box
+                    ys, xs = np.where(self.group_ids == gid)
+                    min_x, max_x = int(xs.min()), int(xs.max())
+                    min_y, max_y = int(ys.min()), int(ys.max())
+                    tiles = [(int(x) - min_x, int(y) - min_y) for x, y in zip(xs, ys)]
+                    self._grp_dragging = True
+                    self._grp_drag_gid = gid
+                    self._grp_drag_tiles = tiles
+                    self._grp_drag_origin = (min_x, min_y)
+                    self._grp_drag_offset = (mx - min_x, my - min_y)
+                    self._grp_drag_current = (min_x, min_y)
+                    self.push_undo()
+                    return
+            return
+        # Object mode: right-click drag to move entities
+        if self.object_mode:
+            clicked_obj = self._object_at_screen(mouse_x, mouse_y)
+            if clicked_obj >= 0:
+                self.selected_object = clicked_obj
+                self.dragging_object = True
+                self._obj_drag_button = 3
+                wx, wy = self._world_coords_at(mouse_x, mouse_y)
+                obj = self.objects[clicked_obj]
+                self.object_drag_offset = (obj['x'] - wx, obj['y'] - wy)
+                self.push_undo()
+                return
         self._start_sel_move(mouse_x, mouse_y, button=3)
 
     def handle_right_drag(self, mouse_x: int, mouse_y: int) -> None:
-        """Update selection move target position during drag."""
+        """Update selection move target position during drag, or object drag."""
+        # Group drag
+        if self._grp_dragging:
+            mx, my = self._map_coords_at(mouse_x, mouse_y)
+            if mx >= 0:
+                new_x = mx - self._grp_drag_offset[0]
+                new_y = my - self._grp_drag_offset[1]
+                self._grp_drag_current = (new_x, new_y)
+            return
+        # Object drag via right button
+        if self.dragging_object and self._obj_drag_button == 3:
+            mx_tile, my_tile = self._map_coords_at(mouse_x, mouse_y)
+            if mx_tile >= 0 and 0 <= self.selected_object < len(self.objects):
+                obj = self.objects[self.selected_object]
+                obj['x'] = mx_tile * self.TILE_SIZE
+                obj['y'] = my_tile * self.TILE_SIZE
+                self.dirty = True
+            return
         if not self._sel_moving:
             return
         map_pos = self._map_coords_at(mouse_x, mouse_y)
@@ -609,7 +671,28 @@ class TilemapEditor:
         self._sel_move_current_pos = (new_x, new_y)
 
     def handle_right_drag_end(self) -> None:
-        """Commit selection move on right mouse button release."""
+        """Commit selection move, group drag, or object drag on right mouse button release."""
+        if self._grp_dragging:
+            gid = self._grp_drag_gid
+            ox, oy = self._grp_drag_origin
+            nx, ny = self._grp_drag_current
+            # Clear old positions
+            self.group_ids[self.group_ids == gid] = 0
+            # Write new positions (only within map bounds)
+            for rx, ry in self._grp_drag_tiles:
+                tx = nx + rx
+                ty = ny + ry
+                if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
+                    self.group_ids[ty, tx] = gid
+            self.dirty = True
+            self._grp_dragging = False
+            self._grp_drag_gid = 0
+            self._grp_drag_tiles = []
+            return
+        if self.dragging_object and self._obj_drag_button == 3:
+            self.dragging_object = False
+            self._obj_drag_button = 1
+            return
         if self._sel_moving and self._sel_move_button == 3:
             self._commit_sel_move()
 
@@ -1023,26 +1106,40 @@ class TilemapEditor:
         title = self.font_small.render("Gruppi", True, self.COLOR_TEXT)
         surface.blit(title, (panel_x, panel_y))
 
-        # Group ID selector buttons (1-15, in 3 rows of 5)
+        # Pre-compute which group_ids are in use
+        groups_in_use = set()
+        for gid in range(1, 33):
+            if np.any(self.group_ids == gid):
+                groups_in_use.add(gid)
+
+        # Group ID selector buttons (1-32, in 4 rows of 8)
         self._group_btns = []
         y = panel_y + 22
-        for gid in range(1, 16):
-            row = (gid - 1) // 5
-            col = (gid - 1) % 5
-            bx = panel_x + col * 50
-            by = y + row * 28
-            btn = pygame.Rect(bx, by, 44, 24)
+        for gid in range(1, 33):
+            row = (gid - 1) // 8
+            col = (gid - 1) % 8
+            bx = panel_x + col * 34
+            by = y + row * 22
+            btn = pygame.Rect(bx, by, 30, 20)
             self._group_btns.append((btn, gid))
 
             color = self.GROUP_COLORS[gid]
-            bg = (40, 40, 60) if gid == self.selected_group_id else (30, 30, 30)
+            is_selected = gid == self.selected_group_id
+            bg = (40, 40, 60) if is_selected else (30, 30, 30)
             pygame.draw.rect(surface, bg, btn)
-            pygame.draw.rect(surface, color, btn, 2 if gid == self.selected_group_id else 1)
+            border_w = 2 if is_selected else 1
+            pygame.draw.rect(surface, color, btn, border_w)
             label = self.font_label.render(str(gid), True, color)
             surface.blit(label, label.get_rect(center=btn.center))
 
+            # "In use" indicator: small filled circle in top-right corner
+            if gid in groups_in_use:
+                dot_x = bx + btn.width - 5
+                dot_y = by + 4
+                pygame.draw.circle(surface, color, (dot_x, dot_y), 3)
+
         # "Cancella gruppi" button (clear all group_ids)
-        clear_y = y + 3 * 28 + 8
+        clear_y = y + 4 * 22 + 8
         self._btn_clear_groups = pygame.Rect(panel_x, clear_y, 160, 24)
         pygame.draw.rect(surface, (80, 40, 40), self._btn_clear_groups)
         pygame.draw.rect(surface, (150, 80, 80), self._btn_clear_groups, 1)
@@ -1107,7 +1204,8 @@ class TilemapEditor:
             if obj['type'] == self.ENT_ITEM:
                 typed_fields = [
                     ("Tipo:", 'subtype', 'dropdown',
-                     [(0, "Sconosciuto"), (1, "Chiave"), (2, "Generico")]),
+                     [(0, "Sconosciuto"), (1, "Chiave"), (2, "Generico"),
+                      (3, "Medicina"), (4, "Vita")]),
                     ("Apre porta:", 'param1', 'numeric' if obj['subtype'] == 1 else 'hidden', None),
                     ("Tile ID:", 'param2', 'numeric', None),
                     ("Posizione:", 'param3', 'dropdown', self._build_location_options()),
@@ -1500,7 +1598,19 @@ class TilemapEditor:
                     dim.fill((0, 0, 0, 40))
                     surface.blit(dim, (screen_px, screen_py))
 
-                # Group overlay (when in group mode)
+                # FG layer (tile 0 = empty, rendered with alpha)
+                if self.show_fg != self.FG_OFF:
+                    fg_id = self.fg_tile_ids[map_y, map_x]
+                    if fg_id > 0:
+                        fg_surf = self._get_cached_tile(fg_id, self.zoom_level, palette_colors, alpha=True)
+                        if fg_surf is not None:
+                            # FG_ON + editing BG: 50% transparency; FG_FULL or editing FG: 100%
+                            if self.show_fg == self.FG_ON and self.active_layer == self.LAYER_BG:
+                                fg_surf = fg_surf.copy()
+                                fg_surf.set_alpha(128)
+                            surface.blit(fg_surf, (screen_px, screen_py))
+
+                # Group overlay (when in group mode) - drawn after FG so it's always visible
                 if self.paint_groups:
                     gid = int(self.group_ids[map_y, map_x])
                     if gid > 0:
@@ -1515,17 +1625,22 @@ class TilemapEditor:
                         ny = screen_py + (zoomed_tile - num_text.get_height()) // 2
                         surface.blit(num_text, (nx, ny))
 
-                # FG layer (tile 0 = empty, rendered with alpha)
-                if self.show_fg != self.FG_OFF:
-                    fg_id = self.fg_tile_ids[map_y, map_x]
-                    if fg_id > 0:
-                        fg_surf = self._get_cached_tile(fg_id, self.zoom_level, palette_colors, alpha=True)
-                        if fg_surf is not None:
-                            # FG_ON + editing BG: 50% transparency; FG_FULL or editing FG: 100%
-                            if self.show_fg == self.FG_ON and self.active_layer == self.LAYER_BG:
-                                fg_surf = fg_surf.copy()
-                                fg_surf.set_alpha(128)
-                            surface.blit(fg_surf, (screen_px, screen_py))
+        # Group drag preview overlay
+        if self._grp_dragging:
+            nx, ny = self._grp_drag_current
+            grp_color = self.GROUP_COLORS[self._grp_drag_gid]
+            for rx, ry in self._grp_drag_tiles:
+                tx = nx + rx
+                ty = ny + ry
+                sx = self.MAP_VIEW_X + int((tx - self.camera_x) * zoomed_tile)
+                sy = self.MAP_VIEW_Y + int((ty - self.camera_y) * zoomed_tile)
+                drag_surf = pygame.Surface((zoomed_tile, zoomed_tile), pygame.SRCALPHA)
+                drag_surf.fill((*grp_color, 140))
+                pygame.draw.rect(drag_surf, (*grp_color, 230), drag_surf.get_rect(), 2)
+                surface.blit(drag_surf, (sx, sy))
+                num_text = self.font_label.render(str(self._grp_drag_gid), True, (255, 255, 255))
+                surface.blit(num_text, (sx + (zoomed_tile - num_text.get_width()) // 2,
+                                        sy + (zoomed_tile - num_text.get_height()) // 2))
 
         # Hover preview
         hx, hy = self.hover_map_pos
@@ -1933,6 +2048,7 @@ class TilemapEditor:
             if clicked_obj >= 0:
                 self.selected_object = clicked_obj
                 self.dragging_object = True
+                self._obj_drag_button = 1
                 wx, wy = self._world_coords_at(mouse_x, mouse_y)
                 obj = self.objects[clicked_obj]
                 self.object_drag_offset = (obj['x'] - wx, obj['y'] - wy)
@@ -2411,7 +2527,8 @@ class TilemapEditor:
         """Return dict of {field_index: [(value, label), ...]} for dropdown fields."""
         if obj['type'] == self.ENT_ITEM:
             return {
-                0: [(0, "Sconosciuto"), (1, "Chiave"), (2, "Generico")],
+                0: [(0, "Sconosciuto"), (1, "Chiave"), (2, "Generico"),
+                    (3, "Medicina"), (4, "Vita")],
                 3: self._build_location_options(),
             }
         if obj['type'] == self.ENT_ELEVATOR:
