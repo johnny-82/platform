@@ -52,8 +52,10 @@ class TileEditor:
     TOOL_RECT = 5
     TOOL_BOX = 6
     TOOL_TEXT = 7
+    TOOL_LIGHTEN = 8
+    TOOL_DARKEN = 9
 
-    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box', 'Text']
+    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box', 'Text', 'Light', 'Dark']
 
     # Font size range for text tool (controlled by Dim selector)
     _FONT_SIZE_MAP = {1: 8, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 24}
@@ -160,6 +162,11 @@ class TileEditor:
 
         # Tile remap callback: called with [(old_idx, new_idx), ...] after swap/move
         self.on_tile_remap = None
+
+        # Shade LUTs for lighten/darken tools
+        self._shade_lut_light = None  # numpy array [256] -> lighter palette index
+        self._shade_lut_dark = None   # numpy array [256] -> darker palette index
+        self._shade_palette_id = None  # cache invalidation
 
         # Symmetry modes
         self.sym_h = False  # mirror across horizontal center (top ↔ bottom)
@@ -496,6 +503,7 @@ class TileEditor:
         if pal_id != self._cache_palette_id:
             self._invalidate_tile_cache()
             self._cache_palette_id = pal_id
+        self._ensure_shade_luts(palette_colors)
 
         self._render_tile_picker(surface, palette_colors)
         self._render_tile_ops(surface)
@@ -793,6 +801,8 @@ class TileEditor:
             (2, 1, 'Rect', self.TOOL_RECT),
             (3, 0, 'Box', self.TOOL_BOX),
             (3, 1, 'Text', self.TOOL_TEXT),
+            (4, 0, 'Light', self.TOOL_LIGHTEN),
+            (4, 1, 'Dark', self.TOOL_DARKEN),
         ]
 
         self.tool_btn_rects = []
@@ -813,7 +823,7 @@ class TileEditor:
             surface.blit(t, t.get_rect(center=rect.center))
 
         # Shift buttons
-        shift_y = start_y + 4 * (btn_h + gap_y) + 8
+        shift_y = start_y + 5 * (btn_h + gap_y) + 8
         shift_lbl = self.font_label.render("Shift:", True, self.COLOR_TEXT)
         surface.blit(shift_lbl, (pal_x, shift_y + 3))
         sbw = 30
@@ -925,6 +935,92 @@ class TileEditor:
         print(f"Immagine importata ({self.multi_w}x{self.multi_h} tile)")
 
     # ── Drawing helpers ────────────────────────────────────────
+
+    def _build_shade_luts(self, palette_colors):
+        """Build lighten/darken lookup tables from current palette.
+        For each palette index, find the closest color that is lighter/darker."""
+        import colorsys
+        n = min(len(palette_colors), 256)
+        # Precompute HSV for all palette entries
+        hsv = []
+        for i in range(n):
+            r, g, b = palette_colors[i]
+            h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            hsv.append((h, s, v, r, g, b))
+        # Pad to 256 if needed
+        while len(hsv) < 256:
+            hsv.append((0.0, 0.0, 0.0, 0, 0, 0))
+
+        step = 0.15
+        light = list(range(256))
+        dark = list(range(256))
+
+        for i in range(n):
+            h_i, s_i, v_i, r_i, g_i, b_i = hsv[i]
+
+            # Compute target colors for lighten/darken
+            v_light = min(1.0, v_i + step)
+            v_dark = max(0.0, v_i - step)
+
+            # Convert targets back to RGB for distance calculation
+            tr_l, tg_l, tb_l = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i * max(0, 1.0 - step * 0.5), v_light)]
+            tr_d, tg_d, tb_d = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i, v_dark)]
+
+            best_l_dist = 1e9
+            best_d_dist = 1e9
+            best_l = i
+            best_d = i
+
+            for j in range(n):
+                h_j, s_j, v_j, r_j, g_j, b_j = hsv[j]
+
+                # Lighten: must be strictly brighter
+                if v_j > v_i + 0.01:
+                    d = (r_j - tr_l) ** 2 + (g_j - tg_l) ** 2 + (b_j - tb_l) ** 2
+                    if d < best_l_dist:
+                        best_l_dist = d
+                        best_l = j
+
+                # Darken: must be strictly darker
+                if v_j < v_i - 0.01:
+                    d = (r_j - tr_d) ** 2 + (g_j - tg_d) ** 2 + (b_j - tb_d) ** 2
+                    if d < best_d_dist:
+                        best_d_dist = d
+                        best_d = j
+
+            light[i] = best_l
+            dark[i] = best_d
+
+        self._shade_lut_light = light
+        self._shade_lut_dark = dark
+        self._shade_palette_id = id(palette_colors)
+
+    def _ensure_shade_luts(self, palette_colors):
+        """Rebuild shade LUTs if palette changed."""
+        if self._shade_palette_id != id(palette_colors):
+            self._build_shade_luts(palette_colors)
+
+    def _shade_brush(self, px, py, lut):
+        """Apply lighten/darken brush at (px, py) using given LUT, honoring symmetry."""
+        cw = self.canvas.width
+        ch = self.canvas.height
+        positions = [(px, py)]
+        if self.sym_v:
+            positions = positions + [(cw - 1 - x, y) for x, y in positions]
+        if self.sym_h:
+            positions = positions + [(x, ch - 1 - y) for x, y in positions]
+        for bx, by in positions:
+            if self.tool_size <= 1:
+                c = self.canvas.get_pixel(bx, by)
+                if c >= 0:
+                    self.canvas.set_pixel(bx, by, lut[c])
+            else:
+                r = self.tool_size // 2
+                for dy in range(-r, -r + self.tool_size):
+                    for dx in range(-r, -r + self.tool_size):
+                        c = self.canvas.get_pixel(bx + dx, by + dy)
+                        if c >= 0:
+                            self.canvas.set_pixel(bx + dx, by + dy, lut[c])
 
     def _stamp_brush(self, px: int, py: int, color: int) -> None:
         """Draw a square brush stamp of tool_size at (px, py), honoring symmetry modes"""
@@ -1197,6 +1293,10 @@ class TileEditor:
                 # Reset for next text placement
                 self._text_input = ""
             return
+        elif self.current_tool in (self.TOOL_LIGHTEN, self.TOOL_DARKEN):
+            lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHTEN else self._shade_lut_dark
+            if lut is not None:
+                self._shade_brush(pixel_x, pixel_y, lut)
 
         self.update_selected_tile()
         self.dirty = True
@@ -1216,6 +1316,12 @@ class TileEditor:
                     self._stamp_brush(pixel_x, pixel_y, color)
                     self.update_selected_tile()
                     self.dirty = True
+                elif self.current_tool in (self.TOOL_LIGHTEN, self.TOOL_DARKEN):
+                    lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHTEN else self._shade_lut_dark
+                    if lut is not None:
+                        self._shade_brush(pixel_x, pixel_y, lut)
+                        self.update_selected_tile()
+                        self.dirty = True
                 elif self.current_tool in (self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX):
                     if self._shape_start is not None and self._shape_snapshot is not None:
                         self.canvas.load_data(self._shape_snapshot)
