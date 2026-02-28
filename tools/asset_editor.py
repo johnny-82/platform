@@ -900,6 +900,14 @@ class AssetEditor:
                     self.running = False
                     continue
 
+                if self.current_tab == 2 and pygame.key.get_mods() & pygame.KMOD_CTRL:
+                    if event.key == pygame.K_z:
+                        self.tile_editor.undo()
+                        continue
+                    elif event.key == pygame.K_y:
+                        self.tile_editor.redo()
+                        continue
+
                 if self.current_tab == 3 and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     if event.key == pygame.K_z:
                         self.tilemap_editor.undo()

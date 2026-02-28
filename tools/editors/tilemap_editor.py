@@ -916,6 +916,54 @@ class TilemapEditor:
             obj['y'] += dy * self.TILE_SIZE
         self.dirty = True
 
+    def shift_selection(self, dx: int, dy: int) -> None:
+        """Shift tiles within the current selection by (dx, dy), wrapping inside selection bounds.
+        Respects active layer (BG, FG, Both). Also shifts entities and group_ids."""
+        if self.selection_rect is None:
+            return
+        self.push_undo()
+        sx, sy, sw, sh = self.selection_rect
+        # Extract selection slices
+        if self.active_layer == self.LAYER_BOTH or self.active_layer == self.LAYER_BG:
+            bg_sel = self.tile_ids[sy:sy+sh, sx:sx+sw].copy()
+            attr_sel = self.attributes[sy:sy+sh, sx:sx+sw].copy()
+        if self.active_layer == self.LAYER_BOTH or self.active_layer == self.LAYER_FG:
+            fg_sel = self.fg_tile_ids[sy:sy+sh, sx:sx+sw].copy()
+        grp_sel = self.group_ids[sy:sy+sh, sx:sx+sw].copy()
+        # Roll within selection
+        if self.active_layer == self.LAYER_BOTH or self.active_layer == self.LAYER_BG:
+            bg_sel = np.roll(bg_sel, dy, axis=0)
+            bg_sel = np.roll(bg_sel, dx, axis=1)
+            attr_sel = np.roll(attr_sel, dy, axis=0)
+            attr_sel = np.roll(attr_sel, dx, axis=1)
+            self.tile_ids[sy:sy+sh, sx:sx+sw] = bg_sel
+            self.attributes[sy:sy+sh, sx:sx+sw] = attr_sel
+        if self.active_layer == self.LAYER_BOTH or self.active_layer == self.LAYER_FG:
+            fg_sel = np.roll(fg_sel, dy, axis=0)
+            fg_sel = np.roll(fg_sel, dx, axis=1)
+            self.fg_tile_ids[sy:sy+sh, sx:sx+sw] = fg_sel
+        # Always roll group_ids within selection
+        grp_sel = np.roll(grp_sel, dy, axis=0)
+        grp_sel = np.roll(grp_sel, dx, axis=1)
+        self.group_ids[sy:sy+sh, sx:sx+sw] = grp_sel
+        # Shift entities within the selection area
+        px0 = sx * self.TILE_SIZE
+        py0 = sy * self.TILE_SIZE
+        px1 = (sx + sw) * self.TILE_SIZE
+        py1 = (sy + sh) * self.TILE_SIZE
+        dpx = dx * self.TILE_SIZE
+        dpy = dy * self.TILE_SIZE
+        for obj in self.objects:
+            if px0 <= obj['x'] < px1 and py0 <= obj['y'] < py1:
+                new_x = obj['x'] + dpx
+                new_y = obj['y'] + dpy
+                # Wrap within selection bounds
+                new_x = px0 + (new_x - px0) % (sw * self.TILE_SIZE)
+                new_y = py0 + (new_y - py0) % (sh * self.TILE_SIZE)
+                obj['x'] = new_x
+                obj['y'] = new_y
+        self.dirty = True
+
     def resize_map(self, new_width: int, new_height: int) -> None:
         """Resize map preserving existing data"""
         if new_width < 1 or new_height < 1 or new_width > 999 or new_height > 999:
@@ -2318,18 +2366,30 @@ class TilemapEditor:
             if self._dropdown_open >= 0:
                 self._close_dropdown()
 
-        # Shift buttons
+        # Shift buttons (selection-aware: shift only selected area if active)
         if hasattr(self, 'btn_shift_left') and self.btn_shift_left.collidepoint(mouse_x, mouse_y):
-            self.shift_map(-1, 0)
+            if self.select_mode and self.selection_rect is not None:
+                self.shift_selection(-1, 0)
+            else:
+                self.shift_map(-1, 0)
             return
         if hasattr(self, 'btn_shift_up') and self.btn_shift_up.collidepoint(mouse_x, mouse_y):
-            self.shift_map(0, -1)
+            if self.select_mode and self.selection_rect is not None:
+                self.shift_selection(0, -1)
+            else:
+                self.shift_map(0, -1)
             return
         if hasattr(self, 'btn_shift_down') and self.btn_shift_down.collidepoint(mouse_x, mouse_y):
-            self.shift_map(0, 1)
+            if self.select_mode and self.selection_rect is not None:
+                self.shift_selection(0, 1)
+            else:
+                self.shift_map(0, 1)
             return
         if hasattr(self, 'btn_shift_right') and self.btn_shift_right.collidepoint(mouse_x, mouse_y):
-            self.shift_map(1, 0)
+            if self.select_mode and self.selection_rect is not None:
+                self.shift_selection(1, 0)
+            else:
+                self.shift_map(1, 0)
             return
 
         # Layer buttons

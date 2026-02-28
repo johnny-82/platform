@@ -19,6 +19,8 @@
 /* Item subtypes */
 #define ITEM_KEY      1   /* Collectible key (param1 = door ID it opens) */
 #define ITEM_GENERIC  2   /* Generic item inside wardrobe */
+#define ITEM_MEDICINE 3   /* Restores 1 HP (param2 = tile ID) */
+#define ITEM_LIFE     4   /* Extra life (param2 = tile ID) */
 
 /* Item flags */
 #define ITEM_HIDDEN       0x01 /* Not visible/collectible (inside closed wardrobe/breakable) */

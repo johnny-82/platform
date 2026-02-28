@@ -713,6 +713,7 @@ void demo_with_background(void) {
     int palette_loaded = 0;
     int player_ammo = 30;
     int player_hp = PLAYER_MAX_HP;
+    int player_lives = 3;
     int shoot_cooldown = 0;
     int anim_ticked = 0;
     FILE *fp = NULL;
@@ -1253,11 +1254,11 @@ void demo_with_background(void) {
         /* Update bullet positions and collisions */
         update_bullets(tilemap);
 
-        /* === Key pickup: collect ENT_ITEM keys on AABB overlap === */
+        /* === Item pickup: collect ENT_ITEM on AABB overlap === */
         for (i = 0; i < MAX_ENTITIES; i++) {
             Entity *e = &entities[i];
             if (e->type != ENT_ITEM || !e->active) continue;
-            if (e->subtype != ITEM_KEY) continue;
+            if (e->subtype == ITEM_GENERIC) continue;  /* Generic only collected via wardrobe */
             if (e->flags & ITEM_HIDDEN) continue;  /* Inside wardrobe */
             if (e->param3 > 0 && !(e->flags & ITEM_IN_BREAKABLE)) continue;  /* Wardrobe items collected via ALT */
             /* AABB overlap test */
@@ -1266,10 +1267,26 @@ void demo_with_background(void) {
                 int tx = e->x / tilemap->tile_size;
                 int ty = e->y / tilemap->tile_size;
                 int idx = ty * tilemap->header.width + tx;
-                player_keys[(unsigned char)e->param1]++;
+                /* Apply effect based on subtype */
+                if (e->subtype == ITEM_KEY) {
+                    player_keys[(unsigned char)e->param1]++;
+                    show_hud_message("Chiave raccolta!");
+                } else if (e->subtype == ITEM_MEDICINE) {
+                    if (player_hp < PLAYER_MAX_HP) {
+                        player_hp++;
+                        show_hud_message("Salute ripristinata!");
+                    } else {
+                        continue;  /* Don't collect if already full HP */
+                    }
+                } else if (e->subtype == ITEM_LIFE) {
+                    player_lives++;
+                    show_hud_message("Vita extra!");
+                } else {
+                    continue;  /* Unknown subtype, skip */
+                }
                 e->active = 0;
                 e->type = ENT_NONE;
-                /* Clear FG tile at key position (keep BG intact) */
+                /* Clear FG tile at item position (keep BG intact) */
                 if (tilemap != NULL && tx >= 0 && ty >= 0 &&
                     tx < tilemap->header.width && ty < tilemap->header.height) {
                     if (tilemap->header.layer_count >= 2)
@@ -1277,7 +1294,6 @@ void demo_with_background(void) {
                 }
                 bg_rebuild = 1;
                 clean_bg_valid = 0;
-                show_hud_message("Chiave raccolta!");
             }
         }
 
@@ -1317,6 +1333,13 @@ void demo_with_background(void) {
                         if (item->subtype == ITEM_KEY) {
                             player_keys[(unsigned char)item->param1]++;
                             show_hud_message("Chiave raccolta!");
+                        } else if (item->subtype == ITEM_MEDICINE) {
+                            if (player_hp < PLAYER_MAX_HP)
+                                player_hp++;
+                            show_hud_message("Salute ripristinata!");
+                        } else if (item->subtype == ITEM_LIFE) {
+                            player_lives++;
+                            show_hud_message("Vita extra!");
                         } else {
                             show_hud_message("Oggetto raccolto!");
                         }

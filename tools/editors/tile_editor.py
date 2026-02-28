@@ -153,6 +153,11 @@ class TileEditor:
         # Dirty flag
         self.dirty = False
 
+        # Undo/redo (snapshot-based, stores full tileset)
+        self._undo_stack = []
+        self._redo_stack = []
+        self.UNDO_MAX = 10
+
         # Tile remap callback: called with [(old_idx, new_idx), ...] after swap/move
         self.on_tile_remap = None
 
@@ -167,6 +172,37 @@ class TileEditor:
         self.btn_shift_down = None
         self.btn_sym_h = None
         self.btn_sym_v = None
+
+    # ── Undo/Redo ─────────────────────────────────────────────
+
+    def push_undo(self):
+        """Save current tileset state to undo stack"""
+        self._undo_stack.append(self.tileset_data.copy())
+        if len(self._undo_stack) > self.UNDO_MAX:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+
+    def undo(self) -> bool:
+        """Undo last action. Returns True if successful."""
+        if not self._undo_stack:
+            return False
+        self._redo_stack.append(self.tileset_data.copy())
+        self.tileset_data = self._undo_stack.pop()
+        self._invalidate_tile_cache()
+        self.select_tile(self.selected_tile_id)
+        self.dirty = True
+        return True
+
+    def redo(self) -> bool:
+        """Redo last undone action. Returns True if successful."""
+        if not self._redo_stack:
+            return False
+        self._undo_stack.append(self.tileset_data.copy())
+        self.tileset_data = self._redo_stack.pop()
+        self._invalidate_tile_cache()
+        self.select_tile(self.selected_tile_id)
+        self.dirty = True
+        return True
 
     # ── Cache ──────────────────────────────────────────────────
 
@@ -361,6 +397,7 @@ class TileEditor:
     def paste_tile(self):
         if self.clipboard_tiles is None:
             return
+        self.push_undo()
         dst_row = self.selected_tile_id // 16
         dst_col = self.selected_tile_id % 16
         for r, row_data in enumerate(self.clipboard_tiles):
@@ -385,6 +422,7 @@ class TileEditor:
             return
         if self.clipboard_source_id == self.selected_tile_id:
             return
+        self.push_undo()
         src = self.clipboard_source_id
         dst = self.selected_tile_id
         current = RawTilesetFormat.get_tile(self.tileset_data, dst)
@@ -407,6 +445,7 @@ class TileEditor:
             return
         if self.clipboard_source_id == self.selected_tile_id:
             return
+        self.push_undo()
         src = self.clipboard_source_id
         dst = self.selected_tile_id
         RawTilesetFormat.set_tile(self.tileset_data, dst, self.clipboard_tile.copy())
@@ -423,24 +462,28 @@ class TileEditor:
         print(f"✓ Tile #{src} spostata in #{dst}")
 
     def clear_tile(self) -> None:
+        self.push_undo()
         self.canvas.clear(0)
         self.update_selected_tile()
         self.dirty = True
 
     def flip_horizontal(self) -> None:
         """Flip canvas left↔right (treats multi-tile as single image), then save"""
+        self.push_undo()
         self.canvas.pixel_data = np.fliplr(self.canvas.pixel_data)
         self.update_selected_tile()
         self.dirty = True
 
     def flip_vertical(self) -> None:
         """Flip canvas top↔bottom (treats multi-tile as single image), then save"""
+        self.push_undo()
         self.canvas.pixel_data = np.flipud(self.canvas.pixel_data)
         self.update_selected_tile()
         self.dirty = True
 
     def shift_canvas(self, dx: int, dy: int) -> None:
         """Shift all canvas pixels by (dx, dy) with wrap-around, then save"""
+        self.push_undo()
         self.canvas.pixel_data = np.roll(self.canvas.pixel_data, dy, axis=0)
         self.canvas.pixel_data = np.roll(self.canvas.pixel_data, dx, axis=1)
         self.update_selected_tile()
@@ -853,6 +896,7 @@ class TileEditor:
         filepath = open_file_dialog("Importa immagine per tile")
         if not filepath:
             return
+        self.push_undo()
 
         try:
             img_surface = pygame.image.load(filepath)
@@ -923,23 +967,31 @@ class TileEditor:
                 y += sy
 
     def _draw_shape(self, x1: int, y1: int, x2: int, y2: int) -> None:
-        """Draw the current shape tool from (x1,y1) to (x2,y2)"""
+        """Draw the current shape tool from (x1,y1) to (x2,y2), honoring symmetry modes"""
+        cw = self.canvas.width
+        ch = self.canvas.height
+        pairs = [(x1, y1, x2, y2)]
+        if self.sym_v:
+            pairs = pairs + [(cw - 1 - ax, ay, cw - 1 - bx, by) for ax, ay, bx, by in pairs]
+        if self.sym_h:
+            pairs = pairs + [(ax, ch - 1 - ay, bx, ch - 1 - by) for ax, ay, bx, by in pairs]
         color = self.current_color
         t = self.tool_size
-        if self.current_tool == self.TOOL_LINE:
-            self._draw_thick_line(x1, y1, x2, y2, color, t)
-        elif self.current_tool == self.TOOL_RECT:
-            sx, sy = min(x1, x2), min(y1, y2)
-            ex, ey = max(x1, x2), max(y1, y2)
-            self._draw_thick_line(sx, sy, ex, sy, color, t)  # top
-            self._draw_thick_line(sx, ey, ex, ey, color, t)  # bottom
-            self._draw_thick_line(sx, sy, sx, ey, color, t)  # left
-            self._draw_thick_line(ex, sy, ex, ey, color, t)  # right
-        elif self.current_tool == self.TOOL_BOX:
-            sx, sy = min(x1, x2), min(y1, y2)
-            w = abs(x2 - x1) + 1
-            h = abs(y2 - y1) + 1
-            self.canvas.fill_rect(sx, sy, w, h, color)
+        for ax, ay, bx, by in pairs:
+            if self.current_tool == self.TOOL_LINE:
+                self._draw_thick_line(ax, ay, bx, by, color, t)
+            elif self.current_tool == self.TOOL_RECT:
+                sx, sy = min(ax, bx), min(ay, by)
+                ex, ey = max(ax, bx), max(ay, by)
+                self._draw_thick_line(sx, sy, ex, sy, color, t)  # top
+                self._draw_thick_line(sx, ey, ex, ey, color, t)  # bottom
+                self._draw_thick_line(sx, sy, sx, ey, color, t)  # left
+                self._draw_thick_line(ex, sy, ex, ey, color, t)  # right
+            elif self.current_tool == self.TOOL_BOX:
+                sx, sy = min(ax, bx), min(ay, by)
+                w = abs(bx - ax) + 1
+                h = abs(by - ay) + 1
+                self.canvas.fill_rect(sx, sy, w, h, color)
 
     # ── Text tool ──────────────────────────────────────────────
 
@@ -1014,6 +1066,7 @@ class TileEditor:
         px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self._canvas_draw_x, self._canvas_draw_y)
         if px >= 0 and py >= 0:
             self._drag_mode = 'canvas'
+            self.push_undo()
             self._do_canvas_draw(px, py)
             return
 
@@ -1236,6 +1289,7 @@ class TileEditor:
             src = self._remap_src
             dst = self._remap_dst
             if src != dst:
+                self.push_undo()
                 tile_a = RawTilesetFormat.get_tile(self.tileset_data, src)
                 tile_b = RawTilesetFormat.get_tile(self.tileset_data, dst)
                 if tile_a is not None and tile_b is not None:
@@ -1262,6 +1316,7 @@ class TileEditor:
             src_top = self._remap_src
             dst_top = self._remap_dst
             if src_top != dst_top:
+                self.push_undo()
                 src_row = src_top // 16
                 src_col = src_top % 16
                 dst_row = dst_top // 16
