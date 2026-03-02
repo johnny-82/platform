@@ -152,7 +152,8 @@ static FontGlyph* find_glyph(BitmapFont *font, unsigned long cp) {
 
 /* Draw text string using bitmap font */
 void draw_font_text(unsigned char *buf, BitmapFont *font,
-                    int x, int y, const char *text, unsigned char color) {
+                    int x, int y, const char *text, unsigned char color,
+                    unsigned char shadow, int spacing) {
     int cx, row, col;
     int bx, by;
     unsigned char pixel;
@@ -183,19 +184,22 @@ void draw_font_text(unsigned char *buf, BitmapFont *font,
                 if (bx >= SCREEN_WIDTH) break;
 
                 pixel = glyph->pixels[row * glyph->width + col];
-                if (pixel != 0) {
+                if (pixel == FONT_PX_BODY) {
                     buf[by * SCREEN_WIDTH + bx] = color;
+                } else if (pixel == FONT_PX_SHADOW && shadow != 0) {
+                    buf[by * SCREEN_WIDTH + bx] = shadow;
                 }
             }
         }
 
-        cx += glyph->width;
+        cx += glyph->width + spacing;
     }
 }
 
 /* Calculate total width of text in pixels */
-int get_text_width(BitmapFont *font, const char *text) {
+int get_text_width(BitmapFont *font, const char *text, int spacing) {
     int width = 0;
+    int count = 0;
     FontGlyph *glyph;
 
     if (font == NULL || text == NULL) return 0;
@@ -207,8 +211,11 @@ int get_text_width(BitmapFont *font, const char *text) {
         } else {
             width += font->default_width;
         }
+        count++;
         text++;
     }
+
+    if (count > 1) width += spacing * (count - 1);
 
     return width;
 }

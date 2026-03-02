@@ -11,6 +11,7 @@
 #include "font.h"
 #include "entity.h"
 #include "bullet.h"
+#include "popup.h"
 
 /* Physics constants */
 #define GRAVITY 2            /* Downward acceleration (px/frame^2) */
@@ -54,10 +55,10 @@ void show_hud_message(const char *text) {
 void draw_hud_message(unsigned char *buf) {
     int tw, tx;
     if (hud_msg_timer <= 0 || game_font == NULL) return;
-    tw = get_text_width(game_font, hud_msg);
+    tw = get_text_width(game_font, hud_msg, 0);
     tx = (SCREEN_WIDTH - tw) / 2;
-    draw_font_text(buf, game_font, tx + 1, VIEWPORT_H - 15, hud_msg, 0);
-    draw_font_text(buf, game_font, tx, VIEWPORT_H - 16, hud_msg, 14);
+    draw_font_text(buf, game_font, tx + 1, VIEWPORT_H - 15, hud_msg, 0, 0, 0);
+    draw_font_text(buf, game_font, tx, VIEWPORT_H - 16, hud_msg, 14, 0, 0);
 }
 
 /* Convert integer to string (no sprintf for DOS) */
@@ -97,8 +98,8 @@ static void sb_render(int hp, int max_hp, int ammo,
 
     /* HP label + bar */
     x = 4;
-    draw_font_text(sb_cache, game_font, x + 1, y + 1, "HP", 0);
-    draw_font_text(sb_cache, game_font, x, y, "HP", 15);
+    draw_font_text(sb_cache, game_font, x + 1, y + 1, "HP", 0, 0, 0);
+    draw_font_text(sb_cache, game_font, x, y, "HP", 15, 0, 0);
 
     bar_x = x + 18;
     bar_w = 50;
@@ -127,31 +128,31 @@ static void sb_render(int hp, int max_hp, int ammo,
 
     /* AMMO */
     x = 80;
-    draw_font_text(sb_cache, game_font, x + 1, y + 1, "AMMO:", 0);
-    draw_font_text(sb_cache, game_font, x, y, "AMMO:", 15);
+    draw_font_text(sb_cache, game_font, x + 1, y + 1, "AMMO:", 0, 0, 0);
+    draw_font_text(sb_cache, game_font, x, y, "AMMO:", 15, 0, 0);
     int_to_str(ammo, str);
-    x += get_text_width(game_font, "AMMO:") + 2;
-    draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0);
-    draw_font_text(sb_cache, game_font, x, y, str, 14);
+    x += get_text_width(game_font, "AMMO:", 0) + 2;
+    draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0, 0, 0);
+    draw_font_text(sb_cache, game_font, x, y, str, 14, 0, 0);
 
     /* KEYS */
     if (key_count > 0) {
         x = 155;
-        draw_font_text(sb_cache, game_font, x + 1, y + 1, "KEY:", 0);
-        draw_font_text(sb_cache, game_font, x, y, "KEY:", 15);
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, "KEY:", 0, 0, 0);
+        draw_font_text(sb_cache, game_font, x, y, "KEY:", 15, 0, 0);
         int_to_str(key_count, str);
-        x += get_text_width(game_font, "KEY:") + 2;
-        draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0);
-        draw_font_text(sb_cache, game_font, x, y, str, 14);
+        x += get_text_width(game_font, "KEY:", 0) + 2;
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0, 0, 0);
+        draw_font_text(sb_cache, game_font, x, y, str, 14, 0, 0);
     }
 
     /* FPS */
     int_to_str(fps_val, str);
     {
-        int fw = get_text_width(game_font, str);
+        int fw = get_text_width(game_font, str, 0);
         int fx = SCREEN_WIDTH - fw - 4;
-        draw_font_text(sb_cache, game_font, fx + 1, y + 1, str, 0);
-        draw_font_text(sb_cache, game_font, fx, y, str, 10);
+        draw_font_text(sb_cache, game_font, fx + 1, y + 1, str, 0, 0, 0);
+        draw_font_text(sb_cache, game_font, fx, y, str, 10, 0, 0);
     }
 }
 
@@ -301,6 +302,7 @@ void update_player_physics(Entity *p, int player_speed) {
     int world_w, world_h;
     int narrow_x, narrow_w;
     int center_ty, ladder_top_y;
+    int step_y, lead_x, did_step_up;
 
     if (tilemap == NULL) return;
 
@@ -445,27 +447,45 @@ void update_player_physics(Entity *p, int player_speed) {
 
     /* === Horizontal movement + collision === */
     p->x += p->vx;
+    did_step_up = 0;
 
-    if (p->vx != 0 && check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
-        /* Push back to tile boundary */
-        if (p->vx > 0) {
-            /* Moving right: snap left edge of blocking tile */
-            p->x = ((p->x + p->w) / tile_size) * tile_size - p->w;
-        } else {
-            /* Moving left: snap right edge of blocking tile */
-            p->x = ((p->x / tile_size) + 1) * tile_size;
+    if (p->vx != 0) {
+        /* Horizontal collision uses narrow center box (1 tile wide)
+           matching actual sprite width, avoids catching adjacent steps */
+        narrow_x = p->x + p->w / 2 - tile_size / 2;
+        narrow_w = tile_size;
+
+        if (check_tilemap_collision(tilemap, 0, narrow_x, p->y, narrow_w, p->h, TILE_SOLID)) {
+            /* Try step-up: on ground, not jumping, body fits, ground exists */
+            step_y = p->y - tile_size;
+            if (p->on_ground && p->vy >= 0 &&
+                step_y >= 0 &&
+                !check_tilemap_collision(tilemap, 0, narrow_x, step_y, narrow_w, p->h, TILE_SOLID) &&
+                check_tilemap_collision(tilemap, 0, narrow_x, step_y + p->h, narrow_w, 1, TILE_SOLID)) {
+                p->y = step_y;
+                p->vy = 0;
+                did_step_up = 1;
+            } else {
+                /* Wall: snap back (aligned to narrow box) */
+                if (p->vx > 0) {
+                    narrow_x = ((narrow_x + narrow_w) / tile_size) * tile_size - narrow_w;
+                } else {
+                    narrow_x = ((narrow_x / tile_size) + 1) * tile_size;
+                }
+                p->x = narrow_x - (p->w / 2 - tile_size / 2);
+                p->vx = 0;
+            }
         }
-        p->vx = 0;
     }
 
     /* === Vertical movement + collision === */
     p->y += p->vy;
     p->on_ground = 0;
 
-    /* Foot hitbox: narrow central strip for vertical landing checks */
+    /* Foot hitbox: narrow center for normal, full width after step-up */
     {
-    int foot_x = p->x + p->w / 2;  /* center pixel */
-    int foot_w = 1;
+    int foot_x = did_step_up ? p->x : p->x + p->w / 2 - 4;
+    int foot_w = did_step_up ? p->w : 8;
 
     if (p->vy >= 0) {
         /* Falling or stationary: check SOLID landing.
@@ -526,8 +546,9 @@ void update_player_physics(Entity *p, int player_speed) {
             }
         }
     } else {
-        /* Jumping up: check ceiling (SOLID only, breakable handled separately) */
-        if (check_tilemap_collision(tilemap, 0, p->x, p->y, p->w, p->h, TILE_SOLID)) {
+        /* Jumping up: check ceiling with narrow center strip (8px)
+           to avoid catching adjacent step tiles at foot level */
+        if (check_tilemap_collision(tilemap, 0, p->x + p->w / 2 - 4, p->y, 8, p->h, TILE_SOLID)) {
             /* Push down to bottom of ceiling tile */
             p->y = ((p->y / tile_size) + 1) * tile_size;
             p->vy = 0;
@@ -1054,10 +1075,44 @@ void demo_with_background(void) {
         int screen_x, screen_y;
         static int riding_elev = -1;
 
-        if (is_key_pressed(KEY_ESC)) break;
         if (player == NULL) break;
 
         frame_tick = get_timer_ticks();
+
+        /* Popup blocks the game */
+        if (popup_is_active()) {
+            if (popup_update()) {
+                /* Popup closed — handle pause menu "Esci" (option 1) */
+                if (popup_get_result() == 1) break;
+                /* Immediate full redraw to erase popup from buffer */
+                memset(buffer, SKY_COLOR, 64000u);
+                if (tilemap != NULL) {
+                    draw_tilemap_layer(buffer, tilemap, 0, camera_x, camera_y);
+                    if (tilemap->header.layer_count >= 2)
+                        draw_tilemap_layer(buffer, tilemap, 1, camera_x, camera_y);
+                }
+                draw_entities(buffer, tilemap, camera_x, camera_y);
+                draw_bullets(buffer, camera_x, camera_y);
+                if (tilemap != NULL && tilemap->header.layer_count >= 2)
+                    draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
+                draw_status_bar(buffer, player_hp, PLAYER_MAX_HP, player_ammo,
+                                player_keys, fps_display);
+                flip_buffer();
+                clean_bg_valid = 0;
+                while (get_timer_ticks() == frame_tick) {}
+                continue;
+            }
+            popup_draw(buffer, game_font);
+            flip_buffer();
+            while (get_timer_ticks() == frame_tick) {}
+            continue;
+        }
+
+        /* ESC: pause menu */
+        if (is_key_pressed(KEY_ESC)) {
+            static const char *pause_opts[] = {"Continua", "Esci"};
+            popup_choice("PAUSA", pause_opts, 2);
+        }
 
         /* Tick HUD message timer */
         if (hud_msg_timer > 0) hud_msg_timer--;
@@ -1318,7 +1373,7 @@ void demo_with_background(void) {
                         e->state = DOOR_OPENING;
                         e->timer = DOOR_ANIM_FRAMES * DOOR_ANIM_SPEED;
                     } else {
-                        show_hud_message("Porta bloccata, serve una chiave");
+                        popup_message("Porta bloccata.", "Ti serve una chiave.", NULL);
                     }
                 } else if (e->state == DOOR_OPEN && (e->flags & DOOR_WARDROBE)) {
                     /* Wardrobe is open: collect items inside */
