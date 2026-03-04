@@ -54,8 +54,11 @@ class TileEditor:
     TOOL_TEXT = 7
     TOOL_LIGHTEN = 8
     TOOL_DARKEN = 9
+    TOOL_GRAD_LIN = 10
+    TOOL_GRAD_RAD = 11
+    TOOL_DITHER = 12
 
-    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box', 'Text', 'Light', 'Dark']
+    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box', 'Text', 'Light', 'Dark', 'GradL', 'GradR', 'Dither']
 
     # Font size range for text tool (controlled by Dim selector)
     _FONT_SIZE_MAP = {1: 8, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 24}
@@ -100,6 +103,7 @@ class TileEditor:
         self.canvas = DrawingCanvas(self.TILE_SIZE, self.TILE_SIZE, zoom=self._calc_canvas_zoom())
         self.current_tool = self.TOOL_PENCIL
         self.current_color = 1
+        self.alt_color = 0  # secondary color (for gradients), set via right-click on palette
         self.tool_size = 1  # brush size / line thickness / border width
         self._prev_tool = self.TOOL_PENCIL
         self._shape_start = None
@@ -168,9 +172,22 @@ class TileEditor:
         self._shade_lut_dark = None   # numpy array [256] -> darker palette index
         self._shade_palette_id = None  # cache invalidation
 
+        # Gradient palette reference (set during render for drag preview)
+        self._grad_palette = None
+
         # Symmetry modes
         self.sym_h = False  # mirror across horizontal center (top ↔ bottom)
         self.sym_v = False  # mirror across vertical center (left ↔ right)
+
+        # Pixel selection move (right-click drag on canvas)
+        self._psel_active = False
+        self._psel_start = (-1, -1)  # pixel coords of drag start
+        self._psel_end = (-1, -1)    # pixel coords of drag end (during selection)
+        self._psel_rect = None       # (x, y, w, h) finalized selection in pixel coords
+        self._psel_moving = False    # True while dragging the selection
+        self._psel_move_offset = (0, 0)
+        self._psel_snapshot = None   # canvas snapshot before move
+        self._psel_data = None       # extracted pixel data (numpy array)
 
         # Shift / symmetry button rects (set in render)
         self.btn_shift_left = None
@@ -488,6 +505,64 @@ class TileEditor:
         self.update_selected_tile()
         self.dirty = True
 
+    def rotate_cw(self) -> None:
+        """Rotate canvas 90 degrees clockwise, then save"""
+        self.push_undo()
+        self.canvas.pixel_data = np.rot90(self.canvas.pixel_data, k=-1)
+        self.update_selected_tile()
+        self.dirty = True
+
+    def gradient_linear(self, x1, y1, x2, y2, color_start, color_end, palette_colors):
+        """Draw a linear gradient between two points using palette color matching"""
+        self.push_undo()
+        cw = self.canvas.width
+        ch = self.canvas.height
+        dx = x2 - x1
+        dy = y2 - y1
+        length = max(1, (dx * dx + dy * dy) ** 0.5)
+        for py in range(ch):
+            for px in range(cw):
+                # Project pixel onto gradient vector
+                t = ((px - x1) * dx + (py - y1) * dy) / (length * length)
+                t = max(0.0, min(1.0, t))
+                color = self._blend_palette_color(color_start, color_end, t, palette_colors)
+                self.canvas.set_pixel(px, py, color)
+        self.update_selected_tile()
+        self.dirty = True
+
+    def gradient_radial(self, cx, cy, radius, color_start, color_end, palette_colors):
+        """Draw a radial gradient from center outward using palette color matching"""
+        self.push_undo()
+        cw = self.canvas.width
+        ch = self.canvas.height
+        if radius <= 0:
+            radius = max(cw, ch)
+        for py in range(ch):
+            for px in range(cw):
+                dist = ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
+                t = min(1.0, dist / radius)
+                color = self._blend_palette_color(color_start, color_end, t, palette_colors)
+                self.canvas.set_pixel(px, py, color)
+        self.update_selected_tile()
+        self.dirty = True
+
+    def _blend_palette_color(self, idx_a, idx_b, t, palette_colors):
+        """Blend two palette colors by t (0..1) and find closest palette match"""
+        ra, ga, ba = palette_colors[idx_a]
+        rb, gb, bb = palette_colors[idx_b]
+        tr = ra + (rb - ra) * t
+        tg = ga + (gb - ga) * t
+        tb = ba + (bb - ba) * t
+        best = idx_a
+        best_d = 1e9
+        for i in range(min(len(palette_colors), 256)):
+            ri, gi, bi = palette_colors[i]
+            d = (ri - tr) ** 2 + (gi - tg) ** 2 + (bi - tb) ** 2
+            if d < best_d:
+                best_d = d
+                best = i
+        return best
+
     def shift_canvas(self, dx: int, dy: int) -> None:
         """Shift all canvas pixels by (dx, dy) with wrap-around, then save"""
         self.push_undo()
@@ -495,6 +570,133 @@ class TileEditor:
         self.canvas.pixel_data = np.roll(self.canvas.pixel_data, dx, axis=1)
         self.update_selected_tile()
         self.dirty = True
+
+    def outline_tile(self) -> None:
+        """Generate outline: paint current_color on empty pixels adjacent to non-empty pixels"""
+        self.push_undo()
+        cw = self.canvas.width
+        ch = self.canvas.height
+        data = self.canvas.pixel_data
+        outline_pixels = []
+        for y in range(ch):
+            for x in range(cw):
+                if data[y, x] == 0:
+                    # Check 4 neighbors for non-zero
+                    for nx, ny in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                        if 0 <= nx < cw and 0 <= ny < ch and data[ny, nx] != 0:
+                            outline_pixels.append((x, y))
+                            break
+        for x, y in outline_pixels:
+            self.canvas.set_pixel(x, y, self.current_color)
+        self.update_selected_tile()
+        self.dirty = True
+
+    # ── Pixel selection move ──────────────────────────────────
+
+    def _cancel_psel(self):
+        """Cancel pixel selection"""
+        if self._psel_snapshot is not None and self._psel_moving:
+            # restore canvas and re-stamp data at original position
+            self.canvas.load_data(self._psel_snapshot)
+            if self._psel_data is not None and self._psel_rect is not None:
+                sx, sy, sw, sh = self._psel_rect
+                for dy in range(sh):
+                    for dx in range(sw):
+                        c = int(self._psel_data[dy, dx])
+                        if c != 0:
+                            self.canvas.set_pixel(sx + dx, sy + dy, c)
+            self.update_selected_tile()
+        self._psel_active = False
+        self._psel_start = (-1, -1)
+        self._psel_end = (-1, -1)
+        self._psel_rect = None
+        self._psel_moving = False
+        self._psel_snapshot = None
+        self._psel_data = None
+
+    def _start_psel(self, px, py):
+        """Start pixel selection at canvas pixel (px, py)"""
+        # If we have an existing selection, check if click is inside it to start move
+        if self._psel_rect is not None and not self._psel_moving:
+            sx, sy, sw, sh = self._psel_rect
+            if sx <= px < sx + sw and sy <= py < sy + sh:
+                # Start moving
+                self._psel_moving = True
+                self._psel_move_offset = (px - sx, py - sy)
+                self.push_undo()
+                self._psel_snapshot = self.canvas.copy_data()
+                # Extract pixels and clear original area
+                self._psel_data = self.canvas.pixel_data[sy:sy+sh, sx:sx+sw].copy()
+                for dy in range(sh):
+                    for dx in range(sw):
+                        if self._psel_data[dy, dx] != 0:
+                            self.canvas.set_pixel(sx + dx, sy + dy, 0)
+                return
+            else:
+                # Click outside: commit any pending move, start new selection
+                self._commit_psel_move()
+
+        # Start new selection
+        self._psel_active = True
+        self._psel_start = (px, py)
+        self._psel_end = (px, py)
+        self._psel_rect = None
+        self._psel_moving = False
+        self._psel_snapshot = None
+        self._psel_data = None
+
+    def _update_psel_drag(self, px, py):
+        """Update pixel selection during drag"""
+        if self._psel_moving and self._psel_rect is not None:
+            # Move the selection
+            ox, oy = self._psel_move_offset
+            sw, sh = self._psel_rect[2], self._psel_rect[3]
+            new_x = px - ox
+            new_y = py - oy
+            # Restore snapshot and stamp at new position
+            self.canvas.load_data(self._psel_snapshot)
+            for dy in range(sh):
+                for dx in range(sw):
+                    c = int(self._psel_data[dy, dx])
+                    if c != 0:
+                        self.canvas.set_pixel(new_x + dx, new_y + dy, c)
+            self._psel_rect = (new_x, new_y, sw, sh)
+            self.update_selected_tile()
+            self.dirty = True
+        elif self._psel_active:
+            self._psel_end = (px, py)
+
+    def _finish_psel_drag(self):
+        """Finish pixel selection or move drag"""
+        if self._psel_moving:
+            # Commit move
+            self._psel_moving = False
+            self._psel_snapshot = None
+            self._psel_data = None
+            self.update_selected_tile()
+            self.dirty = True
+            self._psel_rect = None
+            return
+        if self._psel_active:
+            self._psel_active = False
+            x1 = min(self._psel_start[0], self._psel_end[0])
+            y1 = min(self._psel_start[1], self._psel_end[1])
+            x2 = max(self._psel_start[0], self._psel_end[0])
+            y2 = max(self._psel_start[1], self._psel_end[1])
+            w = x2 - x1 + 1
+            h = y2 - y1 + 1
+            if w > 1 or h > 1:
+                self._psel_rect = (x1, y1, w, h)
+
+    def _commit_psel_move(self):
+        """Commit any pending pixel selection move"""
+        if self._psel_moving and self._psel_snapshot is not None:
+            self._psel_moving = False
+            self._psel_snapshot = None
+            self._psel_data = None
+            self.update_selected_tile()
+            self.dirty = True
+        self._psel_rect = None
 
     # ── Rendering ──────────────────────────────────────────────
 
@@ -504,6 +706,7 @@ class TileEditor:
             self._invalidate_tile_cache()
             self._cache_palette_id = pal_id
         self._ensure_shade_luts(palette_colors)
+        self._grad_palette = palette_colors
 
         self._render_tile_picker(surface, palette_colors)
         self._render_tile_ops(surface)
@@ -642,7 +845,10 @@ class TileEditor:
                 pygame.draw.line(surface, (80, 80, 255), (draw_x, cy), (draw_x + self.canvas.width * zoom, cy), 1)
 
             # Brush/eraser cursor: white rectangle showing tool footprint
-            if self.current_tool in (self.TOOL_PENCIL, self.TOOL_ERASER):
+            if self.current_tool in (self.TOOL_PENCIL, self.TOOL_ERASER,
+                                     self.TOOL_LIGHTEN, self.TOOL_DARKEN,
+                                     self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX,
+                                     self.TOOL_DITHER):
                 mx_cur, my_cur = pygame.mouse.get_pos()
                 px, py = self.canvas.screen_to_pixel(mx_cur, my_cur, draw_x, draw_y)
                 if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
@@ -667,6 +873,26 @@ class TileEditor:
                         (preview_surf.get_width() * zoom, preview_surf.get_height() * zoom))
                     preview_surf.set_alpha(180)
                     surface.blit(preview_surf, (draw_x + px * zoom, draw_y + py * zoom))
+
+            # Pixel selection rect overlay
+            psel_rect = None
+            if self._psel_active and self._psel_start[0] >= 0:
+                x1 = min(self._psel_start[0], self._psel_end[0])
+                y1 = min(self._psel_start[1], self._psel_end[1])
+                x2 = max(self._psel_start[0], self._psel_end[0])
+                y2 = max(self._psel_start[1], self._psel_end[1])
+                psel_rect = (x1, y1, x2 - x1 + 1, y2 - y1 + 1)
+            elif self._psel_rect is not None:
+                psel_rect = self._psel_rect
+            if psel_rect is not None:
+                sx, sy, sw, sh = psel_rect
+                rx = draw_x + sx * zoom
+                ry = draw_y + sy * zoom
+                rw = sw * zoom
+                rh = sh * zoom
+                phase = (pygame.time.get_ticks() // 300) % 2
+                border_color = (255, 255, 0) if phase == 0 else (200, 100, 0)
+                pygame.draw.rect(surface, border_color, pygame.Rect(rx, ry, rw, rh), 1)
 
     def _render_tiling_preview(self, surface: pygame.Surface,
                                 canvas_surface: pygame.Surface,
@@ -707,7 +933,7 @@ class TileEditor:
         grid_h = self.MINI_PAL_ROWS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
 
         # Title
-        title = self.font_small.render(f"Color: {self.current_color}", True, self.COLOR_TEXT)
+        title = self.font_small.render(f"Color: {self.current_color}  Alt: {self.alt_color}", True, self.COLOR_TEXT)
         surface.blit(title, (pal_x, self.MINI_PAL_Y - 25))
 
         # Background
@@ -723,6 +949,10 @@ class TileEditor:
 
             if i < len(palette_colors):
                 pygame.draw.rect(surface, palette_colors[i], (x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH))
+
+            if i == self.alt_color:
+                alt_rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
+                pygame.draw.rect(surface, (255, 150, 0), alt_rect.inflate(2, 2), 1)
 
             if i == self.current_color:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
@@ -741,9 +971,9 @@ class TileEditor:
             clip_text = self.font_label.render("Clip:---", True, (100, 100, 100))
         surface.blit(clip_text, (self.PICKER_X, ops_y + 3))
 
-        btn_w = 55
+        btn_w = 50
         btn_h = 22
-        gap = 3
+        gap = 2
         start_x = self.PICKER_X + 60
         has_clip = self.clipboard_tile is not None
 
@@ -755,6 +985,8 @@ class TileEditor:
             ("Cancella", (120, 60, 60), True),
             ("FlipH", (80, 80, 120), True),
             ("FlipV", (80, 80, 120), True),
+            ("Rot90", (80, 80, 120), True),
+            ("Outline", (80, 100, 100), True),
             ("Import", (80, 100, 60), True),
             ("Tiling", (60, 140, 140) if self.tiling_preview else (60, 60, 60), True),
         ]
@@ -791,7 +1023,7 @@ class TileEditor:
         gap_y = 4
         start_y = base_y + 16
 
-        # Tool grid: 2 columns, 4 rows
+        # Tool grid: 2 columns
         tool_layout = [
             (0, 0, 'Pencil', self.TOOL_PENCIL),
             (0, 1, 'Fill', self.TOOL_FILL),
@@ -803,6 +1035,9 @@ class TileEditor:
             (3, 1, 'Text', self.TOOL_TEXT),
             (4, 0, 'Light', self.TOOL_LIGHTEN),
             (4, 1, 'Dark', self.TOOL_DARKEN),
+            (5, 0, 'GradL', self.TOOL_GRAD_LIN),
+            (5, 1, 'GradR', self.TOOL_GRAD_RAD),
+            (6, 0, 'Dither', self.TOOL_DITHER),
         ]
 
         self.tool_btn_rects = []
@@ -823,7 +1058,7 @@ class TileEditor:
             surface.blit(t, t.get_rect(center=rect.center))
 
         # Shift buttons
-        shift_y = start_y + 5 * (btn_h + gap_y) + 8
+        shift_y = start_y + 7 * (btn_h + gap_y) + 8
         shift_lbl = self.font_label.render("Shift:", True, self.COLOR_TEXT)
         surface.blit(shift_lbl, (pal_x, shift_y + 3))
         sbw = 30
@@ -1022,6 +1257,24 @@ class TileEditor:
                         if c >= 0:
                             self.canvas.set_pixel(bx + dx, by + dy, lut[c])
 
+    def _dither_brush(self, px: int, py: int, color_a: int, color_b: int) -> None:
+        """Paint a checkerboard dither pattern of two colors, honoring symmetry."""
+        cw = self.canvas.width
+        ch = self.canvas.height
+        positions = [(px, py)]
+        if self.sym_v:
+            positions = positions + [(cw - 1 - x, y) for x, y in positions]
+        if self.sym_h:
+            positions = positions + [(x, ch - 1 - y) for x, y in positions]
+        for bx, by in positions:
+            r = self.tool_size // 2
+            for dy in range(-r, -r + self.tool_size):
+                for dx in range(-r, -r + self.tool_size):
+                    ax, ay = bx + dx, by + dy
+                    if 0 <= ax < cw and 0 <= ay < ch:
+                        c = color_a if (ax + ay) % 2 == 0 else color_b
+                        self.canvas.set_pixel(ax, ay, c)
+
     def _stamp_brush(self, px: int, py: int, color: int) -> None:
         """Draw a square brush stamp of tool_size at (px, py), honoring symmetry modes"""
         cw = self.canvas.width
@@ -1088,6 +1341,36 @@ class TileEditor:
                 w = abs(bx - ax) + 1
                 h = abs(by - ay) + 1
                 self.canvas.fill_rect(sx, sy, w, h, color)
+
+    def _draw_gradient_preview(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        """Draw gradient on canvas during drag (uses _palette_colors cache)"""
+        palette_colors = self._grad_palette
+        if palette_colors is None:
+            return
+        if self.current_tool == self.TOOL_GRAD_LIN:
+            cw = self.canvas.width
+            ch = self.canvas.height
+            dx = x2 - x1
+            dy = y2 - y1
+            length_sq = dx * dx + dy * dy
+            if length_sq == 0:
+                length_sq = 1
+            for py in range(ch):
+                for px in range(cw):
+                    t = ((px - x1) * dx + (py - y1) * dy) / length_sq
+                    t = max(0.0, min(1.0, t))
+                    color = self._blend_palette_color(self.current_color, self.alt_color, t, palette_colors)
+                    self.canvas.set_pixel(px, py, color)
+        elif self.current_tool == self.TOOL_GRAD_RAD:
+            cw = self.canvas.width
+            ch = self.canvas.height
+            radius = max(1, int(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5))
+            for py in range(ch):
+                for px in range(cw):
+                    dist = ((px - x1) ** 2 + (py - y1) ** 2) ** 0.5
+                    t = min(1.0, dist / radius)
+                    color = self._blend_palette_color(self.current_color, self.alt_color, t, palette_colors)
+                    self.canvas.set_pixel(px, py, color)
 
     # ── Text tool ──────────────────────────────────────────────
 
@@ -1233,6 +1516,8 @@ class TileEditor:
             self.clear_tile,
             self.flip_horizontal,
             self.flip_vertical,
+            self.rotate_cw,
+            self.outline_tile,
             self._import_image,
             lambda: (setattr(self, 'tiling_preview', not self.tiling_preview),
                      self.select_tile(self.selected_tile_id)),
@@ -1297,6 +1582,12 @@ class TileEditor:
             lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHTEN else self._shade_lut_dark
             if lut is not None:
                 self._shade_brush(pixel_x, pixel_y, lut)
+        elif self.current_tool in (self.TOOL_GRAD_LIN, self.TOOL_GRAD_RAD):
+            self._shape_start = (pixel_x, pixel_y)
+            self._shape_snapshot = self.canvas.copy_data()
+            return  # don't update tile yet
+        elif self.current_tool == self.TOOL_DITHER:
+            self._dither_brush(pixel_x, pixel_y, self.current_color, self.alt_color)
 
         self.update_selected_tile()
         self.dirty = True
@@ -1322,10 +1613,18 @@ class TileEditor:
                         self._shade_brush(pixel_x, pixel_y, lut)
                         self.update_selected_tile()
                         self.dirty = True
+                elif self.current_tool == self.TOOL_DITHER:
+                    self._dither_brush(pixel_x, pixel_y, self.current_color, self.alt_color)
+                    self.update_selected_tile()
+                    self.dirty = True
                 elif self.current_tool in (self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX):
                     if self._shape_start is not None and self._shape_snapshot is not None:
                         self.canvas.load_data(self._shape_snapshot)
                         self._draw_shape(self._shape_start[0], self._shape_start[1], pixel_x, pixel_y)
+                elif self.current_tool in (self.TOOL_GRAD_LIN, self.TOOL_GRAD_RAD):
+                    if self._shape_start is not None and self._shape_snapshot is not None:
+                        self.canvas.load_data(self._shape_snapshot)
+                        self._draw_gradient_preview(self._shape_start[0], self._shape_start[1], pixel_x, pixel_y)
 
     def handle_drag_end(self) -> None:
         if self._drag_mode == 'picker':
@@ -1344,7 +1643,18 @@ class TileEditor:
 
     def handle_right_click(self, mouse_x: int, mouse_y: int) -> None:
         """Start tile-reorder drag from picker (right mouse button).
-        Shift held = copy block (no swap). Without shift = swap."""
+        Shift held = copy block (no swap). Without shift = swap.
+        Right-click on palette sets alt_color.
+        Right-click on canvas starts pixel selection."""
+        # Check palette first (alt color for gradients)
+        if self.handle_right_palette_click(mouse_x, mouse_y):
+            return
+        # Check canvas: pixel selection
+        px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self._canvas_draw_x, self._canvas_draw_y)
+        if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+            self._right_drag_mode = 'canvas_psel'
+            self._start_psel(px, py)
+            return
         tile_id = self._picker_tile_at(mouse_x, mouse_y)
         if tile_id < 0:
             return
@@ -1370,6 +1680,12 @@ class TileEditor:
 
     def handle_right_drag(self, mouse_x: int, mouse_y: int) -> None:
         """Update remap destination during right-drag."""
+        if self._right_drag_mode == 'canvas_psel':
+            px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self._canvas_draw_x, self._canvas_draw_y)
+            px = max(0, min(self.canvas.width - 1, px))
+            py = max(0, min(self.canvas.height - 1, py))
+            self._update_psel_drag(px, py)
+            return
         if self._right_drag_mode == 'picker_remap':
             tile_id = self._picker_tile_at(mouse_x, mouse_y)
             if tile_id >= 0:
@@ -1389,6 +1705,11 @@ class TileEditor:
     def handle_right_drag_end(self) -> None:
         """Commit tile swap/copy on right mouse button release.
         If shift was held at drag start, copy instead of swap."""
+        if self._right_drag_mode == 'canvas_psel':
+            self._finish_psel_drag()
+            self._right_drag_mode = 'none'
+            return
+
         shift = getattr(self, '_right_drag_shift', False)
 
         if self._right_drag_mode == 'picker_remap' and self._remap_src >= 0:
@@ -1475,3 +1796,27 @@ class TileEditor:
 
     def increment_color(self, delta: int) -> None:
         self.current_color = (self.current_color + delta) % 256
+
+    def handle_key(self, event) -> bool:
+        """Handle keyboard shortcuts. Returns True if consumed."""
+        if event.key == pygame.K_r:
+            self.rotate_cw()
+            return True
+        if event.key == pygame.K_ESCAPE and self._psel_rect is not None:
+            self._cancel_psel()
+            return True
+        return False
+
+    def handle_right_palette_click(self, mouse_x: int, mouse_y: int) -> bool:
+        """Right-click on palette sets alt_color (gradient end color). Returns True if consumed."""
+        pal_x = self._mini_pal_x
+        for i in range(256):
+            row = i // self.MINI_PAL_COLS
+            col = i % self.MINI_PAL_COLS
+            x = pal_x + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
+            if rect.collidepoint(mouse_x, mouse_y):
+                self.alt_color = i
+                return True
+        return False

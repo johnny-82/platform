@@ -273,6 +273,18 @@ class TilemapEditor:
         self.measure_active = False
         self.measure_start = (-1, -1)  # tile coords (map_x, map_y)
 
+        # Flood fill mode
+        self.fill_mode = False
+
+        # Tile locking (session-only, set of tile IDs)
+        self.locked_tiles = set()
+
+        # Shape drawing (right-click drag: line, Shift+right-click: filled rect)
+        self._shape_drawing = False
+        self._shape_start = (-1, -1)  # tile coords
+        self._shape_end = (-1, -1)
+        self._shape_type = 0  # 0=line, 1=filled rect
+
     def _invalidate_tile_cache(self):
         """Clear all cached tile surfaces"""
         self._tile_cache.clear()
@@ -443,17 +455,22 @@ class TilemapEditor:
             return False
         self.push_undo()
         sx, sy, sw, sh = self.selection_rect
-        if self.active_layer == self.LAYER_BOTH:
-            self.tile_ids[sy:sy+sh, sx:sx+sw] = 0
-            self.fg_tile_ids[sy:sy+sh, sx:sx+sw] = 0
-            self.attributes[sy:sy+sh, sx:sx+sw] = 0
-            self.group_ids[sy:sy+sh, sx:sx+sw] = 0
-        elif self.active_layer == self.LAYER_FG:
-            self.fg_tile_ids[sy:sy+sh, sx:sx+sw] = 0
-        else:
-            self.tile_ids[sy:sy+sh, sx:sx+sw] = 0
-            self.attributes[sy:sy+sh, sx:sx+sw] = 0
-            self.group_ids[sy:sy+sh, sx:sx+sw] = 0
+        for dy in range(sh):
+            for dx in range(sw):
+                tx, ty = sx + dx, sy + dy
+                if self.is_tile_locked(tx, ty):
+                    continue
+                if self.active_layer == self.LAYER_BOTH:
+                    self.tile_ids[ty, tx] = 0
+                    self.fg_tile_ids[ty, tx] = 0
+                    self.attributes[ty, tx] = 0
+                    self.group_ids[ty, tx] = 0
+                elif self.active_layer == self.LAYER_FG:
+                    self.fg_tile_ids[ty, tx] = 0
+                else:
+                    self.tile_ids[ty, tx] = 0
+                    self.attributes[ty, tx] = 0
+                    self.group_ids[ty, tx] = 0
         # Remove objects that were inside the selection
         self._remove_objects_in_rect(sx, sy, sw, sh)
         self.dirty = True
@@ -490,6 +507,8 @@ class TilemapEditor:
                 tx = map_x + dx
                 ty = map_y + dy
                 if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
+                    if self.is_tile_locked(tx, ty):
+                        continue
                     if both:
                         self.tile_ids[ty, tx] = self.clipboard['bg_tiles'][dy, dx]
                         self.fg_tile_ids[ty, tx] = self.clipboard['fg_tiles'][dy, dx]
@@ -557,18 +576,22 @@ class TilemapEditor:
         cw = min(ow, self.map_width - ox)
         clip_layer = clip.get('layer', self.LAYER_BG)
         both = clip_layer == self.LAYER_BOTH
-        if ch > 0 and cw > 0:
-            if both:
-                self.tile_ids[oy:oy+ch, ox:ox+cw] = 0
-                self.fg_tile_ids[oy:oy+ch, ox:ox+cw] = 0
-                self.attributes[oy:oy+ch, ox:ox+cw] = 0
-                self.group_ids[oy:oy+ch, ox:ox+cw] = 0
-            elif clip_layer == self.LAYER_FG:
-                self.fg_tile_ids[oy:oy+ch, ox:ox+cw] = 0
-            else:
-                self.tile_ids[oy:oy+ch, ox:ox+cw] = 0
-                self.attributes[oy:oy+ch, ox:ox+cw] = 0
-                self.group_ids[oy:oy+ch, ox:ox+cw] = 0
+        for dy in range(ch):
+            for dx in range(cw):
+                tx, ty = ox + dx, oy + dy
+                if self.is_tile_locked(tx, ty):
+                    continue
+                if both:
+                    self.tile_ids[ty, tx] = 0
+                    self.fg_tile_ids[ty, tx] = 0
+                    self.attributes[ty, tx] = 0
+                    self.group_ids[ty, tx] = 0
+                elif clip_layer == self.LAYER_FG:
+                    self.fg_tile_ids[ty, tx] = 0
+                else:
+                    self.tile_ids[ty, tx] = 0
+                    self.attributes[ty, tx] = 0
+                    self.group_ids[ty, tx] = 0
         # Remove objects from original area
         self._remove_objects_in_rect(ox, oy, ow, oh)
         # Paste tiles at new position
@@ -576,6 +599,8 @@ class TilemapEditor:
             for dx in range(clip['width']):
                 tx, ty = new_x + dx, new_y + dy
                 if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
+                    if self.is_tile_locked(tx, ty):
+                        continue
                     if both:
                         self.tile_ids[ty, tx] = clip['bg_tiles'][dy, dx]
                         self.fg_tile_ids[ty, tx] = clip['fg_tiles'][dy, dx]
@@ -638,10 +663,26 @@ class TilemapEditor:
                 self.object_drag_offset = (obj['x'] - wx, obj['y'] - wy)
                 self.push_undo()
                 return
+        # Shape drawing (line / filled rect) in paint mode
+        if self.paint_tiles and not self.select_mode:
+            mx, my = self._map_coords_at(mouse_x, mouse_y)
+            if mx >= 0:
+                self._shape_drawing = True
+                self._shape_start = (mx, my)
+                self._shape_end = (mx, my)
+                mods = pygame.key.get_mods()
+                self._shape_type = 1 if (mods & pygame.KMOD_SHIFT) else 0
+                return
         self._start_sel_move(mouse_x, mouse_y, button=3)
 
     def handle_right_drag(self, mouse_x: int, mouse_y: int) -> None:
         """Update selection move target position during drag, or object drag."""
+        # Shape drawing drag
+        if self._shape_drawing:
+            mx, my = self._map_coords_at(mouse_x, mouse_y)
+            if mx >= 0:
+                self._shape_end = (mx, my)
+            return
         # Group drag
         if self._grp_dragging:
             mx, my = self._map_coords_at(mouse_x, mouse_y)
@@ -671,7 +712,11 @@ class TilemapEditor:
         self._sel_move_current_pos = (new_x, new_y)
 
     def handle_right_drag_end(self) -> None:
-        """Commit selection move, group drag, or object drag on right mouse button release."""
+        """Commit selection move, group drag, shape draw, or object drag on right mouse button release."""
+        if self._shape_drawing:
+            self._commit_shape()
+            self._shape_drawing = False
+            return
         if self._grp_dragging:
             gid = self._grp_drag_gid
             ox, oy = self._grp_drag_origin
@@ -1002,6 +1047,8 @@ class TilemapEditor:
         """Paint a single tile on the active layer"""
         if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
             return False
+        if self.is_tile_locked(tile_x, tile_y):
+            return False
         if self.active_layer == self.LAYER_FG:
             self.fg_tile_ids[tile_y, tile_x] = tile_id
         else:
@@ -1023,6 +1070,8 @@ class TilemapEditor:
         """Toggle tile attribute - single click: set if different, clear if same"""
         if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
             return False
+        if self.is_tile_locked(tile_x, tile_y):
+            return False
         if self.attributes[tile_y, tile_x] == attr:
             self.attributes[tile_y, tile_x] = self.TILE_NONE
         else:
@@ -1034,9 +1083,145 @@ class TilemapEditor:
         """Set tile attribute (unconditional) - used for drag painting"""
         if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
             return False
+        if self.is_tile_locked(tile_x, tile_y):
+            return False
         self.attributes[tile_y, tile_x] = attr
         self.dirty = True
         return True
+
+    def is_tile_locked(self, tile_x: int, tile_y: int) -> bool:
+        """Check if the tile at (tile_x, tile_y) on the active layer is locked"""
+        if not self.locked_tiles:
+            return False
+        if not (0 <= tile_x < self.map_width and 0 <= tile_y < self.map_height):
+            return False
+        if self.active_layer == self.LAYER_FG:
+            tid = self.fg_tile_ids[tile_y, tile_x]
+        else:
+            tid = self.tile_ids[tile_y, tile_x]
+        return tid in self.locked_tiles
+
+    def flood_fill_tiles(self, start_x: int, start_y: int) -> None:
+        """Flood fill tiles from (start_x, start_y) on the active layer using BFS"""
+        from collections import deque
+        if not (0 <= start_x < self.map_width and 0 <= start_y < self.map_height):
+            return
+        if self.active_layer == self.LAYER_FG:
+            layer = self.fg_tile_ids
+        else:
+            layer = self.tile_ids
+        target_id = layer[start_y, start_x]
+        fill_id = self.selected_tile
+        if target_id == fill_id:
+            return
+        self.push_undo()
+        visited = set()
+        queue = deque()
+        queue.append((start_x, start_y))
+        visited.add((start_x, start_y))
+        while queue:
+            cx, cy = queue.popleft()
+            if layer[cy, cx] != target_id:
+                continue
+            if not self.is_tile_locked(cx, cy):
+                layer[cy, cx] = fill_id
+            for nx, ny in ((cx-1, cy), (cx+1, cy), (cx, cy-1), (cx, cy+1)):
+                if 0 <= nx < self.map_width and 0 <= ny < self.map_height:
+                    if (nx, ny) not in visited and layer[ny, nx] == target_id:
+                        visited.add((nx, ny))
+                        queue.append((nx, ny))
+        self.dirty = True
+
+    def flood_fill_attributes(self, start_x: int, start_y: int) -> None:
+        """Flood fill attributes from (start_x, start_y) using BFS"""
+        from collections import deque
+        if not (0 <= start_x < self.map_width and 0 <= start_y < self.map_height):
+            return
+        target_attr = self.attributes[start_y, start_x]
+        fill_attr = self.selected_attribute
+        if target_attr == fill_attr:
+            return
+        self.push_undo()
+        visited = set()
+        queue = deque()
+        queue.append((start_x, start_y))
+        visited.add((start_x, start_y))
+        while queue:
+            cx, cy = queue.popleft()
+            if self.attributes[cy, cx] != target_attr:
+                continue
+            if not self.is_tile_locked(cx, cy):
+                self.attributes[cy, cx] = fill_attr
+            for nx, ny in ((cx-1, cy), (cx+1, cy), (cx, cy-1), (cx, cy+1)):
+                if 0 <= nx < self.map_width and 0 <= ny < self.map_height:
+                    if (nx, ny) not in visited and self.attributes[ny, nx] == target_attr:
+                        visited.add((nx, ny))
+                        queue.append((nx, ny))
+        self.dirty = True
+
+    def _line_tiles(self, x0, y0, x1, y1):
+        """Return list of (x, y) tile coords along a Bresenham line."""
+        tiles = []
+        dx = abs(x1 - x0)
+        dy = abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx - dy
+        while True:
+            tiles.append((x0, y0))
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x0 += sx
+            if e2 < dx:
+                err += dx
+                y0 += sy
+        return tiles
+
+    def _rect_tiles(self, x0, y0, x1, y1):
+        """Return list of (x, y) tile coords filling a rectangle."""
+        lx = min(x0, x1)
+        ly = min(y0, y1)
+        hx = max(x0, x1)
+        hy = max(y0, y1)
+        tiles = []
+        for ty in range(ly, hy + 1):
+            for tx in range(lx, hx + 1):
+                tiles.append((tx, ty))
+        return tiles
+
+    def _shape_tiles(self):
+        """Return list of tile coords for the current shape being drawn."""
+        if not self._shape_drawing:
+            return []
+        x0, y0 = self._shape_start
+        x1, y1 = self._shape_end
+        if self._shape_type == 1:
+            return self._rect_tiles(x0, y0, x1, y1)
+        return self._line_tiles(x0, y0, x1, y1)
+
+    def _commit_shape(self):
+        """Paint the current shape onto the map."""
+        if not self._shape_drawing:
+            return
+        tiles = self._shape_tiles()
+        if not tiles:
+            return
+        self.push_undo()
+        brush = self._get_brush_tile_ids()
+        bh = len(brush)
+        bw = len(brush[0]) if bh > 0 else 1
+        for tx, ty in tiles:
+            if 0 <= tx < self.map_width and 0 <= ty < self.map_height:
+                # For multi-tile brush, compute which sub-tile to use
+                x0, y0 = self._shape_start
+                br = (ty - y0) % bh
+                bc = (tx - x0) % bw
+                tid = brush[br][bc]
+                self.paint_tile(tx, ty, tid)
+        self.dirty = True
 
     def render(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tilemap editor"""
@@ -1106,6 +1291,13 @@ class TilemapEditor:
             cached = self._get_picker_tile(tile_id, palette_colors)
             if cached is not None:
                 surface.blit(cached, (x, y))
+
+            # Locked tile indicator (red border + diagonal cross)
+            if tile_id in self.locked_tiles:
+                lock_rect = pygame.Rect(x, y, sw, sw)
+                pygame.draw.rect(surface, (255, 50, 50), lock_rect, 2)
+                pygame.draw.line(surface, (255, 50, 50), (x + 1, y + 1), (x + sw - 2, y + sw - 2), 1)
+                pygame.draw.line(surface, (255, 50, 50), (x + sw - 2, y + 1), (x + 1, y + sw - 2), 1)
 
             if tile_id in highlight_ids:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
@@ -1593,6 +1785,8 @@ class TilemapEditor:
             modes.append("Gruppi")
         if self.measure_active:
             modes.append("Misura")
+        if self.fill_mode:
+            modes.append("Fill")
         mode_str = "+".join(modes) if modes else "---"
         layer_str = "Both" if self.active_layer == self.LAYER_BOTH else ("FG" if self.active_layer == self.LAYER_FG else "BG")
         title = self.font_small.render(
@@ -1689,6 +1883,30 @@ class TilemapEditor:
                 num_text = self.font_label.render(str(self._grp_drag_gid), True, (255, 255, 255))
                 surface.blit(num_text, (sx + (zoomed_tile - num_text.get_width()) // 2,
                                         sy + (zoomed_tile - num_text.get_height()) // 2))
+
+        # Shape drawing preview (line or filled rect)
+        if self._shape_drawing:
+            shape_cells = self._shape_tiles()
+            brush = self._get_brush_tile_ids()
+            bh = len(brush)
+            bw = len(brush[0]) if bh > 0 else 1
+            x0, y0 = self._shape_start
+            for tx, ty in shape_cells:
+                if not (0 <= tx < self.map_width and 0 <= ty < self.map_height):
+                    continue
+                sx = self.MAP_VIEW_X + int((tx - self.camera_x) * zoomed_tile)
+                sy = self.MAP_VIEW_Y + int((ty - self.camera_y) * zoomed_tile)
+                br = (ty - y0) % bh
+                bc = (tx - x0) % bw
+                tid = brush[br][bc]
+                use_alpha = self.active_layer == self.LAYER_FG
+                tile_surf = self._get_cached_tile(tid, self.zoom_level, palette_colors, alpha=use_alpha)
+                if tile_surf is not None:
+                    preview = tile_surf.copy()
+                    preview.set_alpha(160)
+                    surface.blit(preview, (sx, sy))
+                pygame.draw.rect(surface, (255, 200, 0),
+                                 pygame.Rect(sx, sy, zoomed_tile, zoomed_tile), 1)
 
         # Hover preview
         hx, hy = self.hover_map_pos
@@ -2153,6 +2371,14 @@ class TilemapEditor:
             self.dirty = True
             return
 
+        # Flood fill mode
+        if self.fill_mode:
+            if self.paint_tiles:
+                self.flood_fill_tiles(mx, my)
+            if self.paint_attributes:
+                self.flood_fill_attributes(mx, my)
+            return
+
         # Normal modes: push undo once before modifying
         if self.paint_tiles or self.paint_attributes:
             self.push_undo()
@@ -2555,6 +2781,20 @@ class TilemapEditor:
             else:
                 self.measure_active = False
                 self.measure_start = (-1, -1)
+            return
+
+        # Flood fill toggle
+        if key == pygame.K_f:
+            self.fill_mode = not self.fill_mode
+            return
+
+        # Tile lock toggle (L key)
+        if key == pygame.K_l:
+            tid = self.selected_tile
+            if tid in self.locked_tiles:
+                self.locked_tiles.discard(tid)
+            else:
+                self.locked_tiles.add(tid)
             return
 
         if key == pygame.K_LEFT:

@@ -110,6 +110,10 @@ class AssetEditor:
         # Wire up tile remap: swap/move in tile editor auto-updates the tilemap
         self.tile_editor.on_tile_remap = self.tilemap_editor.remap_tiles
 
+        # Cached pygame palette (avoid rebuilding shade LUTs every frame)
+        self._cached_pygame_palette = None
+        self._cached_palette_hash = None
+
         # Try to load existing assets
         tileset_file = self.assets_path / 'tileset.raw'
         if tileset_file.exists():
@@ -718,26 +722,34 @@ class AssetEditor:
         subrect = submsg.get_rect(center=(self.WINDOW_WIDTH // 2, self.WINDOW_HEIGHT // 2 + 50))
         self.screen.blit(submsg, subrect)
 
+    def _get_pygame_palette(self):
+        """Return cached pygame palette, rebuild only when palette data changes"""
+        h = hash(tuple(self.palette.colors))
+        if h != self._cached_palette_hash:
+            self._cached_pygame_palette = self.palette.to_pygame_palette()
+            self._cached_palette_hash = h
+        return self._cached_pygame_palette
+
     def _render_palette_editor(self):
         """Render palette editor tab"""
-        self.palette_editor.render(self.screen, self.palette.to_pygame_palette())
+        self.palette_editor.render(self.screen, self._get_pygame_palette())
 
     def _render_tiles_editor(self):
         """Render tile editor tab"""
-        self.tile_editor.render(self.screen, self.palette.to_pygame_palette())
+        self.tile_editor.render(self.screen, self._get_pygame_palette())
 
     def _render_sprites_editor(self):
         """Render sprite editor tab"""
         self._update_sprite_filename()
-        self.sprite_editor.render(self.screen, self.palette.to_pygame_palette())
+        self.sprite_editor.render(self.screen, self._get_pygame_palette())
 
     def _render_tilemap_editor(self):
         """Render tilemap editor tab"""
-        self.tilemap_editor.render(self.screen, self.palette.to_pygame_palette())
+        self.tilemap_editor.render(self.screen, self._get_pygame_palette())
 
     def _render_font_editor(self):
         """Render font editor tab"""
-        self.font_editor.render(self.screen, self.palette.to_pygame_palette())
+        self.font_editor.render(self.screen, self._get_pygame_palette())
 
     def _handle_tab_click(self, mouse_x: int, mouse_y: int):
         """Handle tab bar clicks"""
@@ -895,6 +907,8 @@ class AssetEditor:
 
                 # Tilemap shortcuts (Ctrl+Z/Y/C/X/V, ESC)
                 if event.key == pygame.K_ESCAPE:
+                    if self.current_tab == 2 and self.tile_editor.handle_key(event):
+                        continue
                     if self.current_tab == 3 and self.tilemap_editor.cancel_selection():
                         continue
                     self.running = False
@@ -932,7 +946,10 @@ class AssetEditor:
                 elif event.key == pygame.K_DELETE:
                     if self.current_tab == 3:
                         self.tilemap_editor.handle_key(event.key)
-                elif event.key == pygame.K_m:
+                elif event.key == pygame.K_r:
+                    if self.current_tab == 2:
+                        self.tile_editor.handle_key(event)
+                elif event.key in (pygame.K_m, pygame.K_f, pygame.K_l):
                     if self.current_tab == 3:
                         self.tilemap_editor.handle_key(event.key)
                 elif event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT):
