@@ -25,6 +25,7 @@
 /* Item flags */
 #define ITEM_HIDDEN       0x01 /* Not visible/collectible (inside closed wardrobe/breakable) */
 #define ITEM_IN_BREAKABLE 0x02 /* Item hidden inside a breakable group */
+#define ITEM_ANIMATED     0x04 /* Tile cycles 4 frames (param2 = base tile) */
 
 /* Door states */
 #define DOOR_CLOSED   0
@@ -93,6 +94,19 @@ typedef struct {
     unsigned char attrs[MAX_PASSAGE_TILES];
 } PassageSave;
 
+/* Player animation frames */
+#define PFRAME_STAND_R   0
+#define PFRAME_WALK_R    1
+#define PFRAME_WALK_R_N  4
+#define PFRAME_STAND_L   5
+#define PFRAME_WALK_L    6
+#define PFRAME_WALK_L_N  4
+#define PFRAME_CROUCH_R  10
+#define PFRAME_CROUCH_L  11
+#define PFRAME_INTERACT  12
+#define PFRAME_CLIMB     13
+#define PFRAME_CLIMB_N   4
+
 /* Door animation */
 #define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */
 #define DOOR_ANIM_SPEED  4   /* Game ticks per animation step */
@@ -133,6 +147,9 @@ void update_entity_animation(Entity *e);
 
 /* Draw all active entities to buffer (map needed for tile-based items) */
 void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y);
+
+/* Update player animation based on state (facing, crouching, interacting) */
+void update_player_animation(Entity *p);
 
 /* Draw FG layer tiles over each active entity's screen rect */
 void draw_fg_over_entities(unsigned char *buf, Tilemap *map, int layer,

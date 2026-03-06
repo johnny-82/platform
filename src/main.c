@@ -189,7 +189,7 @@ void draw_status_bar(unsigned char *buf, int hp, int max_hp, int ammo,
 /* Sprite save-under buffer for fast sprite erase during scrolling.
    Saves the BG+FG composited area under the sprite before it's drawn,
    so next frame we restore with one memcpy instead of re-rendering tiles. */
-static unsigned char sprite_under[32 * 32];
+static unsigned char sprite_under[64 * 64];
 static int sprite_under_valid = 0;
 
 /* Save rectangle from buffer to sprite_under */
@@ -728,6 +728,14 @@ void demo_with_background(void) {
     int spr_h = 32;
     int bg_rebuild = 1;
     int clean_bg_valid = 0;
+
+    /* Dirty tile queue: tiles changed at runtime that need redraw */
+    #define MAX_DIRTY_TILES 16
+    struct { int tx, ty; } dirty_tiles[MAX_DIRTY_TILES];
+    int dirty_count = 0;
+    #define MARK_DIRTY(TX,TY) do { if (dirty_count < MAX_DIRTY_TILES) { \
+        dirty_tiles[dirty_count].tx = (TX); \
+        dirty_tiles[dirty_count].ty = (TY); dirty_count++; } } while(0)
     unsigned long fps_last_tick = 0;
     unsigned long frame_tick = 0;
     int fps_frame_count = 0;
@@ -1314,8 +1322,8 @@ void demo_with_background(void) {
             Entity *e = &entities[i];
             if (e->type != ENT_ITEM || !e->active) continue;
             if (e->subtype == ITEM_GENERIC) continue;  /* Generic only collected via wardrobe */
-            if (e->flags & ITEM_HIDDEN) continue;  /* Inside wardrobe */
-            if (e->param3 > 0 && !(e->flags & ITEM_IN_BREAKABLE)) continue;  /* Wardrobe items collected via ALT */
+            if (e->flags & ITEM_HIDDEN) continue;  /* Inside wardrobe/breakable, not yet revealed */
+            if (e->param3 > 0 && !(e->flags & ITEM_IN_BREAKABLE)) continue;  /* Wardrobe items: ALT only */
             /* AABB overlap test */
             if (player->x < e->x + e->w && player->x + player->w > e->x &&
                 player->y < e->y + e->h && player->y + player->h > e->y) {
@@ -1346,8 +1354,8 @@ void demo_with_background(void) {
                     tx < tilemap->header.width && ty < tilemap->header.height) {
                     if (tilemap->header.layer_count >= 2)
                         tilemap->layers[1].tile_ids[idx] = 0;
+                    MARK_DIRTY(tx, ty);
                 }
-                bg_rebuild = 1;
                 clean_bg_valid = 0;
             }
         }
@@ -1372,6 +1380,8 @@ void demo_with_background(void) {
                             player_keys[door_id]--;
                         e->state = DOOR_OPENING;
                         e->timer = DOOR_ANIM_FRAMES * DOOR_ANIM_SPEED;
+                        player->current_frame = PFRAME_INTERACT;
+                        player->timer = 8;
                     } else {
                         popup_message("Porta bloccata.", "Ti serve una chiave.", NULL);
                     }
@@ -1406,6 +1416,7 @@ void demo_with_background(void) {
                     }
                 }
             }
+
         }
 
         /* === Door animation update === */
@@ -1692,8 +1703,8 @@ void demo_with_background(void) {
                         tilemap->layers[1].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
                     else
                         tilemap->layers[0].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
+                    MARK_DIRTY(tx, ty);
                     switch_activate(e, is_on, tilemap);
-                    bg_rebuild = 1;
                     clean_bg_valid = 0;
                 }
             } else if (e->subtype == SWITCH_LEVER) {
@@ -1725,9 +1736,11 @@ void demo_with_background(void) {
                     tilemap->layers[1].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
                 else
                     tilemap->layers[0].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
+                MARK_DIRTY(tx, ty);
                 switch_activate(e, new_state, tilemap);
-                bg_rebuild = 1;
                 clean_bg_valid = 0;
+                player->current_frame = PFRAME_INTERACT;
+                player->timer = 8;
             }
         }
         /* Lever cooldown tick-down */
@@ -1747,7 +1760,10 @@ void demo_with_background(void) {
         /* Update animation for all entities */
         for (i = 0; i < MAX_ENTITIES; i++) {
             if (entities[i].type != ENT_NONE && entities[i].active) {
-                update_entity_animation(&entities[i]);
+                if (entities[i].type == ENT_PLAYER)
+                    update_player_animation(&entities[i]);
+                else
+                    update_entity_animation(&entities[i]);
             }
         }
 
@@ -1928,8 +1944,18 @@ void demo_with_background(void) {
                         int nsx = entities[i].x - camera_x;
                         int nsy = entities[i].y - camera_y;
                         int row, cx1, cx2;
-                        /* Skip if entity didn't move (no ghost) */
-                        if (nsx == gx && nsy == gy) continue;
+                        /* Skip if entity didn't move (no ghost),
+                           unless it was removed or is an animated item */
+                        if (nsx == gx && nsy == gy) {
+                            if (entities[i].type == ENT_NONE) {
+                                /* Entity removed: must erase ghost */
+                            } else if (anim_ticked && entities[i].type == ENT_ITEM &&
+                                       (entities[i].flags & ITEM_ANIMATED)) {
+                                /* Animated item: must redraw */
+                            } else {
+                                continue;
+                            }
+                        }
                         for (row = gy; row < gy + gh; row++) {
                             if (row < 0 || row >= VIEWPORT_H) continue;
                             cx1 = (gx < 0) ? 0 : gx;
@@ -1939,6 +1965,27 @@ void demo_with_background(void) {
                         }
                         draw_tilemap_strip(buffer, tilemap, 0,
                                            camera_x, camera_y, gx, gy, gw, gh);
+                        /* Redraw FG strip if entity was removed (collected item etc.) */
+                        if (entities[i].type == ENT_NONE && tilemap->header.layer_count >= 2) {
+                            draw_tilemap_strip(buffer, tilemap, 1,
+                                               camera_x, camera_y, gx, gy, gw, gh);
+                        }
+                    }
+                }
+
+                /* Redraw dirty tiles (switch toggled, item collected, etc.) */
+                if (dirty_count > 0 && tilemap != NULL) {
+                    int ts = tilemap->tile_size;
+                    for (i = 0; i < dirty_count; i++) {
+                        int sx = dirty_tiles[i].tx * ts - camera_x;
+                        int sy = dirty_tiles[i].ty * ts - camera_y;
+                        if (sx + ts > 0 && sx < 320 && sy + ts > 0 && sy < VIEWPORT_H) {
+                            draw_tilemap_strip(buffer, tilemap, 0,
+                                               camera_x, camera_y, sx, sy, ts, ts);
+                            if (tilemap->header.layer_count >= 2)
+                                draw_tilemap_strip(buffer, tilemap, 1,
+                                                   camera_x, camera_y, sx, sy, ts, ts);
+                        }
                     }
                 }
 
@@ -2039,7 +2086,28 @@ void demo_with_background(void) {
                     }
                 }
 
-                /* 2c. Animated tile refresh: update buffer from clean_bg
+                /* 2c. Redraw dirty tiles in both clean_bg and buffer */
+                if (dirty_count > 0 && tilemap != NULL) {
+                    int ts = tilemap->tile_size;
+                    for (i = 0; i < dirty_count; i++) {
+                        int sx = dirty_tiles[i].tx * ts - camera_x;
+                        int sy = dirty_tiles[i].ty * ts - camera_y;
+                        if (sx + ts > 0 && sx < 320 && sy + ts > 0 && sy < VIEWPORT_H) {
+                            draw_tilemap_strip(clean_bg, tilemap, 0,
+                                               camera_x, camera_y, sx, sy, ts, ts);
+                            if (tilemap->header.layer_count >= 2)
+                                draw_tilemap_strip(clean_bg, tilemap, 1,
+                                                   camera_x, camera_y, sx, sy, ts, ts);
+                            draw_tilemap_strip(buffer, tilemap, 0,
+                                               camera_x, camera_y, sx, sy, ts, ts);
+                            if (tilemap->header.layer_count >= 2)
+                                draw_tilemap_strip(buffer, tilemap, 1,
+                                                   camera_x, camera_y, sx, sy, ts, ts);
+                        }
+                    }
+                }
+
+                /* 2d. Animated tile refresh: update buffer from clean_bg
                    (which was already patched above on anim_ticked) */
                 if (anim_ticked && tilemap != NULL) {
                     draw_animated_tiles_only(buffer, tilemap, 0,
@@ -2124,6 +2192,9 @@ void demo_with_background(void) {
                 }
             }
         }
+
+        /* Clear dirty tile queue */
+        dirty_count = 0;
 
         /* Save sprite screen position for next frame */
         old_screen_x = screen_x;

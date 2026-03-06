@@ -2,7 +2,7 @@
 #define SPRITE_H
 
 /* Maximum frames per sprite sheet */
-#define SPR_MAX_FRAMES 16
+#define SPR_MAX_FRAMES 32
 
 /* Transparent color index (magenta in VGA palette) */
 #define SPR_TRANSPARENT 255

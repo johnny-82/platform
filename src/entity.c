@@ -1,5 +1,6 @@
 #include <string.h>
 #include "entity.h"
+#include "keyboard.h"
 #include "video.h"
 
 /* Global entity array */
@@ -80,6 +81,69 @@ void update_entity_animation(Entity *e) {
     }
 }
 
+/* Update player animation based on state */
+void update_player_animation(Entity *p) {
+    if (p == NULL || p->type == ENT_NONE || !p->active) return;
+
+    /* Interact animation: hold frame until timer expires */
+    if (p->timer > 0) {
+        p->timer--;
+        return;
+    }
+
+    /* Climbing ladder */
+    if (p->on_ladder) {
+        if (p->vy != 0) {
+            p->anim_counter++;
+            if (p->anim_counter >= p->anim_delay) {
+                p->anim_counter = 0;
+                if (p->current_frame < PFRAME_CLIMB || p->current_frame >= PFRAME_CLIMB + PFRAME_CLIMB_N)
+                    p->current_frame = PFRAME_CLIMB;
+                else
+                    p->current_frame = PFRAME_CLIMB + ((p->current_frame - PFRAME_CLIMB + 1) % PFRAME_CLIMB_N);
+            }
+        } else {
+            /* On ladder but not moving: hold current climb frame */
+            if (p->current_frame < PFRAME_CLIMB || p->current_frame >= PFRAME_CLIMB + PFRAME_CLIMB_N)
+                p->current_frame = PFRAME_CLIMB;
+        }
+        return;
+    }
+
+    /* Crouching: KEY_DOWN + on_ground + not moving horizontally */
+    if (is_key_pressed(KEY_DOWN) && p->on_ground && p->vx == 0) {
+        p->current_frame = p->facing ? PFRAME_CROUCH_L : PFRAME_CROUCH_R;
+        p->anim_counter = 0;
+        return;
+    }
+
+    /* Walking */
+    if (p->vx != 0) {
+        int base, count;
+        if (p->facing) {
+            base = PFRAME_WALK_L;
+            count = PFRAME_WALK_L_N;
+        } else {
+            base = PFRAME_WALK_R;
+            count = PFRAME_WALK_R_N;
+        }
+        p->anim_counter++;
+        if (p->anim_counter >= p->anim_delay) {
+            p->anim_counter = 0;
+            /* Cycle within walk range */
+            if (p->current_frame < base || p->current_frame >= base + count)
+                p->current_frame = base;
+            else
+                p->current_frame = base + ((p->current_frame - base + 1) % count);
+        }
+        return;
+    }
+
+    /* Idle */
+    p->current_frame = p->facing ? PFRAME_STAND_L : PFRAME_STAND_R;
+    p->anim_counter = 0;
+}
+
 /* Draw all active entities to buffer */
 void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
     int i;
@@ -106,7 +170,11 @@ void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
 
         /* Tile-based item: draw tile from tileset instead of sprite */
         if (e->type == ENT_ITEM && e->sprite == NULL && e->param2 > 0 && map != NULL) {
-            draw_tilemap_tile_transparent(buf, map, e->param2, screen_x, screen_y);
+            int tid = e->param2;
+            if (e->flags & ITEM_ANIMATED) {
+                tid = e->param2 + map->anim_frame;
+            }
+            draw_tilemap_tile_transparent(buf, map, tid, screen_x, screen_y);
             continue;
         }
 
