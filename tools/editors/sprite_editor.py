@@ -17,35 +17,37 @@ class SpriteEditor:
     # Sprite constants
     SPRITE_SIZE = 32
 
-    # Layout constants
+    # Layout constants  (1920x1080 window, tabs at y~160)
     SPRITE_LIST_X = 30
     SPRITE_LIST_Y = 160
-    SPRITE_LIST_W = 200
-    SPRITE_LIST_ROW_H = 30
-    SPRITE_LIST_VISIBLE = 20
+    SPRITE_LIST_W = 180
+    SPRITE_LIST_ROW_H = 28
+    SPRITE_LIST_VISIBLE = 16
 
-    CANVAS_X = 260
+    # Frame strip (vertical, left of canvas)
+    FRAME_STRIP_X = 218
+    FRAME_STRIP_Y = 180       # below "Frames" label
+    FRAME_SIZE = 64            # 2x pixel-perfect for 32x32
+    FRAME_SPACING = 6
+    FRAME_MAX_VISIBLE = 8
+
+    # Canvas (3x = 768px target)
+    CANVAS_X = 296
     CANVAS_Y = 160
-    CANVAS_ZOOM = 12
+    CANVAS_TARGET = 768
 
-    TOOLBAR_X = CANVAS_X + SPRITE_SIZE * CANVAS_ZOOM + 30  # 674
-    TOOLBAR_Y = CANVAS_Y
-
-    MINI_PAL_SWATCH = 22
+    # Mini palette (right of canvas)
+    MINI_PAL_SWATCH = 16
     MINI_PAL_SPACING = 1
     MINI_PAL_COLS = 16
     MINI_PAL_ROWS = 16
-    MINI_PAL_X = TOOLBAR_X + 160
-    MINI_PAL_Y = CANVAS_Y
+    MINI_PAL_X = 1080
+    MINI_PAL_Y = 160
 
-    FRAME_STRIP_X = CANVAS_X
-    FRAME_STRIP_Y = CANVAS_Y + SPRITE_SIZE * CANVAS_ZOOM + 50  # ~594
-    FRAME_SIZE = 64
-    FRAME_SPACING = 10
-    FRAME_MAX_VISIBLE = 14
-
-    ANIM_X = MINI_PAL_X
-    ANIM_Y = FRAME_STRIP_Y
+    # Animation preview (right of palette, doubled size)
+    ANIM_X = 1372
+    ANIM_Y = 160
+    ANIM_PREVIEW_TARGET = 256  # doubled from 128
 
     # Colors
     COLOR_BG = (40, 40, 40)
@@ -53,12 +55,25 @@ class SpriteEditor:
     COLOR_TEXT = (200, 200, 200)
     COLOR_PANEL_BG = (30, 30, 35)
 
-    # Drawing tools
+    # Drawing tools (same as tile editor minus Text)
     TOOL_PENCIL = 0
     TOOL_FILL = 1
     TOOL_EYEDROPPER = 2
     TOOL_ERASER = 3
-    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser']
+    TOOL_LINE = 4
+    TOOL_RECT = 5
+    TOOL_BOX = 6
+    TOOL_LIGHTEN = 7
+    TOOL_DARKEN = 8
+    TOOL_GRAD_LIN = 9
+    TOOL_GRAD_RAD = 10
+    TOOL_DITHER = 11
+
+    TOOLS = ['Pencil', 'Fill', 'Eyedrop', 'Eraser', 'Line', 'Rect', 'Box',
+             'Light', 'Dark', 'GradL', 'GradR', 'Dither']
+
+    # Transparent color index for sprites
+    TRANSPARENT = 0xFF
 
     def __init__(self, palette: VGAPalette, width: int = 1280, height: int = 720):
         self.palette = palette
@@ -72,34 +87,113 @@ class SpriteEditor:
         self.sprite_scroll = 0
 
         # Canvas
-        self.canvas = DrawingCanvas(self.SPRITE_SIZE, self.SPRITE_SIZE, zoom=self.CANVAS_ZOOM)
+        self.canvas = DrawingCanvas(self.SPRITE_SIZE, self.SPRITE_SIZE, zoom=24)
 
         # Drawing state
         self.current_tool = self.TOOL_PENCIL
         self.current_color = 1
+        self.alt_color = 0
+        self.tool_size = 1
+        self._prev_tool = self.TOOL_PENCIL
+        self._drag_mode = 'none'
+
+        # Shape/gradient drag state
+        self._shape_start = None
+        self._shape_snapshot = None
+
+        # Symmetry modes
+        self.sym_h = False
+        self.sym_v = False
+
+        # Shade LUTs
+        self._shade_lut_light = None
+        self._shade_lut_dark = None
+        self._shade_palette_id = None
+        self._grad_palette = None
 
         # Animation
         self.animation_playing = False
         self.animation_frame = 0.0
         self.animation_timer = 0.0
+        self.anim_first = 0   # first frame of animation range
+        self.anim_last = -1   # last frame (-1 = use all)
 
         # Frame strip scroll
         self.frame_scroll = 0
 
-        # Sprite list rename state
+        # Sprite list rename
         self.renaming_sprite = -1
         self.rename_text = ""
         self.rename_cursor = 0
+
+        # Undo/redo
+        self._undo_stack = []
+        self._redo_stack = []
+        self.UNDO_MAX = 10
 
         # Font
         self.font_small = pygame.font.Font(None, 22)
         self.font_label = pygame.font.Font(None, 18)
         self.font_btn = pygame.font.Font(None, 24)
 
-        # Dirty flag
+        # Button rects (set in render)
+        self.tool_btn_rects = []
+        self.btn_size_minus = None
+        self.btn_size_plus = None
+        self.btn_shift_left = None
+        self.btn_shift_right = None
+        self.btn_shift_up = None
+        self.btn_shift_down = None
+        self.btn_sym_h = None
+        self.btn_sym_v = None
+        self._frame_btn_rects = []
+        self._frame_rects = []
+
         self.dirty = False
 
-    # ── Sprite data access ──────────────────────────────────────
+    # -- Undo/Redo ---------------------------------------------------------
+
+    def push_undo(self):
+        frame = self._current_frame_data()
+        if frame is not None:
+            self._undo_stack.append((self.current_sprite, self.current_frame, frame.copy()))
+            if len(self._undo_stack) > self.UNDO_MAX:
+                self._undo_stack.pop(0)
+            self._redo_stack.clear()
+
+    def undo(self) -> bool:
+        if not self._undo_stack:
+            return False
+        si, fi, data = self._undo_stack.pop()
+        current = self._current_frame_data()
+        if current is not None:
+            self._redo_stack.append((self.current_sprite, self.current_frame, current.copy()))
+        if 0 <= si < len(self.sprites):
+            frames = self.sprites[si]['frames']
+            if 0 <= fi < len(frames):
+                frames[fi] = data
+                if si == self.current_sprite and fi == self.current_frame:
+                    self._sync_canvas_to_frame()
+        self.dirty = True
+        return True
+
+    def redo(self) -> bool:
+        if not self._redo_stack:
+            return False
+        si, fi, data = self._redo_stack.pop()
+        current = self._current_frame_data()
+        if current is not None:
+            self._undo_stack.append((self.current_sprite, self.current_frame, current.copy()))
+        if 0 <= si < len(self.sprites):
+            frames = self.sprites[si]['frames']
+            if 0 <= fi < len(frames):
+                frames[fi] = data
+                if si == self.current_sprite and fi == self.current_frame:
+                    self._sync_canvas_to_frame()
+        self.dirty = True
+        return True
+
+    # -- Sprite data access ------------------------------------------------
 
     def _current_sprite_data(self) -> Optional[Dict]:
         if 0 <= self.current_sprite < len(self.sprites):
@@ -117,20 +211,15 @@ class SpriteEditor:
         return None
 
     def _get_sprite_size(self) -> Tuple[int, int]:
-        """Get current sprite's pixel dimensions (w, h)"""
         s = self._current_sprite_data()
         if s:
-            cols = s.get('cols', 1)
-            rows = s.get('rows', 1)
-            return (cols * self.SPRITE_SIZE, rows * self.SPRITE_SIZE)
+            return (s.get('cols', 1) * self.SPRITE_SIZE, s.get('rows', 1) * self.SPRITE_SIZE)
         return (self.SPRITE_SIZE, self.SPRITE_SIZE)
 
     def _calc_zoom(self, pw: int, ph: int) -> int:
-        """Calculate zoom to fit canvas in ~256px"""
-        return max(1, 256 // max(pw, ph))
+        return max(1, self.CANVAS_TARGET // max(pw, ph))
 
     def _sync_canvas_to_frame(self):
-        """Load current frame into canvas"""
         pw, ph = self._get_sprite_size()
         zoom = self._calc_zoom(pw, ph)
         self.canvas = DrawingCanvas(pw, ph, zoom=zoom)
@@ -138,16 +227,14 @@ class SpriteEditor:
         if frame is not None:
             self.canvas.load_data(frame)
         else:
-            self.canvas.clear(0xFF)
+            self.canvas.clear(self.TRANSPARENT)
 
     def _sync_frame_from_canvas(self):
-        """Save canvas back to current frame"""
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
             frames[self.current_frame] = self.canvas.copy_data()
 
     def _resize_sprite_frames(self, new_cols: int, new_rows: int):
-        """Resize all frames of current sprite to new block dimensions"""
         s = self._current_sprite_data()
         if not s:
             return
@@ -156,7 +243,7 @@ class SpriteEditor:
         new_h = new_rows * self.SPRITE_SIZE
         new_frames = []
         for old_frame in s['frames']:
-            new_frame = np.full((new_h, new_w), 0xFF, dtype=np.uint8)
+            new_frame = np.full((new_h, new_w), self.TRANSPARENT, dtype=np.uint8)
             copy_h = min(old_frame.shape[0], new_h)
             copy_w = min(old_frame.shape[1], new_w)
             new_frame[:copy_h, :copy_w] = old_frame[:copy_h, :copy_w]
@@ -167,88 +254,90 @@ class SpriteEditor:
         self._sync_canvas_to_frame()
         self.dirty = True
 
-    # ── Sprite operations ───────────────────────────────────────
+    # -- Anim range helpers ------------------------------------------------
+
+    def _get_anim_range(self):
+        """Return (first, last) clamped to valid frame range"""
+        frames = self._current_frames()
+        n = len(frames)
+        if n == 0:
+            return (0, 0)
+        first = max(0, min(self.anim_first, n - 1))
+        last = self.anim_last if self.anim_last >= 0 else n - 1
+        last = max(first, min(last, n - 1))
+        return (first, last)
+
+    def _reset_anim_range(self):
+        self.anim_first = 0
+        self.anim_last = -1
+
+    # -- Sprite operations -------------------------------------------------
 
     def add_sprite(self, name: str = "sprite"):
-        """Add a new sprite with one empty frame"""
-        # Ensure unique name
         existing = {s['name'] for s in self.sprites}
         base_name = name
         counter = 1
         while name in existing:
             name = f"{base_name}_{counter}"
             counter += 1
-
-        empty_frame = np.full((self.SPRITE_SIZE, self.SPRITE_SIZE), 0xFF, dtype=np.uint8)
+        empty_frame = np.full((self.SPRITE_SIZE, self.SPRITE_SIZE), self.TRANSPARENT, dtype=np.uint8)
         self.sprites.append({
-            'name': name,
-            'frames': [empty_frame],
-            'fps': 10,
-            'flags': 0,
-            'cols': 1,
-            'rows': 1,
+            'name': name, 'frames': [empty_frame],
+            'fps': 10, 'flags': 0, 'cols': 1, 'rows': 1,
         })
         self.current_sprite = len(self.sprites) - 1
         self.current_frame = 0
+        self._reset_anim_range()
         self._sync_canvas_to_frame()
         self.dirty = True
-        print(f"✓ New sprite: {name}")
 
     def delete_sprite(self):
-        """Delete current sprite"""
         if len(self.sprites) <= 1:
             return
-        name = self.sprites[self.current_sprite]['name']
         self.sprites.pop(self.current_sprite)
         if self.current_sprite >= len(self.sprites):
             self.current_sprite = len(self.sprites) - 1
         self.current_frame = 0
+        self._reset_anim_range()
         self._sync_canvas_to_frame()
         self.dirty = True
-        print(f"✓ Deleted sprite: {name}")
 
     def duplicate_sprite(self):
-        """Duplicate current sprite with all frames"""
         s = self._current_sprite_data()
         if not s:
             return
-        new_frames = [f.copy() for f in s['frames']]
         self.sprites.append({
             'name': s['name'] + '_copy',
-            'frames': new_frames,
-            'fps': s['fps'],
-            'flags': s['flags'],
-            'cols': s.get('cols', 1),
-            'rows': s.get('rows', 1),
+            'frames': [f.copy() for f in s['frames']],
+            'fps': s['fps'], 'flags': s['flags'],
+            'cols': s.get('cols', 1), 'rows': s.get('rows', 1),
         })
         self.current_sprite = len(self.sprites) - 1
         self.current_frame = 0
+        self._reset_anim_range()
         self._sync_canvas_to_frame()
         self.dirty = True
-        print(f"✓ Duplicated sprite: {s['name']}")
 
     def select_sprite(self, idx: int):
-        """Select a sprite by index"""
         if not (0 <= idx < len(self.sprites)):
             return
         self._sync_frame_from_canvas()
         self.current_sprite = idx
         self.current_frame = 0
         self.frame_scroll = 0
+        self._reset_anim_range()
         self._sync_canvas_to_frame()
         self.animation_frame = 0.0
 
     def rename_sprite(self, new_name: str):
-        """Rename current sprite"""
         s = self._current_sprite_data()
         if s and new_name.strip():
             s['name'] = new_name.strip()
             self.dirty = True
 
-    # ── Frame operations ────────────────────────────────────────
+    # -- Frame operations --------------------------------------------------
 
     def select_frame(self, idx: int):
-        """Select a frame for editing"""
         frames = self._current_frames()
         if not (0 <= idx < len(frames)):
             return
@@ -257,12 +346,11 @@ class SpriteEditor:
         self._sync_canvas_to_frame()
 
     def add_frame(self):
-        """Add empty frame after current"""
         frames = self._current_frames()
         if not frames:
             return
         pw, ph = self._get_sprite_size()
-        empty = np.full((ph, pw), 0xFF, dtype=np.uint8)
+        empty = np.full((ph, pw), self.TRANSPARENT, dtype=np.uint8)
         self._sync_frame_from_canvas()
         frames.insert(self.current_frame + 1, empty)
         self.current_frame += 1
@@ -270,7 +358,6 @@ class SpriteEditor:
         self.dirty = True
 
     def delete_frame(self):
-        """Delete current frame (min 1 frame)"""
         frames = self._current_frames()
         if len(frames) <= 1:
             return
@@ -282,7 +369,6 @@ class SpriteEditor:
         self.dirty = True
 
     def clone_frame(self):
-        """Clone current frame and insert after"""
         frames = self._current_frames()
         if not frames:
             return
@@ -294,25 +380,33 @@ class SpriteEditor:
         self.dirty = True
 
     def mirror_h(self):
-        """Flip current frame horizontally"""
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
+            self.push_undo()
             self._sync_frame_from_canvas()
             frames[self.current_frame] = np.fliplr(frames[self.current_frame])
             self._sync_canvas_to_frame()
             self.dirty = True
 
     def mirror_v(self):
-        """Flip current frame vertically"""
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
+            self.push_undo()
             self._sync_frame_from_canvas()
             frames[self.current_frame] = np.flipud(frames[self.current_frame])
             self._sync_canvas_to_frame()
             self.dirty = True
 
+    def rotate_cw(self):
+        frames = self._current_frames()
+        if 0 <= self.current_frame < len(frames):
+            self.push_undo()
+            self._sync_frame_from_canvas()
+            frames[self.current_frame] = np.rot90(frames[self.current_frame], k=-1)
+            self._sync_canvas_to_frame()
+            self.dirty = True
+
     def move_frame(self, delta: int):
-        """Move current frame left (-1) or right (+1)"""
         frames = self._current_frames()
         new_idx = self.current_frame + delta
         if not (0 <= new_idx < len(frames)):
@@ -324,25 +418,234 @@ class SpriteEditor:
         self.dirty = True
 
     def clear_frame(self):
-        """Clear current frame to transparent"""
-        self.canvas.clear(0xFF)
+        self.push_undo()
+        self.canvas.clear(self.TRANSPARENT)
         self._sync_frame_from_canvas()
         self.dirty = True
 
     def shift_frame(self, dx: int, dy: int) -> None:
-        """Shift current frame pixels by (dx, dy) with wrap-around"""
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
+            self.push_undo()
             self._sync_frame_from_canvas()
             frames[self.current_frame] = np.roll(frames[self.current_frame], dy, axis=0)
             frames[self.current_frame] = np.roll(frames[self.current_frame], dx, axis=1)
             self._sync_canvas_to_frame()
             self.dirty = True
 
-    # ── Load / Save ─────────────────────────────────────────────
+    def outline_frame(self) -> None:
+        self.push_undo()
+        cw = self.canvas.width
+        ch = self.canvas.height
+        data = self.canvas.pixel_data
+        outline_pixels = []
+        for y in range(ch):
+            for x in range(cw):
+                if data[y, x] == self.TRANSPARENT:
+                    for nx, ny in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                        if 0 <= nx < cw and 0 <= ny < ch and data[ny, nx] != self.TRANSPARENT:
+                            outline_pixels.append((x, y))
+                            break
+        for x, y in outline_pixels:
+            self.canvas.set_pixel(x, y, self.current_color)
+        self._sync_frame_from_canvas()
+        self.dirty = True
+
+    # -- Drawing helpers ---------------------------------------------------
+
+    def _stamp_brush(self, px, py, color):
+        cw = self.canvas.width
+        ch = self.canvas.height
+        positions = [(px, py)]
+        if self.sym_v:
+            positions = positions + [(cw - 1 - x, y) for x, y in positions]
+        if self.sym_h:
+            positions = positions + [(x, ch - 1 - y) for x, y in positions]
+        for bx, by in positions:
+            if self.tool_size <= 1:
+                self.canvas.set_pixel(bx, by, color)
+            else:
+                r = self.tool_size // 2
+                self.canvas.fill_rect(bx - r, by - r, self.tool_size, self.tool_size, color)
+
+    def _draw_thick_line(self, x1, y1, x2, y2, color, thickness):
+        dx = abs(x2 - x1)
+        dy = abs(y2 - y1)
+        sx = 1 if x1 < x2 else -1
+        sy = 1 if y1 < y2 else -1
+        err = dx - dy
+        x, y = x1, y1
+        r = thickness // 2
+        while True:
+            if thickness <= 1:
+                self.canvas.set_pixel(x, y, color)
+            else:
+                self.canvas.fill_rect(x - r, y - r, thickness, thickness, color)
+            if x == x2 and y == y2:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+
+    def _draw_shape(self, x1, y1, x2, y2):
+        cw = self.canvas.width
+        ch = self.canvas.height
+        pairs = [(x1, y1, x2, y2)]
+        if self.sym_v:
+            pairs = pairs + [(cw - 1 - ax, ay, cw - 1 - bx, by) for ax, ay, bx, by in pairs]
+        if self.sym_h:
+            pairs = pairs + [(ax, ch - 1 - ay, bx, ch - 1 - by) for ax, ay, bx, by in pairs]
+        color = self.current_color
+        t = self.tool_size
+        for ax, ay, bx, by in pairs:
+            if self.current_tool == self.TOOL_LINE:
+                self._draw_thick_line(ax, ay, bx, by, color, t)
+            elif self.current_tool == self.TOOL_RECT:
+                sx, sy = min(ax, bx), min(ay, by)
+                ex, ey = max(ax, bx), max(ay, by)
+                self._draw_thick_line(sx, sy, ex, sy, color, t)
+                self._draw_thick_line(sx, ey, ex, ey, color, t)
+                self._draw_thick_line(sx, sy, sx, ey, color, t)
+                self._draw_thick_line(ex, sy, ex, ey, color, t)
+            elif self.current_tool == self.TOOL_BOX:
+                sx, sy = min(ax, bx), min(ay, by)
+                w = abs(bx - ax) + 1
+                h = abs(by - ay) + 1
+                self.canvas.fill_rect(sx, sy, w, h, color)
+
+    def _blend_palette_color(self, idx_a, idx_b, t, palette_colors):
+        ra, ga, ba = palette_colors[idx_a]
+        rb, gb, bb = palette_colors[idx_b]
+        tr = ra + (rb - ra) * t
+        tg = ga + (gb - ga) * t
+        tb = ba + (bb - ba) * t
+        best = idx_a
+        best_d = 1e9
+        for i in range(min(len(palette_colors), 256)):
+            ri, gi, bi = palette_colors[i]
+            d = (ri - tr) ** 2 + (gi - tg) ** 2 + (bi - tb) ** 2
+            if d < best_d:
+                best_d = d
+                best = i
+        return best
+
+    def _draw_gradient_preview(self, x1, y1, x2, y2):
+        palette_colors = self._grad_palette
+        if palette_colors is None:
+            return
+        cw = self.canvas.width
+        ch = self.canvas.height
+        if self.current_tool == self.TOOL_GRAD_LIN:
+            dx = x2 - x1
+            dy = y2 - y1
+            length_sq = dx * dx + dy * dy
+            if length_sq == 0:
+                length_sq = 1
+            for py in range(ch):
+                for px in range(cw):
+                    t = ((px - x1) * dx + (py - y1) * dy) / length_sq
+                    t = max(0.0, min(1.0, t))
+                    color = self._blend_palette_color(self.current_color, self.alt_color, t, palette_colors)
+                    self.canvas.set_pixel(px, py, color)
+        elif self.current_tool == self.TOOL_GRAD_RAD:
+            radius = max(1, int(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5))
+            for py in range(ch):
+                for px in range(cw):
+                    dist = ((px - x1) ** 2 + (py - y1) ** 2) ** 0.5
+                    t = min(1.0, dist / radius)
+                    color = self._blend_palette_color(self.current_color, self.alt_color, t, palette_colors)
+                    self.canvas.set_pixel(px, py, color)
+
+    def _build_shade_luts(self, palette_colors):
+        import colorsys
+        n = min(len(palette_colors), 256)
+        hsv = []
+        for i in range(n):
+            r, g, b = palette_colors[i]
+            h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            hsv.append((h, s, v, r, g, b))
+        while len(hsv) < 256:
+            hsv.append((0.0, 0.0, 0.0, 0, 0, 0))
+        step = 0.15
+        light = list(range(256))
+        dark = list(range(256))
+        for i in range(n):
+            h_i, s_i, v_i, r_i, g_i, b_i = hsv[i]
+            v_light = min(1.0, v_i + step)
+            v_dark = max(0.0, v_i - step)
+            tr_l, tg_l, tb_l = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i * max(0, 1.0 - step * 0.5), v_light)]
+            tr_d, tg_d, tb_d = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i, v_dark)]
+            best_l_dist = 1e9
+            best_d_dist = 1e9
+            best_l = i
+            best_d = i
+            for j in range(n):
+                h_j, s_j, v_j, r_j, g_j, b_j = hsv[j]
+                if v_j > v_i + 0.01:
+                    d = (r_j - tr_l) ** 2 + (g_j - tg_l) ** 2 + (b_j - tb_l) ** 2
+                    if d < best_l_dist:
+                        best_l_dist = d
+                        best_l = j
+                if v_j < v_i - 0.01:
+                    d = (r_j - tr_d) ** 2 + (g_j - tg_d) ** 2 + (b_j - tb_d) ** 2
+                    if d < best_d_dist:
+                        best_d_dist = d
+                        best_d = j
+            light[i] = best_l
+            dark[i] = best_d
+        self._shade_lut_light = light
+        self._shade_lut_dark = dark
+        self._shade_palette_id = id(palette_colors)
+
+    def _ensure_shade_luts(self, palette_colors):
+        if self._shade_palette_id != id(palette_colors):
+            self._build_shade_luts(palette_colors)
+
+    def _shade_brush(self, px, py, lut):
+        cw = self.canvas.width
+        ch = self.canvas.height
+        positions = [(px, py)]
+        if self.sym_v:
+            positions = positions + [(cw - 1 - x, y) for x, y in positions]
+        if self.sym_h:
+            positions = positions + [(x, ch - 1 - y) for x, y in positions]
+        for bx, by in positions:
+            if self.tool_size <= 1:
+                c = self.canvas.get_pixel(bx, by)
+                if c >= 0:
+                    self.canvas.set_pixel(bx, by, lut[c])
+            else:
+                r = self.tool_size // 2
+                for dy in range(-r, -r + self.tool_size):
+                    for dx in range(-r, -r + self.tool_size):
+                        c = self.canvas.get_pixel(bx + dx, by + dy)
+                        if c >= 0:
+                            self.canvas.set_pixel(bx + dx, by + dy, lut[c])
+
+    def _dither_brush(self, px, py, color_a, color_b):
+        cw = self.canvas.width
+        ch = self.canvas.height
+        positions = [(px, py)]
+        if self.sym_v:
+            positions = positions + [(cw - 1 - x, y) for x, y in positions]
+        if self.sym_h:
+            positions = positions + [(x, ch - 1 - y) for x, y in positions]
+        for bx, by in positions:
+            r = self.tool_size // 2
+            for dy in range(-r, -r + self.tool_size):
+                for dx in range(-r, -r + self.tool_size):
+                    ax, ay = bx + dx, by + dy
+                    if 0 <= ax < cw and 0 <= ay < ch:
+                        c = color_a if (ax + ay) % 2 == 0 else color_b
+                        self.canvas.set_pixel(ax, ay, c)
+
+    # -- Load / Save -------------------------------------------------------
 
     def load_sprites(self, assets_path: Path):
-        """Load all .spr files from assets directory"""
         self.sprites.clear()
         spr_files = sorted(assets_path.glob('*.spr'))
         for spr_file in spr_files:
@@ -358,20 +661,17 @@ class SpriteEditor:
                     'cols': max(1, w // self.SPRITE_SIZE),
                     'rows': max(1, h // self.SPRITE_SIZE),
                 })
-
         if self.sprites:
             self.current_sprite = 0
             self.current_frame = 0
+            self._reset_anim_range()
             self._sync_canvas_to_frame()
-            print(f"✓ Loaded {len(self.sprites)} sprite(s)")
 
     def migrate_old_frames(self, assets_path: Path):
-        """Migrate old spr1-4.raw to player.spr if no .spr files exist"""
         from core import RawSpriteFormat
         spr_files = list(assets_path.glob('*.spr'))
         if spr_files:
-            return False  # Already have .spr files
-
+            return False
         frames = []
         for i in range(4):
             raw_file = assets_path / f'spr{i+1}.raw'
@@ -379,30 +679,21 @@ class SpriteEditor:
                 data = RawSpriteFormat.load(str(raw_file))
                 if data is not None:
                     frames.append(data)
-
         if not frames:
             return False
-
         self.sprites.append({
-            'name': 'player',
-            'frames': frames,
-            'fps': 10,
-            'flags': 0,
-            'cols': 1,
-            'rows': 1,
+            'name': 'player', 'frames': frames,
+            'fps': 10, 'flags': 0, 'cols': 1, 'rows': 1,
         })
         self.current_sprite = 0
         self.current_frame = 0
+        self._reset_anim_range()
         self._sync_canvas_to_frame()
-
-        # Save as .spr
         out_path = str(assets_path / 'player.spr')
         SpriteFormat.save(out_path, frames, fps=10)
-        print(f"✓ Migrated spr1-4.raw → player.spr ({len(frames)} frames)")
         return True
 
     def save_all(self, assets_path: Path) -> bool:
-        """Save all sprites to .spr files"""
         self._sync_frame_from_canvas()
         ok = True
         for sprite in self.sprites:
@@ -414,7 +705,6 @@ class SpriteEditor:
         return ok
 
     def save_current(self, assets_path: Path) -> bool:
-        """Save only the current sprite"""
         self._sync_frame_from_canvas()
         s = self._current_sprite_data()
         if not s:
@@ -425,66 +715,60 @@ class SpriteEditor:
             self.dirty = False
         return result
 
-    # ── Animation ───────────────────────────────────────────────
+    # -- Animation ---------------------------------------------------------
 
     def update_animation(self, dt: float):
-        if self.animation_playing:
-            s = self._current_sprite_data()
-            if not s or len(s['frames']) < 2:
-                return
-            fps = max(1, s['fps'])
-            self.animation_timer += dt
-            frame_dur = 1.0 / fps
-            if self.animation_timer >= frame_dur:
-                self.animation_timer -= frame_dur
-                self.animation_frame += 1.0
+        if not self.animation_playing:
+            return
+        s = self._current_sprite_data()
+        if not s or len(s['frames']) < 2:
+            return
+        first, last = self._get_anim_range()
+        count = last - first + 1
+        if count < 2:
+            return
+        fps = max(1, s['fps'])
+        self.animation_timer += dt
+        frame_dur = 1.0 / fps
+        if self.animation_timer >= frame_dur:
+            self.animation_timer -= frame_dur
+            self.animation_frame += 1.0
 
-    # ── Rendering ───────────────────────────────────────────────
+    # -- Rendering ---------------------------------------------------------
 
     def render(self, surface: pygame.Surface, palette_colors: list) -> None:
+        self._ensure_shade_luts(palette_colors)
+        self._grad_palette = palette_colors
         self._render_sprite_list(surface)
-        self._render_canvas(surface, palette_colors)
-        self._render_toolbar(surface)
-        self._render_mini_palette(surface, palette_colors)
         self._render_frame_strip(surface, palette_colors)
+        self._render_canvas(surface, palette_colors)
+        self._render_mini_palette(surface, palette_colors)
+        self._render_tools_panel(surface)
         self._render_animation_preview(surface, palette_colors)
 
     def _render_sprite_list(self, surface: pygame.Surface):
-        """Render sprite list panel on the left"""
-        # Panel background
         panel_h = self.SPRITE_LIST_VISIBLE * self.SPRITE_LIST_ROW_H + 60
-        panel_rect = pygame.Rect(self.SPRITE_LIST_X - 5, self.SPRITE_LIST_Y - 25, self.SPRITE_LIST_W + 10, panel_h)
+        panel_rect = pygame.Rect(self.SPRITE_LIST_X - 5, self.SPRITE_LIST_Y - 25,
+                                 self.SPRITE_LIST_W + 10, panel_h)
         pygame.draw.rect(surface, self.COLOR_PANEL_BG, panel_rect)
         pygame.draw.rect(surface, (80, 80, 80), panel_rect, 1)
 
-        # Title
         title = self.font_small.render("Sprites", True, self.COLOR_TEXT)
         surface.blit(title, (self.SPRITE_LIST_X, self.SPRITE_LIST_Y - 20))
 
-        # Sprite entries
         self._sprite_list_rects = []
         for i in range(self.SPRITE_LIST_VISIBLE):
             idx = self.sprite_scroll + i
             if idx >= len(self.sprites):
                 break
-
             y = self.SPRITE_LIST_Y + i * self.SPRITE_LIST_ROW_H
             rect = pygame.Rect(self.SPRITE_LIST_X, y, self.SPRITE_LIST_W, self.SPRITE_LIST_ROW_H - 2)
             self._sprite_list_rects.append((rect, idx))
-
-            # Background
-            if idx == self.current_sprite:
-                bg = (60, 80, 120)
-            else:
-                bg = (45, 45, 50) if i % 2 == 0 else (40, 40, 45)
+            bg = (60, 80, 120) if idx == self.current_sprite else ((45, 45, 50) if i % 2 == 0 else (40, 40, 45))
             pygame.draw.rect(surface, bg, rect)
-
-            # Selection indicator
             if idx == self.current_sprite:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
                 pygame.draw.rect(surface, sel_color, rect.inflate(2, 2), 1)
-
-            # Name (or rename field)
             if idx == self.renaming_sprite:
                 display = self.rename_text[:self.rename_cursor] + "|" + self.rename_text[self.rename_cursor:]
                 text = self.font_label.render(display, True, (255, 255, 100))
@@ -503,7 +787,6 @@ class SpriteEditor:
         self.btn_spr_add = pygame.Rect(self.SPRITE_LIST_X, btn_y, btn_w, 22)
         self.btn_spr_del = pygame.Rect(self.SPRITE_LIST_X + btn_w + 5, btn_y, btn_w, 22)
         self.btn_spr_dup = pygame.Rect(self.SPRITE_LIST_X + (btn_w + 5) * 2, btn_y, btn_w, 22)
-
         for btn, label, color in [
             (self.btn_spr_add, "+", (60, 120, 60)),
             (self.btn_spr_del, "x", (120, 60, 60)),
@@ -514,8 +797,133 @@ class SpriteEditor:
             t = self.font_label.render(label, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=btn.center))
 
+        # Block size + Import below
+        bsy = btn_y + 30
+        s = self._current_sprite_data()
+        cur_cols = s.get('cols', 1) if s else 1
+        cur_rows = s.get('rows', 1) if s else 1
+        mx = self.SPRITE_LIST_X
+        btn_sz = 20
+
+        label = self.font_label.render("Blocchi:", True, self.COLOR_TEXT)
+        surface.blit(label, (mx, bsy))
+
+        cl = self.font_label.render("C:", True, self.COLOR_TEXT)
+        surface.blit(cl, (mx, bsy + 18))
+        self.btn_bc_minus = pygame.Rect(mx + 18, bsy + 16, btn_sz, btn_sz)
+        self.btn_bc_plus = pygame.Rect(mx + 58, bsy + 16, btn_sz, btn_sz)
+        for btn, lbl in [(self.btn_bc_minus, "-"), (self.btn_bc_plus, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(lbl, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        cv = self.font_btn.render(str(cur_cols), True, (255, 255, 255))
+        surface.blit(cv, cv.get_rect(center=(mx + 46, bsy + 26)))
+
+        rl = self.font_label.render("R:", True, self.COLOR_TEXT)
+        surface.blit(rl, (mx + 90, bsy + 18))
+        self.btn_br_minus = pygame.Rect(mx + 108, bsy + 16, btn_sz, btn_sz)
+        self.btn_br_plus = pygame.Rect(mx + 148, bsy + 16, btn_sz, btn_sz)
+        for btn, lbl in [(self.btn_br_minus, "-"), (self.btn_br_plus, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(lbl, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        rv = self.font_btn.render(str(cur_rows), True, (255, 255, 255))
+        surface.blit(rv, rv.get_rect(center=(mx + 136, bsy + 26)))
+
+        self.btn_import_img = pygame.Rect(mx, bsy + 44, 120, 24)
+        pygame.draw.rect(surface, (80, 100, 60), self.btn_import_img)
+        pygame.draw.rect(surface, (120, 120, 120), self.btn_import_img, 1)
+        t = self.font_btn.render("Importa IMG", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self.btn_import_img.center))
+
+    def _render_frame_strip(self, surface: pygame.Surface, palette_colors: list):
+        """Render vertical frame strip to the left of the canvas"""
+        frames = self._current_frames()
+        fx = self.FRAME_STRIP_X
+
+        # Title
+        title = self.font_label.render(f"Frames ({len(frames)})", True, self.COLOR_TEXT)
+        surface.blit(title, (fx, self.FRAME_STRIP_Y - 18))
+
+        # Thumbnails (vertical)
+        self._frame_rects = []
+        for i in range(self.FRAME_MAX_VISIBLE):
+            idx = self.frame_scroll + i
+            if idx >= len(frames):
+                break
+
+            y = self.FRAME_STRIP_Y + i * (self.FRAME_SIZE + self.FRAME_SPACING)
+
+            # Render thumbnail
+            fh, fw = frames[idx].shape
+            fc = DrawingCanvas(fw, fh, zoom=1)
+            fc.load_data(frames[idx])
+            fs = fc.render(palette_colors)
+
+            max_dim = max(fw, fh)
+            izoom = max(1, self.FRAME_SIZE // max_dim)
+            thumb_w = fw * izoom
+            thumb_h = fh * izoom
+            scaled = pygame.transform.scale(fs, (thumb_w, thumb_h))
+
+            # Center in box
+            ox = fx + (self.FRAME_SIZE - thumb_w) // 2
+            oy = y + (self.FRAME_SIZE - thumb_h) // 2
+            pygame.draw.rect(surface, (25, 25, 30), (fx, y, self.FRAME_SIZE, self.FRAME_SIZE))
+            surface.blit(scaled, (ox, oy))
+
+            rect = pygame.Rect(fx, y, self.FRAME_SIZE, self.FRAME_SIZE)
+            self._frame_rects.append((rect, idx))
+
+            if idx == self.current_frame:
+                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
+                pygame.draw.rect(surface, sel_color, rect.inflate(2, 2), 2)
+
+            # Frame number overlay
+            num = self.font_label.render(str(idx + 1), True, (255, 255, 255))
+            num_bg = pygame.Surface((num.get_width() + 4, num.get_height() + 2), pygame.SRCALPHA)
+            num_bg.fill((0, 0, 0, 160))
+            surface.blit(num_bg, (fx + 1, y + 1))
+            surface.blit(num, (fx + 3, y + 2))
+
+        # Scroll hint
+        if len(frames) > self.FRAME_MAX_VISIBLE:
+            hy = self.FRAME_STRIP_Y + self.FRAME_MAX_VISIBLE * (self.FRAME_SIZE + self.FRAME_SPACING) + 2
+            hint = self.font_label.render(
+                f"{self.frame_scroll + 1}-{min(self.frame_scroll + self.FRAME_MAX_VISIBLE, len(frames))}/{len(frames)}",
+                True, (100, 100, 100))
+            surface.blit(hint, (fx, hy))
+
+        # Frame action buttons (2-column grid below thumbnails)
+        btn_base_y = self.FRAME_STRIP_Y + self.FRAME_MAX_VISIBLE * (self.FRAME_SIZE + self.FRAME_SPACING) + 18
+        btn_w = 30
+        btn_h = 20
+        gap = 2
+
+        buttons = [
+            ("+",   (60, 120, 60)),     ("x",   (120, 60, 60)),
+            ("Dup", (60, 80, 120)),     ("Rot", (80, 80, 120)),
+            ("<>",  (100, 100, 60)),    ("UD",  (100, 60, 100)),
+            ("<",   (80, 80, 80)),      (">",   (80, 80, 80)),
+            ("Out", (80, 100, 100)),    ("Clr", (120, 60, 60)),
+        ]
+
+        self._frame_btn_rects = []
+        for i, (label, color) in enumerate(buttons):
+            col = i % 2
+            row = i // 2
+            bx = fx + col * (btn_w + gap)
+            by = btn_base_y + row * (btn_h + gap)
+            rect = pygame.Rect(bx, by, btn_w, btn_h)
+            self._frame_btn_rects.append(rect)
+            pygame.draw.rect(surface, color, rect)
+            pygame.draw.rect(surface, (120, 120, 120), rect, 1)
+            t = self.font_label.render(label, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=rect.center))
+
     def _render_canvas(self, surface: pygame.Surface, palette_colors: list):
-        """Render sprite editing canvas"""
         s = self._current_sprite_data()
         name = s['name'] if s else '---'
         fc = len(s['frames']) if s else 0
@@ -537,7 +945,6 @@ class SpriteEditor:
             grid_canvas = self.canvas.render_grid(canvas_surface, zoom, (100, 100, 100), 100)
             surface.blit(grid_canvas, canvas_rect)
 
-            # Draw block separation lines for multi-block sprites
             if cols > 1 or rows > 1:
                 sep_surface = pygame.Surface(canvas_surface.get_size(), pygame.SRCALPHA)
                 block_px = self.SPRITE_SIZE * zoom
@@ -549,315 +956,397 @@ class SpriteEditor:
                     pygame.draw.line(sep_surface, (255, 255, 0, 200), (0, y), (canvas_surface.get_width(), y), 2)
                 surface.blit(sep_surface, canvas_rect)
 
-    def _render_toolbar(self, surface: pygame.Surface):
-        """Render tool buttons and multi-frame controls"""
-        tools_text = self.font_label.render("Tools:", True, self.COLOR_TEXT)
-        surface.blit(tools_text, (self.TOOLBAR_X, self.TOOLBAR_Y))
+            if self.sym_v:
+                cx = self.CANVAS_X + (self.canvas.width * zoom) // 2
+                pygame.draw.line(surface, (255, 80, 80),
+                                 (cx, self.CANVAS_Y), (cx, self.CANVAS_Y + self.canvas.height * zoom), 1)
+            if self.sym_h:
+                cy = self.CANVAS_Y + (self.canvas.height * zoom) // 2
+                pygame.draw.line(surface, (80, 80, 255),
+                                 (self.CANVAS_X, cy), (self.CANVAS_X + self.canvas.width * zoom, cy), 1)
 
-        for i, tool_name in enumerate(self.TOOLS):
-            x = self.TOOLBAR_X
-            y = self.TOOLBAR_Y + 20 + i * 35
-            rect = pygame.Rect(x, y, 100, 25)
-
-            if i == self.current_tool:
-                pygame.draw.rect(surface, (100, 150, 255), rect)
-                pygame.draw.rect(surface, (200, 200, 200), rect, 2)
-            else:
-                pygame.draw.rect(surface, (60, 60, 60), rect)
-                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
-
-            text = self.font_label.render(tool_name, True, (255, 255, 255))
-            surface.blit(text, text.get_rect(center=rect.center))
-
-        # Current color
-        color_y = self.TOOLBAR_Y + 20 + len(self.TOOLS) * 35 + 10
-        color_text = self.font_label.render(f"Color: {self.current_color}", True, self.COLOR_TEXT)
-        surface.blit(color_text, (self.TOOLBAR_X, color_y))
-
-        if self.current_color < len(self.palette.colors):
-            color = self.palette.get_pygame_color(self.current_color)
-            if color:
-                cr = pygame.Rect(self.TOOLBAR_X + 60, color_y, 20, 20)
-                pygame.draw.rect(surface, color, cr)
-                pygame.draw.rect(surface, (200, 200, 200), cr, 1)
-
-        # Block size controls (per-sprite property)
-        s = self._current_sprite_data()
-        cur_cols = s.get('cols', 1) if s else 1
-        cur_rows = s.get('rows', 1) if s else 1
-
-        mx = self.TOOLBAR_X
-        my = color_y + 30
-        label = self.font_label.render("Blocchi:", True, self.COLOR_TEXT)
-        surface.blit(label, (mx, my))
-
-        btn_sz = 20
-        # C controls: [C: -] N [+]
-        cl = self.font_label.render("C:", True, self.COLOR_TEXT)
-        surface.blit(cl, (mx, my + 18))
-        self.btn_bc_minus = pygame.Rect(mx + 18, my + 16, btn_sz, btn_sz)
-        self.btn_bc_plus = pygame.Rect(mx + 58, my + 16, btn_sz, btn_sz)
-        for btn, lbl in [(self.btn_bc_minus, "-"), (self.btn_bc_plus, "+")]:
-            pygame.draw.rect(surface, (80, 80, 80), btn)
-            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
-            t = self.font_btn.render(lbl, True, (255, 255, 255))
-            surface.blit(t, t.get_rect(center=btn.center))
-        cv = self.font_btn.render(str(cur_cols), True, (255, 255, 255))
-        surface.blit(cv, cv.get_rect(center=(mx + 46, my + 26)))
-
-        # R controls: [R: -] N [+]
-        rl = self.font_label.render("R:", True, self.COLOR_TEXT)
-        surface.blit(rl, (mx, my + 40))
-        self.btn_br_minus = pygame.Rect(mx + 18, my + 38, btn_sz, btn_sz)
-        self.btn_br_plus = pygame.Rect(mx + 58, my + 38, btn_sz, btn_sz)
-        for btn, lbl in [(self.btn_br_minus, "-"), (self.btn_br_plus, "+")]:
-            pygame.draw.rect(surface, (80, 80, 80), btn)
-            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
-            t = self.font_btn.render(lbl, True, (255, 255, 255))
-            surface.blit(t, t.get_rect(center=btn.center))
-        rv = self.font_btn.render(str(cur_rows), True, (255, 255, 255))
-        surface.blit(rv, rv.get_rect(center=(mx + 46, my + 48)))
-
-        # Import image button
-        self.btn_import_img = pygame.Rect(mx, my + 68, 100, 26)
-        pygame.draw.rect(surface, (80, 100, 60), self.btn_import_img)
-        pygame.draw.rect(surface, (120, 120, 120), self.btn_import_img, 1)
-        t = self.font_btn.render("Importa IMG", True, (255, 255, 255))
-        surface.blit(t, t.get_rect(center=self.btn_import_img.center))
+            # Brush cursor
+            if self.current_tool in (self.TOOL_PENCIL, self.TOOL_ERASER,
+                                     self.TOOL_LIGHTEN, self.TOOL_DARKEN,
+                                     self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX,
+                                     self.TOOL_DITHER):
+                mx_cur, my_cur = pygame.mouse.get_pos()
+                px, py = self.canvas.screen_to_pixel(mx_cur, my_cur, self.CANVAS_X, self.CANVAS_Y)
+                if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                    r = self.tool_size // 2
+                    bx = self.CANVAS_X + (px - r) * zoom
+                    by = self.CANVAS_Y + (py - r) * zoom
+                    bw = max(zoom, self.tool_size * zoom)
+                    bh = max(zoom, self.tool_size * zoom)
+                    pygame.draw.rect(surface, (255, 255, 255), pygame.Rect(bx, by, bw, bh), 1)
 
     def _render_mini_palette(self, surface: pygame.Surface, palette_colors: list):
-        """Render mini color palette"""
-        title = self.font_label.render("Palette:", True, self.COLOR_TEXT)
-        surface.blit(title, (self.MINI_PAL_X, self.MINI_PAL_Y - 15))
+        pal_x = self.MINI_PAL_X
+        title = self.font_label.render(f"Color: {self.current_color}  Alt: {self.alt_color}", True, self.COLOR_TEXT)
+        surface.blit(title, (pal_x, self.MINI_PAL_Y - 15))
 
         grid_w = self.MINI_PAL_COLS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
         grid_h = self.MINI_PAL_ROWS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
-        bg_rect = pygame.Rect(self.MINI_PAL_X - 3, self.MINI_PAL_Y - 3, grid_w + 6, grid_h + 6)
+        bg_rect = pygame.Rect(pal_x - 3, self.MINI_PAL_Y - 3, grid_w + 6, grid_h + 6)
         pygame.draw.rect(surface, (20, 20, 20), bg_rect)
         pygame.draw.rect(surface, (80, 80, 80), bg_rect, 1)
 
         for i in range(256):
             row = i // self.MINI_PAL_COLS
             col = i % self.MINI_PAL_COLS
-            x = self.MINI_PAL_X + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            x = pal_x + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
             y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
-
             if i < len(palette_colors):
                 pygame.draw.rect(surface, palette_colors[i], (x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH))
-
+            if i == self.alt_color:
+                pygame.draw.rect(surface, (255, 150, 0),
+                                 pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH).inflate(2, 2), 1)
             if i == self.current_color:
                 sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
-                sel_rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
-                pygame.draw.rect(surface, sel_color, sel_rect.inflate(2, 2), 1)
+                pygame.draw.rect(surface, sel_color,
+                                 pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH).inflate(2, 2), 1)
 
-    def _render_frame_strip(self, surface: pygame.Surface, palette_colors: list):
-        """Render frame strip with action buttons"""
-        frames = self._current_frames()
-        title = self.font_small.render(f"Frames ({len(frames)})", True, self.COLOR_TEXT)
-        surface.blit(title, (self.FRAME_STRIP_X, self.FRAME_STRIP_Y - 20))
+    def _render_tools_panel(self, surface: pygame.Surface):
+        pal_x = self.MINI_PAL_X
+        grid_h = self.MINI_PAL_ROWS * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING) + self.MINI_PAL_SPACING
+        base_y = self.MINI_PAL_Y + grid_h + 10
 
-        # Frame thumbnails
-        self._frame_rects = []
-        for i in range(self.FRAME_MAX_VISIBLE):
-            idx = self.frame_scroll + i
-            if idx >= len(frames):
-                break
+        # Color swatches
+        if self.current_color < len(self.palette.colors):
+            color = self.palette.get_pygame_color(self.current_color)
+            if color:
+                pygame.draw.rect(surface, color, (pal_x, base_y, 24, 24))
+                pygame.draw.rect(surface, (200, 200, 200), (pal_x, base_y, 24, 24), 1)
+        if self.alt_color < len(self.palette.colors):
+            acolor = self.palette.get_pygame_color(self.alt_color)
+            if acolor:
+                pygame.draw.rect(surface, acolor, (pal_x + 28, base_y, 24, 24))
+                pygame.draw.rect(surface, (255, 150, 0), (pal_x + 28, base_y, 24, 24), 1)
+        clbl = self.font_label.render("LR click palette", True, (120, 120, 120))
+        surface.blit(clbl, (pal_x + 58, base_y + 5))
 
-            x = self.FRAME_STRIP_X + i * (self.FRAME_SIZE + self.FRAME_SPACING)
-            y = self.FRAME_STRIP_Y
+        # Tools grid
+        tools_y = base_y + 32
+        label = self.font_label.render("Tools:", True, self.COLOR_TEXT)
+        surface.blit(label, (pal_x, tools_y))
 
-            # Render frame thumbnail (use actual frame dimensions)
-            fh, fw = frames[idx].shape
-            fc = DrawingCanvas(fw, fh, zoom=1)
-            fc.load_data(frames[idx])
-            fs = fc.render(palette_colors)
-            scaled = pygame.transform.scale(fs, (self.FRAME_SIZE, self.FRAME_SIZE))
-            surface.blit(scaled, (x, y))
+        btn_w = 62
+        btn_h = 22
+        gap_x = 4
+        gap_y = 3
+        start_y = tools_y + 16
 
-            rect = pygame.Rect(x, y, self.FRAME_SIZE, self.FRAME_SIZE)
-            self._frame_rects.append((rect, idx))
-
-            # Selection indicator
-            if idx == self.current_frame:
-                sel_color = (255, 255, 255) if (pygame.time.get_ticks() // 300) % 2 == 0 else (0, 0, 0)
-                pygame.draw.rect(surface, sel_color, rect.inflate(2, 2), 1)
-
-            # Frame number
-            num = self.font_label.render(str(idx + 1), True, self.COLOR_TEXT)
-            surface.blit(num, num.get_rect(center=(x + self.FRAME_SIZE // 2, y + self.FRAME_SIZE + 8)))
-
-        # Scroll hint
-        if len(frames) > self.FRAME_MAX_VISIBLE:
-            hint = self.font_label.render(
-                f"Scroll: {self.frame_scroll + 1}-{min(self.frame_scroll + self.FRAME_MAX_VISIBLE, len(frames))}/{len(frames)}",
-                True, (100, 100, 100)
-            )
-            surface.blit(hint, (self.FRAME_STRIP_X, self.FRAME_STRIP_Y + self.FRAME_SIZE + 18))
-
-        # Frame action buttons
-        btn_y = self.FRAME_STRIP_Y + self.FRAME_SIZE + 30
-        btn_w = 35
-        btn_h = 20
-        gap = 3
-
-        buttons = [
-            ("+", (60, 120, 60)),
-            ("x", (120, 60, 60)),
-            ("Dup", (60, 80, 120)),
-            ("<>", (100, 100, 60)),
-            ("UD", (100, 60, 100)),
-            ("<", (80, 80, 80)),
-            (">", (80, 80, 80)),
-            ("S<", (70, 70, 90)),
-            ("S^", (70, 70, 90)),
-            ("Sv", (70, 70, 90)),
-            ("S>", (70, 70, 90)),
+        tool_layout = [
+            (0, 0, 'Pencil', self.TOOL_PENCIL),  (0, 1, 'Fill', self.TOOL_FILL),
+            (1, 0, 'Eraser', self.TOOL_ERASER),   (1, 1, 'Eyedrop', self.TOOL_EYEDROPPER),
+            (2, 0, 'Line', self.TOOL_LINE),        (2, 1, 'Rect', self.TOOL_RECT),
+            (3, 0, 'Box', self.TOOL_BOX),          (3, 1, 'Light', self.TOOL_LIGHTEN),
+            (4, 0, 'Dark', self.TOOL_DARKEN),      (4, 1, 'GradL', self.TOOL_GRAD_LIN),
+            (5, 0, 'GradR', self.TOOL_GRAD_RAD),   (5, 1, 'Dither', self.TOOL_DITHER),
         ]
 
-        self._frame_btn_rects = []
-        for i, (label, color) in enumerate(buttons):
-            bx = self.FRAME_STRIP_X + i * (btn_w + gap)
-            rect = pygame.Rect(bx, btn_y, btn_w, btn_h)
-            self._frame_btn_rects.append(rect)
-            pygame.draw.rect(surface, color, rect)
-            pygame.draw.rect(surface, (120, 120, 120), rect, 1)
-            t = self.font_label.render(label, True, (255, 255, 255))
+        self.tool_btn_rects = []
+        for row, col, name, tool_id in tool_layout:
+            x = pal_x + col * (btn_w + gap_x)
+            y = start_y + row * (btn_h + gap_y)
+            rect = pygame.Rect(x, y, btn_w, btn_h)
+            self.tool_btn_rects.append((rect, tool_id))
+            if tool_id == self.current_tool:
+                pygame.draw.rect(surface, (100, 150, 255), rect)
+                pygame.draw.rect(surface, (200, 200, 200), rect, 2)
+            else:
+                pygame.draw.rect(surface, (60, 60, 60), rect)
+                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
+            t = self.font_label.render(name, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=rect.center))
 
+        # Size selector
+        size_y = start_y + 6 * (btn_h + gap_y) + 6
+        self.font_label.render("Dim:", True, self.COLOR_TEXT)
+        surface.blit(self.font_label.render("Dim:", True, self.COLOR_TEXT), (pal_x, size_y + 3))
+        self.btn_size_minus = pygame.Rect(pal_x + 35, size_y, 22, 20)
+        self.btn_size_plus = pygame.Rect(pal_x + 87, size_y, 22, 20)
+        for btn, text in [(self.btn_size_minus, "-"), (self.btn_size_plus, "+")]:
+            pygame.draw.rect(surface, (70, 70, 70), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(text, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        size_text = self.font_small.render(str(self.tool_size), True, (255, 255, 255))
+        surface.blit(size_text, size_text.get_rect(center=(pal_x + 70, size_y + 10)))
+
+        # Shift buttons
+        shift_y = size_y + 26
+        surface.blit(self.font_label.render("Shift:", True, self.COLOR_TEXT), (pal_x, shift_y + 3))
+        sbw = 30
+        sx0 = pal_x + 44
+        self.btn_shift_left = pygame.Rect(sx0, shift_y, sbw, btn_h)
+        self.btn_shift_up = pygame.Rect(sx0 + sbw + 2, shift_y, sbw, btn_h)
+        self.btn_shift_down = pygame.Rect(sx0 + (sbw + 2) * 2, shift_y, sbw, btn_h)
+        self.btn_shift_right = pygame.Rect(sx0 + (sbw + 2) * 3, shift_y, sbw, btn_h)
+        for btn, lbl in [
+            (self.btn_shift_left, "<"), (self.btn_shift_up, "^"),
+            (self.btn_shift_down, "v"), (self.btn_shift_right, ">"),
+        ]:
+            pygame.draw.rect(surface, (70, 70, 90), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_btn.render(lbl, True, (220, 220, 220))
+            surface.blit(t, t.get_rect(center=btn.center))
+
+        # Symmetry
+        sym_y = shift_y + btn_h + gap_y
+        surface.blit(self.font_label.render("Sim:", True, self.COLOR_TEXT), (pal_x, sym_y + 3))
+        symw = 52
+        self.btn_sym_v = pygame.Rect(pal_x + 40, sym_y, symw, btn_h)
+        self.btn_sym_h = pygame.Rect(pal_x + 40 + symw + 4, sym_y, symw, btn_h)
+        for btn, lbl, active in [
+            (self.btn_sym_v, "Sim-V", self.sym_v),
+            (self.btn_sym_h, "Sim-H", self.sym_h),
+        ]:
+            bg = (100, 150, 255) if active else (70, 70, 90)
+            pygame.draw.rect(surface, bg, btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(lbl, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+
     def _render_animation_preview(self, surface: pygame.Surface, palette_colors: list):
-        """Render animation preview"""
         s = self._current_sprite_data()
         if not s:
             return
 
+        ax = self.ANIM_X
+        ay = self.ANIM_Y
+
         title = self.font_small.render("Animation", True, self.COLOR_TEXT)
-        surface.blit(title, (self.ANIM_X, self.ANIM_Y - 20))
+        surface.blit(title, (ax, ay - 15))
 
         frames = s['frames']
-        if frames:
-            frame_idx = int(self.animation_frame) % len(frames)
+        first, last = self._get_anim_range()
+        count = last - first + 1
+
+        # Preview (doubled size)
+        target = self.ANIM_PREVIEW_TARGET
+        if frames and count > 0:
+            frame_idx = first + (int(self.animation_frame) % count)
+            frame_idx = min(frame_idx, len(frames) - 1)
             fh, fw = frames[frame_idx].shape
             fc = DrawingCanvas(fw, fh, zoom=1)
             fc.load_data(frames[frame_idx])
             fs = fc.render(palette_colors)
-            # Scale to fit ~96px max dimension
-            scale = max(1, 96 // max(fw, fh))
-            scaled = pygame.transform.scale(fs, (fw * scale, fh * scale))
-            surface.blit(scaled, (self.ANIM_X, self.ANIM_Y))
+            scale = max(1, target // max(fw, fh))
+            pw = fw * scale
+            ph = fh * scale
+            scaled = pygame.transform.scale(fs, (pw, ph))
+            # Center in target box
+            preview_rect = pygame.Rect(ax, ay, target, target)
+            pygame.draw.rect(surface, (20, 20, 25), preview_rect)
+            surface.blit(scaled, (ax + (target - pw) // 2, ay + (target - ph) // 2))
+            pygame.draw.rect(surface, (60, 60, 60), preview_rect, 1)
 
-        # FPS display
+        # Controls below preview
+        ctrl_y = ay + target + 10
+
+        # FPS
         fps_text = self.font_label.render(f"FPS: {s['fps']}", True, self.COLOR_TEXT)
-        surface.blit(fps_text, (self.ANIM_X, self.ANIM_Y + 100))
-
+        surface.blit(fps_text, (ax, ctrl_y))
         status = "Playing" if self.animation_playing else "Stopped"
         sc = (0, 255, 0) if self.animation_playing else (200, 100, 100)
-        surface.blit(self.font_label.render(status, True, sc), (self.ANIM_X + 60, self.ANIM_Y + 100))
+        surface.blit(self.font_label.render(status, True, sc), (ax + 60, ctrl_y))
 
-        # Play/Stop buttons
-        self.btn_play = pygame.Rect(self.ANIM_X, self.ANIM_Y + 118, 45, 22)
-        self.btn_stop = pygame.Rect(self.ANIM_X + 50, self.ANIM_Y + 118, 45, 22)
-        self.btn_fps_down = pygame.Rect(self.ANIM_X, self.ANIM_Y + 145, 30, 20)
-        self.btn_fps_up = pygame.Rect(self.ANIM_X + 65, self.ANIM_Y + 145, 30, 20)
-
+        # Play / Stop
+        btn_y1 = ctrl_y + 18
+        self.btn_play = pygame.Rect(ax, btn_y1, 50, 22)
+        self.btn_stop = pygame.Rect(ax + 55, btn_y1, 50, 22)
         for btn, label, color in [
             (self.btn_play, "Play", (60, 120, 60)),
             (self.btn_stop, "Stop", (120, 60, 60)),
-            (self.btn_fps_down, "-", (80, 80, 80)),
-            (self.btn_fps_up, "+", (80, 80, 80)),
         ]:
             pygame.draw.rect(surface, color, btn)
             pygame.draw.rect(surface, (120, 120, 120), btn, 1)
             t = self.font_label.render(label, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=btn.center))
 
-        fps_label = self.font_label.render(f"{s['fps']}", True, self.COLOR_TEXT)
-        surface.blit(fps_label, (self.ANIM_X + 38, self.ANIM_Y + 148))
+        # FPS +/-
+        btn_y2 = btn_y1 + 28
+        surface.blit(self.font_label.render("FPS:", True, self.COLOR_TEXT), (ax, btn_y2 + 3))
+        self.btn_fps_down = pygame.Rect(ax + 35, btn_y2, 26, 20)
+        self.btn_fps_up = pygame.Rect(ax + 85, btn_y2, 26, 20)
+        for btn, text in [(self.btn_fps_down, "-"), (self.btn_fps_up, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(text, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        fps_val = self.font_small.render(str(s['fps']), True, (255, 255, 255))
+        surface.blit(fps_val, fps_val.get_rect(center=(ax + 70, btn_y2 + 10)))
 
-    # ── Click handling ──────────────────────────────────────────
+        # First frame
+        btn_y3 = btn_y2 + 28
+        surface.blit(self.font_label.render("First:", True, self.COLOR_TEXT), (ax, btn_y3 + 3))
+        self.btn_afirst_down = pygame.Rect(ax + 35, btn_y3, 26, 20)
+        self.btn_afirst_up = pygame.Rect(ax + 85, btn_y3, 26, 20)
+        for btn, text in [(self.btn_afirst_down, "-"), (self.btn_afirst_up, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(text, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        first_val = self.font_small.render(str(first + 1), True, (255, 255, 255))
+        surface.blit(first_val, first_val.get_rect(center=(ax + 70, btn_y3 + 10)))
+
+        # Last frame
+        btn_y4 = btn_y3 + 28
+        surface.blit(self.font_label.render("Last:", True, self.COLOR_TEXT), (ax, btn_y4 + 3))
+        self.btn_alast_down = pygame.Rect(ax + 35, btn_y4, 26, 20)
+        self.btn_alast_up = pygame.Rect(ax + 85, btn_y4, 26, 20)
+        for btn, text in [(self.btn_alast_down, "-"), (self.btn_alast_up, "+")]:
+            pygame.draw.rect(surface, (80, 80, 80), btn)
+            pygame.draw.rect(surface, (120, 120, 120), btn, 1)
+            t = self.font_label.render(text, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=btn.center))
+        last_val = self.font_small.render(str(last + 1), True, (255, 255, 255))
+        surface.blit(last_val, last_val.get_rect(center=(ax + 70, btn_y4 + 10)))
+
+        # Range indicator
+        btn_y5 = btn_y4 + 26
+        range_text = self.font_label.render(f"Range: {first+1}-{last+1} ({count}f)", True, (150, 150, 150))
+        surface.blit(range_text, (ax, btn_y5))
+
+    # -- Click handling ----------------------------------------------------
 
     def _import_image(self):
-        """Import an image as the current frame"""
         filepath = open_file_dialog("Importa immagine per sprite")
         if not filepath:
             return
-
         s = self._current_sprite_data()
         if not s:
             return
-
-        # Get image dimensions to auto-size block grid
         try:
-            surface = pygame.image.load(filepath)
-            iw, ih = surface.get_size()
+            img_surface = pygame.image.load(filepath)
+            iw, ih = img_surface.get_size()
         except Exception as e:
             print(f"Errore caricamento: {e}")
             return
-
         new_cols = min(4, max(1, (iw + self.SPRITE_SIZE - 1) // self.SPRITE_SIZE))
         new_rows = min(4, max(1, (ih + self.SPRITE_SIZE - 1) // self.SPRITE_SIZE))
-
         cur_cols = s.get('cols', 1)
         cur_rows = s.get('rows', 1)
-
-        # Auto-resize sprite blocks if needed
         if new_cols != cur_cols or new_rows != cur_rows:
             self._resize_sprite_frames(new_cols, new_rows)
-
-        # Import at exact target size with transparency
         tw = new_cols * self.SPRITE_SIZE
         th = new_rows * self.SPRITE_SIZE
         indexed = import_image(filepath, self.palette, target_w=tw, target_h=th,
-                               use_alpha=True, transparent_idx=0xFF)
+                               use_alpha=True, transparent_idx=self.TRANSPARENT)
         if indexed is None:
             return
-
-        # Set as current frame
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
+            self.push_undo()
             frames[self.current_frame] = indexed
             self._sync_canvas_to_frame()
             self.dirty = True
-            print(f"Immagine importata nel frame {self.current_frame + 1} ({new_cols}x{new_rows} blocchi)")
 
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
-        # Rename mode: clicking outside finishes rename
         if self.renaming_sprite >= 0:
             self._finish_rename()
 
-        # Check import button
-        if hasattr(self, 'btn_import_img') and self.btn_import_img.collidepoint(mouse_x, mouse_y):
-            self._import_image()
+        if self._handle_button_clicks(mouse_x, mouse_y):
+            self._drag_mode = 'none'
             return
 
-        self._handle_block_size_click(mouse_x, mouse_y)
+        if self._handle_mini_palette_click(mouse_x, mouse_y):
+            self._drag_mode = 'none'
+            return
+
         self._handle_sprite_list_click(mouse_x, mouse_y)
-        self._handle_canvas_click(mouse_x, mouse_y)
-        self._handle_tool_click(mouse_x, mouse_y)
-        self._handle_mini_palette_click(mouse_x, mouse_y)
         self._handle_frame_strip_click(mouse_x, mouse_y)
         self._handle_frame_buttons_click(mouse_x, mouse_y)
         self._handle_anim_buttons_click(mouse_x, mouse_y)
 
-    def _handle_block_size_click(self, mx, my):
-        """Handle clicks on block size C/R buttons - resizes sprite frames"""
-        if not hasattr(self, 'btn_bc_minus'):
+        # Canvas
+        px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self.CANVAS_X, self.CANVAS_Y)
+        if px >= 0 and py >= 0:
+            self._drag_mode = 'canvas'
+            self.push_undo()
+            self._do_canvas_draw(px, py)
             return
+
+        self._drag_mode = 'none'
+
+    def _handle_button_clicks(self, mx, my) -> bool:
+        for rect, tool_id in self.tool_btn_rects:
+            if rect.collidepoint(mx, my):
+                if tool_id == self.TOOL_EYEDROPPER and self.current_tool != self.TOOL_EYEDROPPER:
+                    self._prev_tool = self.current_tool
+                self.current_tool = tool_id
+                return True
+
+        if self.btn_size_minus and self.btn_size_minus.collidepoint(mx, my):
+            self.tool_size = max(1, self.tool_size - 1)
+            return True
+        if self.btn_size_plus and self.btn_size_plus.collidepoint(mx, my):
+            self.tool_size = min(8, self.tool_size + 1)
+            return True
+
+        if self.btn_shift_left and self.btn_shift_left.collidepoint(mx, my):
+            self.shift_frame(-1, 0)
+            return True
+        if self.btn_shift_right and self.btn_shift_right.collidepoint(mx, my):
+            self.shift_frame(1, 0)
+            return True
+        if self.btn_shift_up and self.btn_shift_up.collidepoint(mx, my):
+            self.shift_frame(0, -1)
+            return True
+        if self.btn_shift_down and self.btn_shift_down.collidepoint(mx, my):
+            self.shift_frame(0, 1)
+            return True
+
+        if self.btn_sym_v and self.btn_sym_v.collidepoint(mx, my):
+            self.sym_v = not self.sym_v
+            return True
+        if self.btn_sym_h and self.btn_sym_h.collidepoint(mx, my):
+            self.sym_h = not self.sym_h
+            return True
+
+        if hasattr(self, 'btn_bc_minus') and self._handle_block_size_click(mx, my):
+            return True
+
+        if hasattr(self, 'btn_import_img') and self.btn_import_img.collidepoint(mx, my):
+            self._import_image()
+            return True
+
+        return False
+
+    def _handle_block_size_click(self, mx, my) -> bool:
         s = self._current_sprite_data()
         if not s:
-            return
+            return False
         cur_cols = s.get('cols', 1)
         cur_rows = s.get('rows', 1)
         if self.btn_bc_minus.collidepoint(mx, my) and cur_cols > 1:
             self._resize_sprite_frames(cur_cols - 1, cur_rows)
-        elif self.btn_bc_plus.collidepoint(mx, my) and cur_cols < 4:
+            return True
+        if self.btn_bc_plus.collidepoint(mx, my) and cur_cols < 4:
             self._resize_sprite_frames(cur_cols + 1, cur_rows)
-        elif self.btn_br_minus.collidepoint(mx, my) and cur_rows > 1:
+            return True
+        if self.btn_br_minus.collidepoint(mx, my) and cur_rows > 1:
             self._resize_sprite_frames(cur_cols, cur_rows - 1)
-        elif self.btn_br_plus.collidepoint(mx, my) and cur_rows < 4:
+            return True
+        if self.btn_br_plus.collidepoint(mx, my) and cur_rows < 4:
             self._resize_sprite_frames(cur_cols, cur_rows + 1)
+            return True
+        return False
+
+    def _handle_mini_palette_click(self, mx, my) -> bool:
+        for i in range(256):
+            row = i // self.MINI_PAL_COLS
+            col = i % self.MINI_PAL_COLS
+            x = self.MINI_PAL_X + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
+            if rect.collidepoint(mx, my):
+                self.current_color = i
+                return True
+        return False
 
     def _handle_sprite_list_click(self, mx, my):
-        # Sprite buttons
         if hasattr(self, 'btn_spr_add') and self.btn_spr_add.collidepoint(mx, my):
             self.add_sprite("sprite")
             return
@@ -867,58 +1356,16 @@ class SpriteEditor:
         if hasattr(self, 'btn_spr_dup') and self.btn_spr_dup.collidepoint(mx, my):
             self.duplicate_sprite()
             return
-
-        # Sprite list entries
         if not hasattr(self, '_sprite_list_rects'):
             return
         for rect, idx in self._sprite_list_rects:
             if rect.collidepoint(mx, my):
                 if idx == self.current_sprite:
-                    # Double-click style: start rename
                     self.renaming_sprite = idx
                     self.rename_text = self.sprites[idx]['name']
                     self.rename_cursor = len(self.rename_text)
                 else:
                     self.select_sprite(idx)
-                return
-
-    def _handle_canvas_click(self, mx, my):
-        pixel_x, pixel_y = self.canvas.screen_to_pixel(mx, my, self.CANVAS_X, self.CANVAS_Y)
-        if pixel_x < 0 or pixel_y < 0:
-            return
-
-        if self.current_tool == self.TOOL_PENCIL:
-            self.canvas.set_pixel(pixel_x, pixel_y, self.current_color)
-        elif self.current_tool == self.TOOL_FILL:
-            self.canvas.fill(pixel_x, pixel_y, self.current_color)
-        elif self.current_tool == self.TOOL_EYEDROPPER:
-            color = self.canvas.get_pixel(pixel_x, pixel_y)
-            if color >= 0:
-                self.current_color = color
-        elif self.current_tool == self.TOOL_ERASER:
-            self.canvas.set_pixel(pixel_x, pixel_y, 0xFF)
-
-        self._sync_frame_from_canvas()
-        self.dirty = True
-
-    def _handle_tool_click(self, mx, my):
-        for i in range(len(self.TOOLS)):
-            x = self.TOOLBAR_X
-            y = self.TOOLBAR_Y + 20 + i * 35
-            rect = pygame.Rect(x, y, 100, 25)
-            if rect.collidepoint(mx, my):
-                self.current_tool = i
-                return
-
-    def _handle_mini_palette_click(self, mx, my):
-        for i in range(256):
-            row = i // self.MINI_PAL_COLS
-            col = i % self.MINI_PAL_COLS
-            x = self.MINI_PAL_X + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
-            y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
-            rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
-            if rect.collidepoint(mx, my):
-                self.current_color = i
                 return
 
     def _handle_frame_strip_click(self, mx, my):
@@ -930,38 +1377,36 @@ class SpriteEditor:
                 return
 
     def _handle_frame_buttons_click(self, mx, my):
-        if not hasattr(self, '_frame_btn_rects') or len(self._frame_btn_rects) < 7:
+        if not hasattr(self, '_frame_btn_rects') or len(self._frame_btn_rects) < 10:
             return
-        # [+] [x] [Dup] [<>] [UD] [<] [>] [S<] [S^] [Sv] [S>]
-        if self._frame_btn_rects[0].collidepoint(mx, my):
-            self.add_frame()
-        elif self._frame_btn_rects[1].collidepoint(mx, my):
-            self.delete_frame()
-        elif self._frame_btn_rects[2].collidepoint(mx, my):
-            self.clone_frame()
-        elif self._frame_btn_rects[3].collidepoint(mx, my):
-            self.mirror_h()
-        elif self._frame_btn_rects[4].collidepoint(mx, my):
-            self.mirror_v()
-        elif self._frame_btn_rects[5].collidepoint(mx, my):
-            self.move_frame(-1)
-        elif self._frame_btn_rects[6].collidepoint(mx, my):
-            self.move_frame(1)
-        elif len(self._frame_btn_rects) > 7 and self._frame_btn_rects[7].collidepoint(mx, my):
-            self.shift_frame(-1, 0)
-        elif len(self._frame_btn_rects) > 8 and self._frame_btn_rects[8].collidepoint(mx, my):
-            self.shift_frame(0, -1)
-        elif len(self._frame_btn_rects) > 9 and self._frame_btn_rects[9].collidepoint(mx, my):
-            self.shift_frame(0, 1)
-        elif len(self._frame_btn_rects) > 10 and self._frame_btn_rects[10].collidepoint(mx, my):
-            self.shift_frame(1, 0)
+        # [+] [x] [Dup] [Rot] [<>] [UD] [<] [>] [Out] [Clr]
+        actions = [
+            self.add_frame,
+            self.delete_frame,
+            self.clone_frame,
+            self.rotate_cw,
+            self.mirror_h,
+            self.mirror_v,
+            lambda: self.move_frame(-1),
+            lambda: self.move_frame(1),
+            self.outline_frame,
+            self.clear_frame,
+        ]
+        for i, rect in enumerate(self._frame_btn_rects):
+            if i < len(actions) and rect.collidepoint(mx, my):
+                actions[i]()
+                return
 
     def _handle_anim_buttons_click(self, mx, my):
         s = self._current_sprite_data()
         if not s:
             return
+        n = len(s['frames'])
+
         if hasattr(self, 'btn_play') and self.btn_play.collidepoint(mx, my):
             self.animation_playing = True
+            self.animation_frame = 0.0
+            self.animation_timer = 0.0
         elif hasattr(self, 'btn_stop') and self.btn_stop.collidepoint(mx, my):
             self.animation_playing = False
         elif hasattr(self, 'btn_fps_down') and self.btn_fps_down.collidepoint(mx, my):
@@ -970,30 +1415,136 @@ class SpriteEditor:
         elif hasattr(self, 'btn_fps_up') and self.btn_fps_up.collidepoint(mx, my):
             s['fps'] = min(30, s['fps'] + 1)
             self.dirty = True
+        elif hasattr(self, 'btn_afirst_down') and self.btn_afirst_down.collidepoint(mx, my):
+            self.anim_first = max(0, self.anim_first - 1)
+        elif hasattr(self, 'btn_afirst_up') and self.btn_afirst_up.collidepoint(mx, my):
+            last = self.anim_last if self.anim_last >= 0 else n - 1
+            self.anim_first = min(last, self.anim_first + 1)
+        elif hasattr(self, 'btn_alast_down') and self.btn_alast_down.collidepoint(mx, my):
+            cur_last = self.anim_last if self.anim_last >= 0 else n - 1
+            new_last = max(self.anim_first, cur_last - 1)
+            self.anim_last = new_last
+        elif hasattr(self, 'btn_alast_up') and self.btn_alast_up.collidepoint(mx, my):
+            cur_last = self.anim_last if self.anim_last >= 0 else n - 1
+            new_last = min(n - 1, cur_last + 1)
+            self.anim_last = new_last
+
+    def _do_canvas_draw(self, pixel_x, pixel_y):
+        if self.current_tool == self.TOOL_PENCIL:
+            self._stamp_brush(pixel_x, pixel_y, self.current_color)
+        elif self.current_tool == self.TOOL_FILL:
+            cw = self.canvas.width
+            ch = self.canvas.height
+            fill_positions = [(pixel_x, pixel_y)]
+            if self.sym_v:
+                fill_positions = fill_positions + [(cw - 1 - x, y) for x, y in fill_positions]
+            if self.sym_h:
+                fill_positions = fill_positions + [(x, ch - 1 - y) for x, y in fill_positions]
+            for fx, fy in fill_positions:
+                self.canvas.fill(fx, fy, self.current_color)
+        elif self.current_tool == self.TOOL_EYEDROPPER:
+            color = self.canvas.get_pixel(pixel_x, pixel_y)
+            if color >= 0:
+                self.current_color = color
+            self.current_tool = self._prev_tool
+            return
+        elif self.current_tool == self.TOOL_ERASER:
+            self._stamp_brush(pixel_x, pixel_y, self.TRANSPARENT)
+        elif self.current_tool in (self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX):
+            self._shape_start = (pixel_x, pixel_y)
+            self._shape_snapshot = self.canvas.copy_data()
+            return
+        elif self.current_tool in (self.TOOL_LIGHTEN, self.TOOL_DARKEN):
+            lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHTEN else self._shade_lut_dark
+            if lut is not None:
+                self._shade_brush(pixel_x, pixel_y, lut)
+        elif self.current_tool in (self.TOOL_GRAD_LIN, self.TOOL_GRAD_RAD):
+            self._shape_start = (pixel_x, pixel_y)
+            self._shape_snapshot = self.canvas.copy_data()
+            return
+        elif self.current_tool == self.TOOL_DITHER:
+            self._dither_brush(pixel_x, pixel_y, self.current_color, self.alt_color)
+
+        self._sync_frame_from_canvas()
+        self.dirty = True
+
+    # -- Drag handling -----------------------------------------------------
 
     def handle_drag(self, mx, my):
-        if self.current_tool in [self.TOOL_PENCIL, self.TOOL_ERASER]:
-            pixel_x, pixel_y = self.canvas.screen_to_pixel(mx, my, self.CANVAS_X, self.CANVAS_Y)
-            if 0 <= pixel_x < self.canvas.width and 0 <= pixel_y < self.canvas.height:
-                color = self.current_color if self.current_tool == self.TOOL_PENCIL else 0xFF
-                self.canvas.set_pixel(pixel_x, pixel_y, color)
+        if self._drag_mode != 'canvas':
+            return
+
+        pixel_x, pixel_y = self.canvas.screen_to_pixel(mx, my, self.CANVAS_X, self.CANVAS_Y)
+        if not (0 <= pixel_x < self.canvas.width and 0 <= pixel_y < self.canvas.height):
+            return
+
+        if self.current_tool in (self.TOOL_PENCIL, self.TOOL_ERASER):
+            color = self.current_color if self.current_tool == self.TOOL_PENCIL else self.TRANSPARENT
+            self._stamp_brush(pixel_x, pixel_y, color)
+            self._sync_frame_from_canvas()
+            self.dirty = True
+        elif self.current_tool in (self.TOOL_LIGHTEN, self.TOOL_DARKEN):
+            lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHTEN else self._shade_lut_dark
+            if lut is not None:
+                self._shade_brush(pixel_x, pixel_y, lut)
                 self._sync_frame_from_canvas()
                 self.dirty = True
+        elif self.current_tool == self.TOOL_DITHER:
+            self._dither_brush(pixel_x, pixel_y, self.current_color, self.alt_color)
+            self._sync_frame_from_canvas()
+            self.dirty = True
+        elif self.current_tool in (self.TOOL_LINE, self.TOOL_RECT, self.TOOL_BOX):
+            if self._shape_start is not None and self._shape_snapshot is not None:
+                self.canvas.load_data(self._shape_snapshot)
+                self._draw_shape(self._shape_start[0], self._shape_start[1], pixel_x, pixel_y)
+        elif self.current_tool in (self.TOOL_GRAD_LIN, self.TOOL_GRAD_RAD):
+            if self._shape_start is not None and self._shape_snapshot is not None:
+                self.canvas.load_data(self._shape_snapshot)
+                self._draw_gradient_preview(self._shape_start[0], self._shape_start[1], pixel_x, pixel_y)
 
-    def handle_scroll(self, direction: int):
-        """Handle mouse wheel for frame strip scroll"""
-        frames = self._current_frames()
-        max_scroll = max(0, len(frames) - self.FRAME_MAX_VISIBLE)
-        if direction > 0:
-            self.frame_scroll = max(0, self.frame_scroll - 1)
+    def handle_drag_end(self):
+        if self._drag_mode == 'canvas':
+            if self._shape_start is not None:
+                self._sync_frame_from_canvas()
+                self.dirty = True
+                self._shape_start = None
+                self._shape_snapshot = None
+        self._drag_mode = 'none'
+
+    # -- Right click (alt color) -------------------------------------------
+
+    def handle_right_click(self, mouse_x, mouse_y):
+        for i in range(256):
+            row = i // self.MINI_PAL_COLS
+            col = i % self.MINI_PAL_COLS
+            x = self.MINI_PAL_X + col * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            y = self.MINI_PAL_Y + row * (self.MINI_PAL_SWATCH + self.MINI_PAL_SPACING)
+            rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
+            if rect.collidepoint(mouse_x, mouse_y):
+                self.alt_color = i
+                return
+
+    def handle_scroll(self, direction: int, mx: int = 0, my: int = 0):
+        # Over sprite list: scroll sprite list
+        if (self.SPRITE_LIST_X <= mx < self.SPRITE_LIST_X + self.SPRITE_LIST_W + 10
+                and my >= self.SPRITE_LIST_Y):
+            max_scroll = max(0, len(self.sprites) - self.SPRITE_LIST_VISIBLE)
+            if direction > 0:
+                self.sprite_scroll = max(0, self.sprite_scroll - 1)
+            else:
+                self.sprite_scroll = min(max_scroll, self.sprite_scroll + 1)
         else:
-            self.frame_scroll = min(max_scroll, self.frame_scroll + 1)
+            # Scroll frame strip
+            frames = self._current_frames()
+            max_scroll = max(0, len(frames) - self.FRAME_MAX_VISIBLE)
+            if direction > 0:
+                self.frame_scroll = max(0, self.frame_scroll - 1)
+            else:
+                self.frame_scroll = min(max_scroll, self.frame_scroll + 1)
 
-    # ── Keyboard ────────────────────────────────────────────────
+    # -- Keyboard ----------------------------------------------------------
 
     def handle_key(self, event) -> bool:
-        """Handle keyboard event. Returns True if consumed."""
-        # Rename mode
         if self.renaming_sprite >= 0:
             self._handle_rename_key(event)
             return True

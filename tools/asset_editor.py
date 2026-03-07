@@ -90,6 +90,7 @@ class AssetEditor:
         # Confirmation dialog state
         self.show_confirm_dialog = False
         self.pending_action = None  # callable to execute after confirm
+        self._quit_pending = False  # True when quit dialog is showing
 
         # Folder browser state
         self.show_folder_browser = False
@@ -201,6 +202,16 @@ class AssetEditor:
                 return True
         return False
 
+    def _save_all(self):
+        """Save all editors that have unsaved changes"""
+        saved_tab = self.current_tab
+        for tab_idx in range(len(self.TABS)):
+            editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor, self.font_editor]
+            if editors[tab_idx].dirty:
+                self.current_tab = tab_idx
+                self._save_current()
+        self.current_tab = saved_tab
+
     def _load_current(self):
         """Load current tab's data"""
         filename = self._get_current_filename()
@@ -240,6 +251,20 @@ class AssetEditor:
     def _is_dirty(self):
         """Check if the current editor has unsaved changes"""
         return self._get_current_editor().dirty
+
+    def _any_dirty(self):
+        """Check if any editor has unsaved changes"""
+        editors = [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor, self.font_editor]
+        return any(e.dirty for e in editors)
+
+    def _try_quit(self):
+        """Quit with unsaved changes protection"""
+        if self._any_dirty():
+            self._quit_pending = True
+            self.pending_action = lambda: setattr(self, 'running', False)
+            self.show_confirm_dialog = True
+        else:
+            self.running = False
 
     def _try_action_with_confirm(self, action):
         """Execute action, showing confirm dialog if there are unsaved changes"""
@@ -396,20 +421,30 @@ class AssetEditor:
     def _handle_confirm_click(self, mouse_x, mouse_y):
         """Handle clicks on the confirmation dialog"""
         if self.dialog_save_rect.collidepoint(mouse_x, mouse_y):
-            self._save_current()
+            if self._quit_pending:
+                self._save_all()
+            else:
+                self._save_current()
             self.show_confirm_dialog = False
+            self._quit_pending = False
             if self.pending_action:
                 self.pending_action()
                 self.pending_action = None
         elif self.dialog_discard_rect.collidepoint(mouse_x, mouse_y):
-            # Discard changes - clear dirty flag and proceed
-            self._get_current_editor().dirty = False
+            # Discard changes - clear dirty flags and proceed
+            if self._quit_pending:
+                for e in [self.palette_editor, self.sprite_editor, self.tile_editor, self.tilemap_editor, self.font_editor]:
+                    e.dirty = False
+            else:
+                self._get_current_editor().dirty = False
             self.show_confirm_dialog = False
+            self._quit_pending = False
             if self.pending_action:
                 self.pending_action()
                 self.pending_action = None
         elif self.dialog_cancel_rect.collidepoint(mouse_x, mouse_y):
             self.show_confirm_dialog = False
+            self._quit_pending = False
             self.pending_action = None
 
     def _render_folder_browser(self):
@@ -775,7 +810,7 @@ class AssetEditor:
         """Handle input events"""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                self.running = False
+                self._try_quit()
 
             # If folder browser is showing, handle its events
             elif self.show_folder_browser:
@@ -794,7 +829,9 @@ class AssetEditor:
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button == 3:  # Right click
                     if event.pos[1] >= self.TAB_HEIGHT + 70:
-                        if self.current_tab == 2:
+                        if self.current_tab == 1:
+                            self.sprite_editor.handle_right_click(event.pos[0], event.pos[1])
+                        elif self.current_tab == 2:
                             self.tile_editor.handle_right_click(event.pos[0], event.pos[1])
                             self.mouse_right_dragging = True
                         elif self.current_tab == 3:
@@ -803,7 +840,7 @@ class AssetEditor:
                 elif event.button in (4, 5):  # Mouse wheel
                     direction = 1 if event.button == 4 else -1
                     if self.current_tab == 1:
-                        self.sprite_editor.handle_scroll(direction)
+                        self.sprite_editor.handle_scroll(direction, event.pos[0], event.pos[1])
                     elif self.current_tab == 4:
                         self.font_editor.handle_scroll(direction)
                     elif self.current_tab == 3:
@@ -853,6 +890,8 @@ class AssetEditor:
                     self.mouse_dragging = False
                     if self.current_tab == 0:
                         self.palette_editor.handle_drag_end()
+                    elif self.current_tab == 1:
+                        self.sprite_editor.handle_drag_end()
                     elif self.current_tab == 2:
                         self.tile_editor.handle_drag_end()
                     elif self.current_tab == 3:
@@ -911,8 +950,16 @@ class AssetEditor:
                         continue
                     if self.current_tab == 3 and self.tilemap_editor.cancel_selection():
                         continue
-                    self.running = False
+                    self._try_quit()
                     continue
+
+                if self.current_tab == 1 and pygame.key.get_mods() & pygame.KMOD_CTRL:
+                    if event.key == pygame.K_z:
+                        self.sprite_editor.undo()
+                        continue
+                    elif event.key == pygame.K_y:
+                        self.sprite_editor.redo()
+                        continue
 
                 if self.current_tab == 2 and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     if event.key == pygame.K_z:
@@ -947,7 +994,9 @@ class AssetEditor:
                     if self.current_tab == 3:
                         self.tilemap_editor.handle_key(event.key)
                 elif event.key == pygame.K_r:
-                    if self.current_tab == 2:
+                    if self.current_tab == 1:
+                        self.sprite_editor.rotate_cw()
+                    elif self.current_tab == 2:
                         self.tile_editor.handle_key(event)
                 elif event.key in (pygame.K_m, pygame.K_f, pygame.K_l):
                     if self.current_tab == 3:
