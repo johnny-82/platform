@@ -831,6 +831,7 @@ class AssetEditor:
                     if event.pos[1] >= self.TAB_HEIGHT + 70:
                         if self.current_tab == 1:
                             self.sprite_editor.handle_right_click(event.pos[0], event.pos[1])
+                            self.mouse_right_dragging = True
                         elif self.current_tab == 2:
                             self.tile_editor.handle_right_click(event.pos[0], event.pos[1])
                             self.mouse_right_dragging = True
@@ -882,7 +883,9 @@ class AssetEditor:
             elif event.type == pygame.MOUSEBUTTONUP:
                 if event.button == 3:
                     self.mouse_right_dragging = False
-                    if self.current_tab == 2:
+                    if self.current_tab == 1:
+                        self.sprite_editor.handle_right_drag_end()
+                    elif self.current_tab == 2:
                         self.tile_editor.handle_right_drag_end()
                     elif self.current_tab == 3:
                         self.tilemap_editor.handle_right_drag_end()
@@ -905,7 +908,9 @@ class AssetEditor:
                     self.tilemap_editor.handle_mouse_move(event.pos[0], event.pos[1])
 
                 if self.mouse_right_dragging:
-                    if self.current_tab == 2:
+                    if self.current_tab == 1:
+                        self.sprite_editor.handle_right_drag(event.pos[0], event.pos[1])
+                    elif self.current_tab == 2:
                         self.tile_editor.handle_right_drag(event.pos[0], event.pos[1])
                     elif self.current_tab == 3:
                         self.tilemap_editor.handle_right_drag(event.pos[0], event.pos[1])
@@ -968,6 +973,9 @@ class AssetEditor:
                     elif event.key == pygame.K_y:
                         self.tile_editor.redo()
                         continue
+                    elif event.key in (pygame.K_c, pygame.K_v):
+                        if self.tile_editor.handle_key(event):
+                            continue
 
                 if self.current_tab == 3 and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     if event.key == pygame.K_z:
@@ -991,7 +999,13 @@ class AssetEditor:
                 elif event.key == pygame.K_o and pygame.key.get_mods() & pygame.KMOD_CTRL:
                     self._try_action_with_confirm(self._load_current)
                 elif event.key == pygame.K_DELETE:
-                    if self.current_tab == 3:
+                    if self.current_tab == 1:
+                        if not self.sprite_editor.handle_key(event):
+                            self.sprite_editor.clear_frame()
+                    elif self.current_tab == 2:
+                        if not self.tile_editor.handle_key(event):
+                            self.tile_editor.clear_tile()
+                    elif self.current_tab == 3:
                         self.tilemap_editor.handle_key(event.key)
                 elif event.key == pygame.K_r:
                     if self.current_tab == 1:
@@ -1018,11 +1032,6 @@ class AssetEditor:
                             self.tile_editor.increment_color(-1)
                         elif self.current_tab == 4:
                             self.font_editor.increment_color(-1)
-                elif event.key == pygame.K_DELETE:
-                    if self.current_tab == 1:
-                        self.sprite_editor.clear_frame()
-                    elif self.current_tab == 2:
-                        self.tile_editor.clear_tile()
 
     def _render(self):
         """Render one frame"""

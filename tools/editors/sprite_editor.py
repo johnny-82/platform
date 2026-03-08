@@ -96,10 +96,22 @@ class SpriteEditor:
         self.tool_size = 1
         self._prev_tool = self.TOOL_PENCIL
         self._drag_mode = 'none'
+        self._right_drag_mode = 'none'
 
         # Shape/gradient drag state
         self._shape_start = None
         self._shape_snapshot = None
+
+        # Pixel selection (right-click on canvas)
+        self._psel_active = False          # True while dragging to create selection
+        self._psel_start = (-1, -1)        # pixel coords of drag start
+        self._psel_end = (-1, -1)          # pixel coords of drag end
+        self._psel_rect = None             # (x, y, w, h) finalized selection
+        self._psel_moving = False          # True while dragging to move selection
+        self._psel_move_offset = (0, 0)
+        self._psel_snapshot = None         # canvas snapshot before move
+        self._psel_data = None             # extracted pixel data (numpy)
+        self._psel_clipboard = None        # copied pixel data
 
         # Symmetry modes
         self.sym_h = False
@@ -321,6 +333,7 @@ class SpriteEditor:
     def select_sprite(self, idx: int):
         if not (0 <= idx < len(self.sprites)):
             return
+        self._commit_and_clear_psel()
         self._sync_frame_from_canvas()
         self.current_sprite = idx
         self.current_frame = 0
@@ -341,6 +354,7 @@ class SpriteEditor:
         frames = self._current_frames()
         if not (0 <= idx < len(frames)):
             return
+        self._commit_and_clear_psel()
         self._sync_frame_from_canvas()
         self.current_frame = idx
         self._sync_canvas_to_frame()
@@ -424,6 +438,9 @@ class SpriteEditor:
         self.dirty = True
 
     def shift_frame(self, dx: int, dy: int) -> None:
+        if self._psel_rect is not None:
+            self._sel_shift(dx, dy)
+            return
         frames = self._current_frames()
         if 0 <= self.current_frame < len(frames):
             self.push_undo()
@@ -451,6 +468,265 @@ class SpriteEditor:
         self._sync_frame_from_canvas()
         self.dirty = True
 
+    # -- Pixel selection (2-layer floating) --------------------------------
+    #
+    # Floating selection model:
+    #   _psel_snapshot = canvas WITHOUT the floating pixels (base layer)
+    #   _psel_data     = the floating pixel data (numpy array, may be larger than canvas)
+    #   _psel_rect     = (x, y, w, h) current position of the floating selection
+    #   _psel_floating = True when there is a floating overlay
+    #
+    # When floating, the canvas shows snapshot + data stamped on top.
+    # Moving just changes _psel_rect and re-composites.
+    # Committing merges data into snapshot → becomes the new canvas.
+    # Cancelling discards data and restores snapshot.
+
+    def _stamp_floating(self):
+        """Composite floating data onto canvas (from snapshot)"""
+        if self._psel_snapshot is None or self._psel_data is None or self._psel_rect is None:
+            return
+        self.canvas.load_data(self._psel_snapshot)
+        sx, sy, sw, sh = self._psel_rect
+        dh, dw = self._psel_data.shape
+        for dy in range(dh):
+            for dx in range(dw):
+                cx, cy = sx + dx, sy + dy
+                if 0 <= cx < self.canvas.width and 0 <= cy < self.canvas.height:
+                    c = int(self._psel_data[dy, dx])
+                    if c != self.TRANSPARENT:
+                        self.canvas.set_pixel(cx, cy, c)
+
+    def _clear_psel_state(self):
+        """Reset all selection state"""
+        self._psel_active = False
+        self._psel_start = (-1, -1)
+        self._psel_end = (-1, -1)
+        self._psel_rect = None
+        self._psel_moving = False
+        self._psel_move_offset = (0, 0)
+        self._psel_snapshot = None
+        self._psel_data = None
+
+    def _cancel_psel(self):
+        """Cancel selection: if floating, restore snapshot (discard floating data)"""
+        if self._psel_snapshot is not None:
+            self.canvas.load_data(self._psel_snapshot)
+            self._sync_frame_from_canvas()
+        self._clear_psel_state()
+
+    def _commit_psel(self):
+        """Commit floating selection: merge layers, keep selection rect"""
+        if self._psel_snapshot is not None and self._psel_data is not None:
+            self._stamp_floating()
+            self._sync_frame_from_canvas()
+            self.dirty = True
+        # Keep _psel_rect but clear floating state
+        saved_rect = self._psel_rect
+        self._psel_snapshot = None
+        self._psel_data = None
+        self._psel_moving = False
+        self._psel_rect = saved_rect
+
+    def _commit_and_clear_psel(self):
+        """Commit floating selection and clear selection rect"""
+        self._commit_psel()
+        self._psel_rect = None
+
+    def _make_floating(self, data, x, y):
+        """Create a floating selection from pixel data at position (x, y).
+        Saves current canvas as snapshot, stamps data on top."""
+        self.push_undo()
+        self._psel_snapshot = self.canvas.copy_data()
+        self._psel_data = data.copy()
+        dh, dw = data.shape
+        self._psel_rect = (x, y, dw, dh)
+        self._stamp_floating()
+        self._sync_frame_from_canvas()
+        self.dirty = True
+
+    def _lift_selection(self):
+        """Lift pixels from current selection rect into a floating selection,
+        clearing the original area to TRANSPARENT."""
+        if self._psel_rect is None:
+            return
+        sx, sy, sw, sh = self._psel_rect
+        # Clamp to canvas
+        cx1 = max(0, sx)
+        cy1 = max(0, sy)
+        cx2 = min(self.canvas.width, sx + sw)
+        cy2 = min(self.canvas.height, sy + sh)
+        if cx2 <= cx1 or cy2 <= cy1:
+            return
+        self.push_undo()
+        # Extract the pixel data
+        data = np.full((sh, sw), self.TRANSPARENT, dtype=np.uint8)
+        # Copy only the part that's within canvas bounds
+        for dy in range(sh):
+            for dx in range(sw):
+                px, py = sx + dx, sy + dy
+                if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                    data[dy, dx] = self.canvas.pixel_data[py, px]
+        # Save snapshot with the area cleared
+        self._psel_snapshot = self.canvas.copy_data()
+        for dy in range(sh):
+            for dx in range(sw):
+                px, py = sx + dx, sy + dy
+                if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                    self._psel_snapshot[py, px] = self.TRANSPARENT
+        self._psel_data = data
+        # Canvas already shows the composited result (unchanged visually)
+
+    def _start_psel(self, px, py):
+        """Handle right-click on canvas: start selection, move floating, or deselect"""
+        is_floating = self._psel_data is not None
+
+        if self._psel_rect is not None:
+            sx, sy, sw, sh = self._psel_rect
+            if sx <= px < sx + sw and sy <= py < sy + sh:
+                # Click inside selection → start moving
+                if not is_floating:
+                    # Lift pixels into floating layer
+                    self._lift_selection()
+                self._psel_moving = True
+                self._psel_move_offset = (px - sx, py - sy)
+                return
+            else:
+                # Click outside → commit and clear selection
+                self._commit_and_clear_psel()
+
+        # Start new selection rectangle
+        self._psel_active = True
+        self._psel_start = (px, py)
+        self._psel_end = (px, py)
+        self._psel_rect = None
+        self._psel_moving = False
+        self._psel_snapshot = None
+        self._psel_data = None
+
+    def _update_psel_drag(self, px, py):
+        """Update during right-drag"""
+        if self._psel_moving and self._psel_rect is not None:
+            ox, oy = self._psel_move_offset
+            new_x = px - ox
+            new_y = py - oy
+            dh, dw = self._psel_data.shape
+            self._psel_rect = (new_x, new_y, dw, dh)
+            self._stamp_floating()
+            self._sync_frame_from_canvas()
+            self.dirty = True
+        elif self._psel_active:
+            self._psel_end = (px, py)
+
+    def _finish_psel_drag(self):
+        """Finish right-drag: finalize selection rect or stop moving"""
+        if self._psel_moving:
+            # Stop moving but keep floating
+            self._psel_moving = False
+            return
+        if self._psel_active:
+            self._psel_active = False
+            x1 = min(self._psel_start[0], self._psel_end[0])
+            y1 = min(self._psel_start[1], self._psel_end[1])
+            x2 = max(self._psel_start[0], self._psel_end[0])
+            y2 = max(self._psel_start[1], self._psel_end[1])
+            # Clamp to canvas
+            x1 = max(0, x1)
+            y1 = max(0, y1)
+            x2 = min(self.canvas.width - 1, x2)
+            y2 = min(self.canvas.height - 1, y2)
+            w = x2 - x1 + 1
+            h = y2 - y1 + 1
+            if w > 1 or h > 1:
+                self._psel_rect = (x1, y1, w, h)
+
+    def sel_copy(self):
+        """Copy selection to clipboard"""
+        if self._psel_rect is None:
+            return
+        if self._psel_data is not None:
+            # Floating: copy the floating data
+            self._psel_clipboard = self._psel_data.copy()
+        else:
+            # Not floating: copy from canvas
+            sx, sy, sw, sh = self._psel_rect
+            data = np.full((sh, sw), self.TRANSPARENT, dtype=np.uint8)
+            for dy in range(sh):
+                for dx in range(sw):
+                    px, py = sx + dx, sy + dy
+                    if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                        data[dy, dx] = self.canvas.pixel_data[py, px]
+            self._psel_clipboard = data
+
+    def sel_paste(self):
+        """Paste clipboard as a new floating selection"""
+        if self._psel_clipboard is None:
+            return
+        # Commit any existing floating selection first
+        if self._psel_data is not None:
+            self._commit_psel()
+        ox = self._psel_rect[0] if self._psel_rect else 0
+        oy = self._psel_rect[1] if self._psel_rect else 0
+        self._psel_rect = None  # clear before make_floating
+        self._make_floating(self._psel_clipboard, ox, oy)
+
+    def sel_delete(self):
+        """Delete pixels in selection"""
+        if self._psel_rect is None:
+            return
+        if self._psel_data is not None:
+            # Floating: just discard the floating data, keep snapshot
+            self.canvas.load_data(self._psel_snapshot)
+            self._sync_frame_from_canvas()
+            self._clear_psel_state()
+            self.dirty = True
+        else:
+            self.push_undo()
+            sx, sy, sw, sh = self._psel_rect
+            for dy in range(sh):
+                for dx in range(sw):
+                    px, py = sx + dx, sy + dy
+                    if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+                        self.canvas.set_pixel(px, py, self.TRANSPARENT)
+            self._sync_frame_from_canvas()
+            self.dirty = True
+
+    def _sel_shift(self, dx, dy):
+        """Shift pixels within selection with wrapping"""
+        if self._psel_rect is None:
+            return
+        if self._psel_data is not None:
+            # Floating: roll the floating data
+            self.push_undo()
+            self._psel_data = np.roll(self._psel_data, dy, axis=0)
+            self._psel_data = np.roll(self._psel_data, dx, axis=1)
+            self._stamp_floating()
+            self._sync_frame_from_canvas()
+            self.dirty = True
+        else:
+            # Not floating: roll region in-place
+            self.push_undo()
+            sx, sy, sw, sh = self._psel_rect
+            # Clamp
+            cx1 = max(0, sx)
+            cy1 = max(0, sy)
+            cx2 = min(self.canvas.width, sx + sw)
+            cy2 = min(self.canvas.height, sy + sh)
+            if cx2 <= cx1 or cy2 <= cy1:
+                return
+            region = self.canvas.pixel_data[cy1:cy2, cx1:cx2].copy()
+            region = np.roll(region, dy, axis=0)
+            region = np.roll(region, dx, axis=1)
+            self.canvas.pixel_data[cy1:cy2, cx1:cx2] = region
+            self._sync_frame_from_canvas()
+            self.dirty = True
+
+    def _is_in_selection(self, px, py):
+        """Check if pixel is inside active selection (for constraining tools)"""
+        if self._psel_rect is None:
+            return True  # No selection = everything accessible
+        sx, sy, sw, sh = self._psel_rect
+        return sx <= px < sx + sw and sy <= py < sy + sh
+
     # -- Drawing helpers ---------------------------------------------------
 
     def _stamp_brush(self, px, py, color):
@@ -463,10 +739,14 @@ class SpriteEditor:
             positions = positions + [(x, ch - 1 - y) for x, y in positions]
         for bx, by in positions:
             if self.tool_size <= 1:
-                self.canvas.set_pixel(bx, by, color)
+                if self._is_in_selection(bx, by):
+                    self.canvas.set_pixel(bx, by, color)
             else:
                 r = self.tool_size // 2
-                self.canvas.fill_rect(bx - r, by - r, self.tool_size, self.tool_size, color)
+                for dy in range(-r, -r + self.tool_size):
+                    for dx in range(-r, -r + self.tool_size):
+                        if self._is_in_selection(bx + dx, by + dy):
+                            self.canvas.set_pixel(bx + dx, by + dy, color)
 
     def _draw_thick_line(self, x1, y1, x2, y2, color, thickness):
         dx = abs(x2 - x1)
@@ -517,21 +797,24 @@ class SpriteEditor:
                 h = abs(by - ay) + 1
                 self.canvas.fill_rect(sx, sy, w, h, color)
 
-    def _blend_palette_color(self, idx_a, idx_b, t, palette_colors):
+    def _build_gradient_lut(self, idx_a, idx_b, palette_colors, steps=256):
+        """Pre-compute a LUT mapping t index (0..steps-1) to palette index."""
         ra, ga, ba = palette_colors[idx_a]
         rb, gb, bb = palette_colors[idx_b]
-        tr = ra + (rb - ra) * t
-        tg = ga + (gb - ga) * t
-        tb = ba + (bb - ba) * t
-        best = idx_a
-        best_d = 1e9
-        for i in range(min(len(palette_colors), 256)):
-            ri, gi, bi = palette_colors[i]
-            d = (ri - tr) ** 2 + (gi - tg) ** 2 + (bi - tb) ** 2
-            if d < best_d:
-                best_d = d
-                best = i
-        return best
+        n = min(len(palette_colors), 256)
+        # Build palette arrays for fast distance calc
+        pr = np.array([palette_colors[i][0] for i in range(n)], dtype=np.float32)
+        pg = np.array([palette_colors[i][1] for i in range(n)], dtype=np.float32)
+        pb = np.array([palette_colors[i][2] for i in range(n)], dtype=np.float32)
+        lut = np.zeros(steps, dtype=np.uint8)
+        for s in range(steps):
+            t = s / max(1, steps - 1)
+            tr = ra + (rb - ra) * t
+            tg = ga + (gb - ga) * t
+            tb = ba + (bb - ba) * t
+            d = (pr - tr) ** 2 + (pg - tg) ** 2 + (pb - tb) ** 2
+            lut[s] = int(np.argmin(d))
+        return lut
 
     def _draw_gradient_preview(self, x1, y1, x2, y2):
         palette_colors = self._grad_palette
@@ -539,6 +822,10 @@ class SpriteEditor:
             return
         cw = self.canvas.width
         ch = self.canvas.height
+        lut = self._build_gradient_lut(self.current_color, self.alt_color, palette_colors)
+        has_sel = self._psel_rect is not None
+        if has_sel:
+            sx, sy, sw, sh = self._psel_rect
         if self.current_tool == self.TOOL_GRAD_LIN:
             dx = x2 - x1
             dy = y2 - y1
@@ -547,18 +834,20 @@ class SpriteEditor:
                 length_sq = 1
             for py in range(ch):
                 for px in range(cw):
+                    if has_sel and not (sx <= px < sx + sw and sy <= py < sy + sh):
+                        continue
                     t = ((px - x1) * dx + (py - y1) * dy) / length_sq
-                    t = max(0.0, min(1.0, t))
-                    color = self._blend_palette_color(self.current_color, self.alt_color, t, palette_colors)
-                    self.canvas.set_pixel(px, py, color)
+                    ti = max(0, min(255, int(t * 255)))
+                    self.canvas.set_pixel(px, py, int(lut[ti]))
         elif self.current_tool == self.TOOL_GRAD_RAD:
             radius = max(1, int(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5))
             for py in range(ch):
                 for px in range(cw):
+                    if has_sel and not (sx <= px < sx + sw and sy <= py < sy + sh):
+                        continue
                     dist = ((px - x1) ** 2 + (py - y1) ** 2) ** 0.5
-                    t = min(1.0, dist / radius)
-                    color = self._blend_palette_color(self.current_color, self.alt_color, t, palette_colors)
-                    self.canvas.set_pixel(px, py, color)
+                    ti = max(0, min(255, int(dist / radius * 255)))
+                    self.canvas.set_pixel(px, py, int(lut[ti]))
 
     def _build_shade_luts(self, palette_colors):
         import colorsys
@@ -570,27 +859,36 @@ class SpriteEditor:
             hsv.append((h, s, v, r, g, b))
         while len(hsv) < 256:
             hsv.append((0.0, 0.0, 0.0, 0, 0, 0))
-        step = 0.15
+        step = 0.08
         light = list(range(256))
         dark = list(range(256))
         for i in range(n):
             h_i, s_i, v_i, r_i, g_i, b_i = hsv[i]
             v_light = min(1.0, v_i + step)
             v_dark = max(0.0, v_i - step)
-            tr_l, tg_l, tb_l = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i * max(0, 1.0 - step * 0.5), v_light)]
+            s_light = max(0.0, s_i - step * 0.5)
+            tr_l, tg_l, tb_l = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_light, v_light)]
             tr_d, tg_d, tb_d = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i, v_dark)]
             best_l_dist = 1e9
             best_d_dist = 1e9
             best_l = i
             best_d = i
+            # Perceptual luminance of source
+            lum_i = 0.299 * r_i + 0.587 * g_i + 0.114 * b_i
+            lum_tl = 0.299 * tr_l + 0.587 * tg_l + 0.114 * tb_l
             for j in range(n):
+                if j == i:
+                    continue
                 h_j, s_j, v_j, r_j, g_j, b_j = hsv[j]
-                if v_j > v_i + 0.01:
+                lum_j = 0.299 * r_j + 0.587 * g_j + 0.114 * b_j
+                # Lighten: candidate must be perceptually brighter
+                if lum_j > lum_i + 1:
                     d = (r_j - tr_l) ** 2 + (g_j - tg_l) ** 2 + (b_j - tb_l) ** 2
                     if d < best_l_dist:
                         best_l_dist = d
                         best_l = j
-                if v_j < v_i - 0.01:
+                # Darken: candidate must be perceptually darker
+                if lum_j < lum_i - 1:
                     d = (r_j - tr_d) ** 2 + (g_j - tg_d) ** 2 + (b_j - tb_d) ** 2
                     if d < best_d_dist:
                         best_d_dist = d
@@ -615,6 +913,8 @@ class SpriteEditor:
             positions = positions + [(x, ch - 1 - y) for x, y in positions]
         for bx, by in positions:
             if self.tool_size <= 1:
+                if not self._is_in_selection(bx, by):
+                    continue
                 c = self.canvas.get_pixel(bx, by)
                 if c >= 0:
                     self.canvas.set_pixel(bx, by, lut[c])
@@ -622,6 +922,8 @@ class SpriteEditor:
                 r = self.tool_size // 2
                 for dy in range(-r, -r + self.tool_size):
                     for dx in range(-r, -r + self.tool_size):
+                        if not self._is_in_selection(bx + dx, by + dy):
+                            continue
                         c = self.canvas.get_pixel(bx + dx, by + dy)
                         if c >= 0:
                             self.canvas.set_pixel(bx + dx, by + dy, lut[c])
@@ -639,7 +941,7 @@ class SpriteEditor:
             for dy in range(-r, -r + self.tool_size):
                 for dx in range(-r, -r + self.tool_size):
                     ax, ay = bx + dx, by + dy
-                    if 0 <= ax < cw and 0 <= ay < ch:
+                    if 0 <= ax < cw and 0 <= ay < ch and self._is_in_selection(ax, ay):
                         c = color_a if (ax + ay) % 2 == 0 else color_b
                         self.canvas.set_pixel(ax, ay, c)
 
@@ -980,6 +1282,57 @@ class SpriteEditor:
                     bh = max(zoom, self.tool_size * zoom)
                     pygame.draw.rect(surface, (255, 255, 255), pygame.Rect(bx, by, bw, bh), 1)
 
+            # Pixel selection rect overlay
+            psel_rect = None
+            if self._psel_active and self._psel_start[0] >= 0:
+                x1 = min(self._psel_start[0], self._psel_end[0])
+                y1 = min(self._psel_start[1], self._psel_end[1])
+                x2 = max(self._psel_start[0], self._psel_end[0])
+                y2 = max(self._psel_start[1], self._psel_end[1])
+                psel_rect = (x1, y1, x2 - x1 + 1, y2 - y1 + 1)
+            elif self._psel_rect is not None:
+                psel_rect = self._psel_rect
+            if psel_rect is not None:
+                sx, sy, sw, sh = psel_rect
+                rx = self.CANVAS_X + sx * zoom
+                ry = self.CANVAS_Y + sy * zoom
+                rw = sw * zoom
+                rh = sh * zoom
+                phase = (pygame.time.get_ticks() // 300) % 2
+                border_color = (255, 255, 0) if phase == 0 else (200, 100, 0)
+                pygame.draw.rect(surface, border_color, pygame.Rect(rx, ry, rw, rh), 2)
+
+        # Selection buttons below canvas
+        canvas_bottom = self.CANVAS_Y + self.canvas.height * self.canvas.zoom + 8
+        sel_btn_w = 62
+        sel_btn_h = 22
+        sel_gap = 4
+        sel_x0 = self.CANVAS_X
+        sel_buttons = [
+            ("Copia", (60, 80, 120)),
+            ("Incolla", (80, 120, 60)),
+            ("Cancella", (120, 60, 60)),
+        ]
+        self._sel_btn_rects = []
+        for i, (label, color) in enumerate(sel_buttons):
+            rect = pygame.Rect(sel_x0 + i * (sel_btn_w + sel_gap), canvas_bottom, sel_btn_w, sel_btn_h)
+            self._sel_btn_rects.append(rect)
+            bg = color if (i != 0 or self._psel_rect is not None) else (50, 50, 50)
+            if i == 1 and self._psel_clipboard is None:
+                bg = (50, 50, 50)
+            if i == 2 and self._psel_rect is None:
+                bg = (50, 50, 50)
+            pygame.draw.rect(surface, bg, rect)
+            pygame.draw.rect(surface, (120, 120, 120), rect, 1)
+            t = self.font_label.render(label, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=rect.center))
+
+        # Selection info
+        if self._psel_rect is not None:
+            sx, sy, sw, sh = self._psel_rect
+            info = self.font_label.render(f"Sel: {sw}x{sh} @ ({sx},{sy})", True, (200, 200, 100))
+            surface.blit(info, (sel_x0 + 3 * (sel_btn_w + sel_gap) + 8, canvas_bottom + 4))
+
     def _render_mini_palette(self, surface: pygame.Surface, palette_colors: list):
         pal_x = self.MINI_PAL_X
         title = self.font_label.render(f"Color: {self.current_color}  Alt: {self.alt_color}", True, self.COLOR_TEXT)
@@ -1263,6 +1616,9 @@ class SpriteEditor:
         # Canvas
         px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self.CANVAS_X, self.CANVAS_Y)
         if px >= 0 and py >= 0:
+            # Commit floating selection before drawing
+            if self._psel_data is not None:
+                self._commit_psel()
             self._drag_mode = 'canvas'
             self.push_undo()
             self._do_canvas_draw(px, py)
@@ -1311,6 +1667,18 @@ class SpriteEditor:
         if hasattr(self, 'btn_import_img') and self.btn_import_img.collidepoint(mx, my):
             self._import_image()
             return True
+
+        # Selection buttons
+        if hasattr(self, '_sel_btn_rects'):
+            for i, rect in enumerate(self._sel_btn_rects):
+                if rect.collidepoint(mx, my):
+                    if i == 0:    # Copia
+                        self.sel_copy()
+                    elif i == 1:  # Incolla
+                        self.sel_paste()
+                    elif i == 2:  # Cancella
+                        self.sel_delete()
+                    return True
 
         return False
 
@@ -1430,6 +1798,8 @@ class SpriteEditor:
             self.anim_last = new_last
 
     def _do_canvas_draw(self, pixel_x, pixel_y):
+        if not self._is_in_selection(pixel_x, pixel_y):
+            return
         if self.current_tool == self.TOOL_PENCIL:
             self._stamp_brush(pixel_x, pixel_y, self.current_color)
         elif self.current_tool == self.TOOL_FILL:
@@ -1441,7 +1811,8 @@ class SpriteEditor:
             if self.sym_h:
                 fill_positions = fill_positions + [(x, ch - 1 - y) for x, y in fill_positions]
             for fx, fy in fill_positions:
-                self.canvas.fill(fx, fy, self.current_color)
+                if self._is_in_selection(fx, fy):
+                    self.canvas.fill(fx, fy, self.current_color)
         elif self.current_tool == self.TOOL_EYEDROPPER:
             color = self.canvas.get_pixel(pixel_x, pixel_y)
             if color >= 0:
@@ -1514,6 +1885,7 @@ class SpriteEditor:
     # -- Right click (alt color) -------------------------------------------
 
     def handle_right_click(self, mouse_x, mouse_y):
+        # Palette: set alt color
         for i in range(256):
             row = i // self.MINI_PAL_COLS
             col = i % self.MINI_PAL_COLS
@@ -1522,7 +1894,31 @@ class SpriteEditor:
             rect = pygame.Rect(x, y, self.MINI_PAL_SWATCH, self.MINI_PAL_SWATCH)
             if rect.collidepoint(mouse_x, mouse_y):
                 self.alt_color = i
+                self._right_drag_mode = 'none'
                 return
+
+        # Canvas: pixel selection
+        px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self.CANVAS_X, self.CANVAS_Y)
+        if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
+            self._right_drag_mode = 'canvas_psel'
+            self._start_psel(px, py)
+            return
+
+        self._right_drag_mode = 'none'
+
+    def handle_right_drag(self, mouse_x, mouse_y):
+        if self._right_drag_mode != 'canvas_psel':
+            return
+        px, py = self.canvas.screen_to_pixel(mouse_x, mouse_y, self.CANVAS_X, self.CANVAS_Y)
+        # Clamp to canvas bounds
+        px = max(0, min(self.canvas.width - 1, px))
+        py = max(0, min(self.canvas.height - 1, py))
+        self._update_psel_drag(px, py)
+
+    def handle_right_drag_end(self):
+        if self._right_drag_mode == 'canvas_psel':
+            self._finish_psel_drag()
+        self._right_drag_mode = 'none'
 
     def handle_scroll(self, direction: int, mx: int = 0, my: int = 0):
         # Over sprite list: scroll sprite list
@@ -1547,6 +1943,21 @@ class SpriteEditor:
     def handle_key(self, event) -> bool:
         if self.renaming_sprite >= 0:
             self._handle_rename_key(event)
+            return True
+        # Selection shortcuts
+        if event.key == pygame.K_ESCAPE and self._psel_rect is not None:
+            self._commit_and_clear_psel()
+            return True
+        mods = pygame.key.get_mods()
+        if mods & pygame.KMOD_CTRL:
+            if event.key == pygame.K_c:
+                self.sel_copy()
+                return True
+            if event.key == pygame.K_v:
+                self.sel_paste()
+                return True
+        if event.key == pygame.K_DELETE and self._psel_rect is not None:
+            self.sel_delete()
             return True
         return False
 
