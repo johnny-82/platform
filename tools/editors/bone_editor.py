@@ -1,0 +1,223 @@
+"""Interactive bone editor panel for the skeleton animation editor."""
+
+import math
+import pygame
+from typing import Optional, Tuple, List
+
+
+class BoneEditor:
+    """Renders skeleton on a zoomable canvas, allows bone selection and rotation."""
+
+    COLOR_BG = (30, 30, 35)
+    COLOR_GRID = (50, 50, 55)
+    COLOR_BONE = (180, 180, 180)
+    COLOR_BONE_SEL = (255, 255, 80)
+    COLOR_JOINT = (100, 200, 255)
+    COLOR_ORIGIN = (255, 80, 80)
+    COLOR_FRAME_BORDER = (80, 80, 80)
+    COLOR_PART_GHOST = 120  # alpha for part overlay
+
+    ZOOM_LEVELS = [4, 6, 8, 10, 12, 15, 18]
+
+    def __init__(self, x: int, y: int, w: int, h: int):
+        self.panel_x = x
+        self.panel_y = y
+        self.panel_w = w
+        self.panel_h = h
+
+        self.zoom = 10
+        self.selected_bone = None  # bone name
+        self.dragging_bone = False
+        self.drag_length = False  # Ctrl+drag = adjust length
+
+        self.font_small = pygame.font.Font(None, 18)
+        self.font_label = pygame.font.Font(None, 22)
+
+    def _world_to_screen(self, wx: float, wy: float, origin_x: int, origin_y: int) -> Tuple[int, int]:
+        """Convert world (sprite) coords to screen coords."""
+        cx = self.panel_x + self.panel_w // 2
+        cy = self.panel_y + self.panel_h // 2
+        sx = cx + (wx - origin_x) * self.zoom
+        sy = cy + (wy - origin_y) * self.zoom
+        return int(sx), int(sy)
+
+    def _screen_to_world(self, sx: int, sy: int, origin_x: int, origin_y: int) -> Tuple[float, float]:
+        """Convert screen coords to world (sprite) coords."""
+        cx = self.panel_x + self.panel_w // 2
+        cy = self.panel_y + self.panel_h // 2
+        wx = (sx - cx) / self.zoom + origin_x
+        wy = (sy - cy) / self.zoom + origin_y
+        return wx, wy
+
+    def render(self, surface: pygame.Surface, project, palette_colors: list):
+        """Render the skeleton canvas with bones, parts, and grid."""
+        # Background
+        panel_rect = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
+        pygame.draw.rect(surface, self.COLOR_BG, panel_rect)
+        pygame.draw.rect(surface, self.COLOR_FRAME_BORDER, panel_rect, 1)
+
+        sk = project.skeleton
+        ox, oy = project.origin_x, project.origin_y
+
+        # Grid (sprite frame boundary)
+        sx0, sy0 = self._world_to_screen(0, 0, ox, oy)
+        sx1, sy1 = self._world_to_screen(project.sprite_w, project.sprite_h, ox, oy)
+        frame_rect = pygame.Rect(sx0, sy0, sx1 - sx0, sy1 - sy0)
+        pygame.draw.rect(surface, self.COLOR_FRAME_BORDER, frame_rect, 1)
+
+        # Grid lines
+        for gx in range(0, project.sprite_w + 1, 8):
+            lx, _ = self._world_to_screen(gx, 0, ox, oy)
+            pygame.draw.line(surface, self.COLOR_GRID, (lx, sy0), (lx, sy1), 1)
+        for gy in range(0, project.sprite_h + 1, 8):
+            _, ly = self._world_to_screen(0, gy, ox, oy)
+            pygame.draw.line(surface, self.COLOR_GRID, (sx0, ly), (sx1, ly), 1)
+
+        # Origin crosshair
+        ocx, ocy = self._world_to_screen(ox, oy, ox, oy)
+        pygame.draw.line(surface, self.COLOR_ORIGIN, (ocx - 8, ocy), (ocx + 8, ocy), 1)
+        pygame.draw.line(surface, self.COLOR_ORIGIN, (ocx, ocy - 8), (ocx, ocy + 8), 1)
+
+        # Parts (semi-transparent preview)
+        self._render_parts_preview(surface, project, palette_colors)
+
+        # Bones
+        sk.resolve(ox, oy)
+        for bone in sk.get_ordered_bones():
+            if bone.length <= 0:
+                continue
+            bx, by = self._world_to_screen(bone.world_x, bone.world_y, ox, oy)
+            ex, ey = bone.endpoint()
+            esx, esy = self._world_to_screen(ex, ey, ox, oy)
+            is_sel = bone.name == self.selected_bone
+            color = self.COLOR_BONE_SEL if is_sel else self.COLOR_BONE
+            width = 3 if is_sel else 2
+            pygame.draw.line(surface, color, (bx, by), (esx, esy), width)
+            pygame.draw.circle(surface, self.COLOR_JOINT, (bx, by), 4)
+            pygame.draw.circle(surface, color, (esx, esy), 3)
+            # Label
+            lbl = self.font_small.render(bone.name, True, (150, 150, 150))
+            surface.blit(lbl, (esx + 5, esy - 6))
+
+        # Title
+        title = self.font_label.render(f"Scheletro (zoom {self.zoom}x)", True, (200, 200, 200))
+        surface.blit(title, (self.panel_x + 5, self.panel_y + 3))
+
+    def _render_parts_preview(self, surface: pygame.Surface, project, palette_colors: list):
+        """Render composited parts as semi-transparent preview."""
+        if not palette_colors or not project.parts:
+            return
+        frame = project.render_frame(0, 0)  # will use current bone angles
+        ox, oy = project.origin_x, project.origin_y
+        h, w = frame.shape
+        for py in range(h):
+            for px in range(w):
+                c = frame[py, px]
+                if c != 0xFF and c < len(palette_colors):
+                    sx, sy = self._world_to_screen(px + 0.5, py + 0.5, ox, oy)
+                    rect = pygame.Rect(sx - self.zoom // 2, sy - self.zoom // 2,
+                                       self.zoom, self.zoom)
+                    color = palette_colors[c]
+                    ps = pygame.Surface((self.zoom, self.zoom), pygame.SRCALPHA)
+                    ps.fill((*color, self.COLOR_PART_GHOST))
+                    surface.blit(ps, rect)
+
+    def handle_click(self, mx: int, my: int, project, mods: int = 0) -> bool:
+        """Handle left click on skeleton canvas. Returns True if consumed."""
+        if not pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h).collidepoint(mx, my):
+            return False
+
+        sk = project.skeleton
+        ox, oy = project.origin_x, project.origin_y
+        sk.resolve(ox, oy)
+
+        # Find closest bone endpoint
+        best_bone = None
+        best_dist = 15  # pixel threshold
+        for bone in sk.get_ordered_bones():
+            if bone.length <= 0:
+                continue
+            ex, ey = bone.endpoint()
+            esx, esy = self._world_to_screen(ex, ey, ox, oy)
+            d = math.hypot(mx - esx, my - esy)
+            if d < best_dist:
+                best_dist = d
+                best_bone = bone
+
+        if best_bone:
+            self.selected_bone = best_bone.name
+            self.dragging_bone = True
+            self.drag_length = bool(mods & pygame.KMOD_CTRL)
+            return True
+
+        # Check bone lines
+        best_bone = None
+        best_dist = 10
+        for bone in sk.get_ordered_bones():
+            if bone.length <= 0:
+                continue
+            bx, by = self._world_to_screen(bone.world_x, bone.world_y, ox, oy)
+            ex, ey = bone.endpoint()
+            esx, esy = self._world_to_screen(ex, ey, ox, oy)
+            d = self._point_line_dist(mx, my, bx, by, esx, esy)
+            if d < best_dist:
+                best_dist = d
+                best_bone = bone
+
+        if best_bone:
+            self.selected_bone = best_bone.name
+            return True
+
+        self.selected_bone = None
+        return True
+
+    def handle_drag(self, mx: int, my: int, project) -> bool:
+        """Handle drag to rotate/resize selected bone."""
+        if not self.dragging_bone or not self.selected_bone:
+            return False
+        sk = project.skeleton
+        if self.selected_bone not in sk.bones:
+            return False
+        bone = sk.bones[self.selected_bone]
+        ox, oy = project.origin_x, project.origin_y
+        wx, wy = self._screen_to_world(mx, my, ox, oy)
+
+        if self.drag_length:
+            # Adjust length
+            dx = wx - bone.world_x
+            dy = wy - bone.world_y
+            bone.length = max(1, math.hypot(dx, dy))
+        else:
+            # Adjust angle
+            dx = wx - bone.world_x
+            dy = wy - bone.world_y
+            new_world_angle = math.atan2(dy, dx)
+            parent_world_angle = bone.parent.world_angle if bone.parent else 0
+            bone.angle = new_world_angle - parent_world_angle
+
+        sk.resolve(ox, oy)
+        return True
+
+    def handle_drag_end(self):
+        self.dragging_bone = False
+
+    def handle_scroll(self, direction: int, mx: int, my: int) -> bool:
+        if not pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h).collidepoint(mx, my):
+            return False
+        idx = self.ZOOM_LEVELS.index(self.zoom) if self.zoom in self.ZOOM_LEVELS else 3
+        if direction > 0:
+            idx = min(len(self.ZOOM_LEVELS) - 1, idx + 1)
+        else:
+            idx = max(0, idx - 1)
+        self.zoom = self.ZOOM_LEVELS[idx]
+        return True
+
+    @staticmethod
+    def _point_line_dist(px, py, x1, y1, x2, y2) -> float:
+        dx, dy = x2 - x1, y2 - y1
+        if dx == 0 and dy == 0:
+            return math.hypot(px - x1, py - y1)
+        t = max(0, min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)))
+        proj_x = x1 + t * dx
+        proj_y = y1 + t * dy
+        return math.hypot(px - proj_x, py - proj_y)

@@ -1,0 +1,141 @@
+"""Save/load skeleton projects as JSON .skel files."""
+
+import json
+import base64
+import numpy as np
+from typing import Optional
+from .skeleton import Bone, Skeleton, SkeletonPart, Keyframe, Animation, SkeletonProject
+
+
+class SkeletonFormat:
+    EXTENSION = '.skel'
+
+    @staticmethod
+    def save(filepath: str, project: SkeletonProject) -> bool:
+        try:
+            data = {
+                'version': 1,
+                'sprite_size': [project.sprite_w, project.sprite_h],
+                'origin': [project.origin_x, project.origin_y],
+                'skeleton': SkeletonFormat._serialize_skeleton(project.skeleton),
+                'parts': [SkeletonFormat._serialize_part(p) for p in project.parts],
+                'animations': [SkeletonFormat._serialize_animation(a) for a in project.animations],
+            }
+            with open(filepath, 'w') as f:
+                json.dump(data, f, indent=2)
+            return True
+        except Exception as e:
+            print(f"Error saving skeleton: {e}")
+            return False
+
+    @staticmethod
+    def load(filepath: str) -> Optional[SkeletonProject]:
+        try:
+            with open(filepath, 'r') as f:
+                data = json.load(f)
+            proj = SkeletonProject()
+            proj.sprite_w, proj.sprite_h = data.get('sprite_size', [32, 32])
+            proj.origin_x, proj.origin_y = data.get('origin', [16, 28])
+            proj.skeleton = SkeletonFormat._deserialize_skeleton(data.get('skeleton', {}))
+            proj.parts = [SkeletonFormat._deserialize_part(p) for p in data.get('parts', [])]
+            proj.animations = [SkeletonFormat._deserialize_animation(a) for a in data.get('animations', [])]
+            return proj
+        except Exception as e:
+            print(f"Error loading skeleton: {e}")
+            return None
+
+    # -- Serialization helpers --
+
+    @staticmethod
+    def _serialize_skeleton(sk: Skeleton) -> dict:
+        bones = []
+        for bone in sk.get_ordered_bones():
+            bones.append({
+                'name': bone.name,
+                'parent': bone.parent.name if bone.parent else None,
+                'length': bone.length,
+                'angle': bone.angle,
+                'order': bone.order,
+            })
+        return {'name': sk.name, 'bones': bones}
+
+    @staticmethod
+    def _deserialize_skeleton(data: dict) -> Skeleton:
+        sk = Skeleton(data.get('name', 'skeleton'))
+        bones_data = data.get('bones', [])
+        if not bones_data:
+            return sk
+        # First entry should be root
+        root_data = bones_data[0]
+        sk.root.length = root_data.get('length', 0)
+        sk.root.angle = root_data.get('angle', 0)
+        sk.root.order = root_data.get('order', 0)
+        for bd in bones_data[1:]:
+            sk.add_bone(
+                bd['name'],
+                bd.get('parent', 'root'),
+                bd.get('length', 10),
+                bd.get('angle', 0),
+                bd.get('order', 0),
+            )
+        return sk
+
+    @staticmethod
+    def _serialize_part(part: SkeletonPart) -> dict:
+        h, w = part.pixels.shape
+        raw = part.pixels.tobytes()
+        return {
+            'name': part.name,
+            'bone': part.bone_name,
+            'size': [w, h],
+            'anchor': [part.anchor_x, part.anchor_y],
+            'z_order': part.z_order,
+            'visible': part.visible,
+            'pixels_b64': base64.b64encode(raw).decode('ascii'),
+        }
+
+    @staticmethod
+    def _deserialize_part(data: dict) -> SkeletonPart:
+        w, h = data.get('size', [8, 8])
+        part = SkeletonPart(data['name'], data.get('bone', 'root'), w, h)
+        part.anchor_x, part.anchor_y = data.get('anchor', [w // 2, h // 2])
+        part.z_order = data.get('z_order', 0)
+        part.visible = data.get('visible', True)
+        b64 = data.get('pixels_b64', '')
+        if b64:
+            raw = base64.b64decode(b64)
+            part.pixels = np.frombuffer(raw, dtype=np.uint8).reshape((h, w)).copy()
+        return part
+
+    @staticmethod
+    def _serialize_animation(anim: Animation) -> dict:
+        return {
+            'name': anim.name,
+            'total_frames': anim.total_frames,
+            'fps': anim.fps,
+            'loop': anim.loop,
+            'keyframes': [
+                {
+                    'frame': kf.frame_index,
+                    'angles': kf.bone_angles,
+                    'easing': kf.easing,
+                }
+                for kf in anim.keyframes
+            ],
+        }
+
+    @staticmethod
+    def _deserialize_animation(data: dict) -> Animation:
+        anim = Animation(
+            data.get('name', 'anim'),
+            data.get('total_frames', 4),
+            data.get('fps', 8),
+        )
+        anim.loop = data.get('loop', True)
+        for kfd in data.get('keyframes', []):
+            kf = Keyframe(kfd.get('frame', 0))
+            kf.bone_angles = {k: float(v) for k, v in kfd.get('angles', {}).items()}
+            kf.easing = kfd.get('easing', 'linear')
+            anim.keyframes.append(kf)
+        anim.keyframes.sort(key=lambda k: k.frame_index)
+        return anim
