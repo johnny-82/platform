@@ -106,6 +106,9 @@ class SkeletonPart:
         self.pixels = np.full((height, width), self.TRANSPARENT, dtype=np.uint8)
         self.anchor_x = width // 2
         self.anchor_y = height // 2
+        # Second anchor (tip of bone). None = single-anchor mode (use bone angle)
+        self.anchor2_x = None
+        self.anchor2_y = None
         self.z_order = 0
         self.visible = True
 
@@ -125,6 +128,8 @@ class Keyframe:
     def __init__(self, frame_index: int = 0):
         self.frame_index = frame_index
         self.bone_angles: Dict[str, float] = {}  # bone_name -> angle
+        self.offset_x: float = 0.0  # per-keyframe origin offset
+        self.offset_y: float = 0.0
         self.easing = 'linear'
 
 
@@ -138,11 +143,20 @@ class Animation:
         self.loop = True
         self.keyframes: List[Keyframe] = []
 
-    def add_keyframe(self, frame_index: int, bone_angles: Dict[str, float]) -> Keyframe:
+    def add_keyframe(self, frame_index: int, bone_angles: Dict[str, float],
+                     offset_x: float = 0.0, offset_y: float = 0.0) -> Keyframe:
+        # Preserve offset from existing keyframe at same index if not specified
+        for old_kf in self.keyframes:
+            if old_kf.frame_index == frame_index:
+                if offset_x == 0.0 and offset_y == 0.0:
+                    offset_x, offset_y = old_kf.offset_x, old_kf.offset_y
+                break
         # Replace existing keyframe at same index
         self.keyframes = [kf for kf in self.keyframes if kf.frame_index != frame_index]
         kf = Keyframe(frame_index)
         kf.bone_angles = dict(bone_angles)
+        kf.offset_x = offset_x
+        kf.offset_y = offset_y
         self.keyframes.append(kf)
         self.keyframes.sort(key=lambda k: k.frame_index)
         return kf
@@ -152,14 +166,13 @@ class Animation:
         self.keyframes = [kf for kf in self.keyframes if kf.frame_index != frame_index]
         return len(self.keyframes) < before
 
-    def get_pose_at(self, frame: float) -> Dict[str, float]:
-        """Interpolate bone angles at given frame."""
+    def _find_surrounding(self, frame: float):
+        """Find surrounding keyframes and interpolation t for a given frame."""
         if not self.keyframes:
-            return {}
+            return None, None, 0.0
         if len(self.keyframes) == 1:
-            return dict(self.keyframes[0].bone_angles)
+            return self.keyframes[0], self.keyframes[0], 0.0
 
-        # Find surrounding keyframes
         kf_before = self.keyframes[0]
         kf_after = self.keyframes[-1]
         for kf in self.keyframes:
@@ -170,19 +183,27 @@ class Animation:
                 break
 
         if kf_before is kf_after or kf_before.frame_index == kf_after.frame_index:
-            return dict(kf_before.bone_angles)
+            return kf_before, kf_before, 0.0
 
-        # Interpolate
         t = (frame - kf_before.frame_index) / (kf_after.frame_index - kf_before.frame_index)
         t = max(0.0, min(1.0, t))
 
-        # Apply easing
         if kf_before.easing == 'ease_in':
             t = t * t
         elif kf_before.easing == 'ease_out':
             t = 1.0 - (1.0 - t) ** 2
         elif kf_before.easing == 'ease_in_out':
             t = 3 * t * t - 2 * t * t * t
+
+        return kf_before, kf_after, t
+
+    def get_pose_at(self, frame: float) -> Dict[str, float]:
+        """Interpolate bone angles at given frame."""
+        kf_before, kf_after, t = self._find_surrounding(frame)
+        if kf_before is None:
+            return {}
+        if kf_before is kf_after:
+            return dict(kf_before.bone_angles)
 
         all_bones = set(kf_before.bone_angles.keys()) | set(kf_after.bone_angles.keys())
         result = {}
@@ -193,6 +214,17 @@ class Animation:
             diff = math.atan2(math.sin(b - a), math.cos(b - a))
             result[bone_name] = a + diff * t
         return result
+
+    def get_offset_at(self, frame: float) -> Tuple[float, float]:
+        """Interpolate origin offset at given frame."""
+        kf_before, kf_after, t = self._find_surrounding(frame)
+        if kf_before is None:
+            return 0.0, 0.0
+        if kf_before is kf_after:
+            return kf_before.offset_x, kf_before.offset_y
+        ox = kf_before.offset_x + (kf_after.offset_x - kf_before.offset_x) * t
+        oy = kf_before.offset_y + (kf_after.offset_y - kf_before.offset_y) * t
+        return ox, oy
 
 
 class SkeletonProject:
@@ -206,6 +238,8 @@ class SkeletonProject:
         self.origin_y = 28
         self.sprite_w = 32
         self.sprite_h = 32
+        self.current_off_x = 0.0  # runtime offset from animation keyframes
+        self.current_off_y = 0.0
 
     def render_frame(self, animation_idx: int, frame: float,
                      palette_colors: list = None) -> np.ndarray:
@@ -214,10 +248,12 @@ class SkeletonProject:
         output = np.full((self.sprite_h, self.sprite_w), SkeletonPart.TRANSPARENT,
                          dtype=np.uint8)
 
-        # Get pose
+        # Get pose and offset
+        off_x, off_y = 0.0, 0.0
         if 0 <= animation_idx < len(self.animations):
             anim = self.animations[animation_idx]
             pose = anim.get_pose_at(frame)
+            off_x, off_y = anim.get_offset_at(frame)
         else:
             pose = {}
 
@@ -226,7 +262,7 @@ class SkeletonProject:
             if bone_name in self.skeleton.bones:
                 self.skeleton.bones[bone_name].angle = angle
 
-        self.skeleton.resolve(self.origin_x, self.origin_y)
+        self.skeleton.resolve(self.origin_x + off_x, self.origin_y + off_y)
 
         # Sort parts by z_order
         sorted_parts = sorted(self.parts, key=lambda p: p.z_order)
@@ -241,14 +277,42 @@ class SkeletonProject:
 
         return output
 
+    def render_current_pose(self) -> np.ndarray:
+        """Composite all parts using current bone angles (no animation pose applied).
+        Returns a (sprite_h, sprite_w) uint8 array of palette indices."""
+        output = np.full((self.sprite_h, self.sprite_w), SkeletonPart.TRANSPARENT,
+                         dtype=np.uint8)
+        self.skeleton.resolve(self.origin_x + self.current_off_x,
+                              self.origin_y + self.current_off_y)
+        sorted_parts = sorted(self.parts, key=lambda p: p.z_order)
+        for part in sorted_parts:
+            if not part.visible:
+                continue
+            if part.bone_name not in self.skeleton.bones:
+                continue
+            bone = self.skeleton.bones[part.bone_name]
+            self._blit_rotated_part(output, part, bone)
+        return output
+
     def _blit_rotated_part(self, output: np.ndarray, part: SkeletonPart, bone: Bone):
-        """Blit a part rotated by bone's world_angle onto output."""
+        """Blit a part rotated by bone's world_angle onto output.
+        With 2-point anchoring: anchor1 maps to bone base, rotation aligns
+        anchor1->anchor2 vector with the bone direction."""
         ph, pw = part.pixels.shape
-        angle = bone.world_angle
-        cos_a = math.cos(-angle)
-        sin_a = math.sin(-angle)
         ax, ay = part.anchor_x, part.anchor_y
         bx, by = bone.world_x, bone.world_y
+
+        if part.anchor2_x is not None and part.anchor2_y is not None:
+            # 2-point: compute rotation to align anchor1->anchor2 with bone direction
+            dx_a = part.anchor2_x - ax
+            dy_a = part.anchor2_y - ay
+            part_angle = math.atan2(dy_a, dx_a)
+            angle = bone.world_angle - part_angle
+        else:
+            angle = bone.world_angle
+
+        cos_a = math.cos(-angle)
+        sin_a = math.sin(-angle)
         oh, ow = output.shape
 
         # Compute bounding box of rotated part in world coords

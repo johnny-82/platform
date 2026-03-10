@@ -36,6 +36,8 @@ class TimelineEditor:
         self._btn_rects = {}
         self._dragging_scrubber = False
         self._scroll_offset = 0
+        self._clipboard_angles = None  # copied keyframe bone angles
+        self._clipboard_offset = (0.0, 0.0)  # copied keyframe offset
 
     def render(self, surface: pygame.Surface, animation, skeleton):
         panel = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
@@ -65,11 +67,28 @@ class TimelineEditor:
             ("Frames+", (60, 60, 80)),
             ("FPS-", (60, 60, 80)),
             ("FPS+", (60, 60, 80)),
+            ("Copia", (80, 70, 100)),
+            ("Incolla", (80, 70, 100)),
+            ("KF<", (70, 70, 80)),
+            ("KF>", (70, 70, 80)),
+            ("All<", (90, 70, 70)),
+            ("All>", (90, 70, 70)),
+            ("OX-", (70, 70, 90)),
+            ("OX+", (70, 70, 90)),
+            ("OY-", (70, 70, 90)),
+            ("OY+", (70, 70, 90)),
+            ("FlipH", (90, 80, 60)),
+            ("FlipV", (90, 80, 60)),
         ]
         bx = self.panel_x + 5
+        row_y = ctrl_y
+        max_x = self.panel_x + self.panel_w - 5
         for label, color in btn_defs:
             bw = max(45, self.font_small.size(label)[0] + 12)
-            rect = pygame.Rect(bx, ctrl_y, bw, 20)
+            if bx + bw > max_x:
+                bx = self.panel_x + 5
+                row_y += 23
+            rect = pygame.Rect(bx, row_y, bw, 20)
             self._btn_rects[label] = rect
             pygame.draw.rect(surface, color, rect)
             pygame.draw.rect(surface, (120, 120, 120), rect, 1)
@@ -79,10 +98,10 @@ class TimelineEditor:
 
         # Frame counter
         fc = self.font_label.render(f"Frame: {self.current_frame + 1}/{animation.total_frames}", True, (255, 255, 200))
-        surface.blit(fc, (bx + 10, ctrl_y + 2))
+        surface.blit(fc, (bx + 10, row_y + 2))
 
         # Timeline track
-        track_y = ctrl_y + 30
+        track_y = row_y + 30
         self._track_x = self.panel_x + 5
         self._track_y = track_y
         self._track_w = self.panel_w - 10
@@ -132,7 +151,10 @@ class TimelineEditor:
                 break
 
         if kf_at_current and kf_at_current.bone_angles:
-            lbl = self.font_small.render("Keyframe angoli:", True, (180, 180, 100))
+            off_str = ""
+            if kf_at_current.offset_x != 0 or kf_at_current.offset_y != 0:
+                off_str = f"  |  Offset: ({kf_at_current.offset_x:.0f}, {kf_at_current.offset_y:.0f})"
+            lbl = self.font_small.render(f"Keyframe angoli:{off_str}", True, (180, 180, 100))
             surface.blit(lbl, (self.panel_x + 5, info_y))
             info_y += 16
             for bone_name, angle in kf_at_current.bone_angles.items():
@@ -202,6 +224,125 @@ class TimelineEditor:
             animation.fps = max(1, animation.fps - 1)
         elif label == "FPS+":
             animation.fps = min(30, animation.fps + 1)
+        elif label == "Copia":
+            # Copy keyframe at current frame
+            for kf in animation.keyframes:
+                if kf.frame_index == self.current_frame:
+                    self._clipboard_angles = dict(kf.bone_angles)
+                    self._clipboard_offset = (kf.offset_x, kf.offset_y)
+                    break
+        elif label == "Incolla":
+            # Paste copied keyframe at current frame
+            if self._clipboard_angles is not None:
+                animation.add_keyframe(self.current_frame, dict(self._clipboard_angles),
+                                       self._clipboard_offset[0], self._clipboard_offset[1])
+                # Apply pasted angles to skeleton
+                for bone_name, angle in self._clipboard_angles.items():
+                    if bone_name in skeleton.bones:
+                        skeleton.bones[bone_name].angle = angle
+        elif label == "KF<":
+            # Move keyframe at current frame one position left
+            self._move_keyframe(animation, self.current_frame, -1)
+        elif label == "KF>":
+            # Move keyframe at current frame one position right
+            self._move_keyframe(animation, self.current_frame, +1)
+        elif label == "All<":
+            self._move_all_keyframes(animation, -1)
+        elif label == "All>":
+            self._move_all_keyframes(animation, +1)
+        elif label in ("OX-", "OX+", "OY-", "OY+"):
+            self._adjust_kf_offset(animation, label)
+        elif label == "FlipH":
+            self._flip_keyframe(animation, skeleton, horizontal=True)
+        elif label == "FlipV":
+            self._flip_keyframe(animation, skeleton, horizontal=False)
+
+    def _flip_keyframe(self, animation, skeleton, horizontal: bool):
+        """Flip bone angles in current keyframe horizontally or vertically."""
+        kf = None
+        for k in animation.keyframes:
+            if k.frame_index == self.current_frame:
+                kf = k
+                break
+        if kf is None or not kf.bone_angles:
+            return
+
+        new_angles = {}
+        for bn, angle in kf.bone_angles.items():
+            if horizontal:
+                # Direct children of root: pi - angle; deeper bones: -angle
+                if bn in skeleton.bones and skeleton.bones[bn].parent is not None:
+                    if skeleton.bones[bn].parent.name == "root":
+                        new_angles[bn] = math.pi - angle
+                    else:
+                        new_angles[bn] = -angle
+                else:
+                    new_angles[bn] = -angle
+            else:
+                new_angles[bn] = -angle
+
+        kf.bone_angles = new_angles
+        if horizontal:
+            kf.offset_x = -kf.offset_x
+        else:
+            kf.offset_y = -kf.offset_y
+
+        # Apply flipped angles to skeleton for immediate visual feedback
+        for bn, angle in new_angles.items():
+            if bn in skeleton.bones:
+                skeleton.bones[bn].angle = angle
+
+    def _adjust_kf_offset(self, animation, label: str):
+        """Adjust offset_x/offset_y of keyframe at current frame."""
+        kf = None
+        for k in animation.keyframes:
+            if k.frame_index == self.current_frame:
+                kf = k
+                break
+        if kf is None:
+            return
+        if label == "OX-":
+            kf.offset_x -= 1
+        elif label == "OX+":
+            kf.offset_x += 1
+        elif label == "OY-":
+            kf.offset_y -= 1
+        elif label == "OY+":
+            kf.offset_y += 1
+
+    def _move_all_keyframes(self, animation, direction: int):
+        """Shift all keyframes by direction (-1 or +1)."""
+        if not animation.keyframes:
+            return
+        # Check bounds: no keyframe should go out of range
+        if direction < 0 and animation.keyframes[0].frame_index <= 0:
+            return
+        if direction > 0 and animation.keyframes[-1].frame_index >= animation.total_frames - 1:
+            return
+        for kf in animation.keyframes:
+            kf.frame_index += direction
+        self.current_frame = max(0, min(animation.total_frames - 1, self.current_frame + direction))
+
+    def _move_keyframe(self, animation, frame_index: int, direction: int):
+        """Move a keyframe by direction (-1 or +1). Also moves the scrubber."""
+        target = frame_index + direction
+        if target < 0 or target >= animation.total_frames:
+            return
+        # Find keyframe at current position
+        src_kf = None
+        for kf in animation.keyframes:
+            if kf.frame_index == frame_index:
+                src_kf = kf
+                break
+        if src_kf is None:
+            return
+        # Check if target already has a keyframe
+        for kf in animation.keyframes:
+            if kf.frame_index == target:
+                return  # blocked, don't overwrite
+        src_kf.frame_index = target
+        animation.keyframes.sort(key=lambda k: k.frame_index)
+        self.current_frame = target
 
     def update(self, dt: float, animation):
         """Advance playback."""

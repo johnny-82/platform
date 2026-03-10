@@ -3,6 +3,7 @@
 import pygame
 import sys
 import math
+import os
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -12,6 +13,184 @@ from editors.part_editor import PartEditor
 from editors.timeline_editor import TimelineEditor
 
 
+class FilePicker:
+    """Simple in-app file picker overlay."""
+
+    COLOR_BG = (35, 35, 40)
+    COLOR_ITEM = (50, 50, 55)
+    COLOR_ITEM_SEL = (60, 80, 120)
+    COLOR_BORDER = (100, 100, 100)
+
+    def __init__(self):
+        self.active = False
+        self.title = ""
+        self.directory = ""
+        self.extension = ""
+        self.files = []
+        self.scroll = 0
+        self.callback = None
+        self.allow_new = False  # show "new file" text input
+        self.new_name = ""
+        self._item_rects = []
+        self._close_rect = None
+        self._new_rect = None
+        self.font = pygame.font.Font(None, 22)
+        self.font_small = pygame.font.Font(None, 18)
+        self.font_title = pygame.font.Font(None, 26)
+
+    def open(self, title: str, directory: str, extension: str, callback, allow_new=False):
+        self.active = True
+        self.title = title
+        self.directory = directory
+        self.extension = extension
+        self.callback = callback
+        self.allow_new = allow_new
+        self.new_name = ""
+        self.scroll = 0
+        self._scan_files()
+
+    def _scan_files(self):
+        self.files = []
+        d = Path(self.directory)
+        if d.is_dir():
+            for f in sorted(d.iterdir()):
+                if f.suffix == self.extension:
+                    self.files.append(f)
+
+    def render(self, surface: pygame.Surface):
+        if not self.active:
+            return
+        sw, sh = surface.get_size()
+        # Dim background
+        overlay = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 140))
+        surface.blit(overlay, (0, 0))
+
+        # Panel
+        pw, ph = 400, 500
+        px = (sw - pw) // 2
+        py = (sh - ph) // 2
+        panel = pygame.Rect(px, py, pw, ph)
+        pygame.draw.rect(surface, self.COLOR_BG, panel)
+        pygame.draw.rect(surface, self.COLOR_BORDER, panel, 2)
+
+        # Title
+        t = self.font_title.render(self.title, True, (220, 220, 220))
+        surface.blit(t, (px + 10, py + 8))
+
+        # Close button
+        self._close_rect = pygame.Rect(px + pw - 30, py + 5, 24, 24)
+        pygame.draw.rect(surface, (120, 50, 50), self._close_rect)
+        pygame.draw.rect(surface, self.COLOR_BORDER, self._close_rect, 1)
+        t = self.font.render("X", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self._close_rect.center))
+
+        # Directory label
+        dir_lbl = self.font_small.render(str(self.directory), True, (120, 120, 120))
+        surface.blit(dir_lbl, (px + 10, py + 34))
+
+        # File list
+        list_y = py + 54
+        max_visible = 18
+        self._item_rects = []
+        for i in range(max_visible):
+            idx = self.scroll + i
+            if idx >= len(self.files):
+                break
+            f = self.files[idx]
+            ry = list_y + i * 22
+            rect = pygame.Rect(px + 8, ry, pw - 16, 20)
+            self._item_rects.append((rect, idx))
+            pygame.draw.rect(surface, self.COLOR_ITEM, rect)
+            pygame.draw.rect(surface, (70, 70, 70), rect, 1)
+            t = self.font_small.render(f.name, True, (200, 200, 200))
+            surface.blit(t, (rect.x + 6, rect.y + 3))
+
+        if not self.files:
+            t = self.font_small.render("(nessun file trovato)", True, (100, 100, 100))
+            surface.blit(t, (px + 10, list_y + 10))
+
+        # New file input
+        if self.allow_new:
+            new_y = py + ph - 36
+            t = self.font_small.render("Nuovo:", True, (180, 180, 180))
+            surface.blit(t, (px + 10, new_y + 3))
+            self._new_rect = pygame.Rect(px + 60, new_y, pw - 130, 22)
+            pygame.draw.rect(surface, (50, 50, 60), self._new_rect)
+            pygame.draw.rect(surface, self.COLOR_BORDER, self._new_rect, 1)
+            nt = self.font_small.render(self.new_name + "_", True, (220, 220, 220))
+            surface.blit(nt, (self._new_rect.x + 4, self._new_rect.y + 3))
+            # OK button
+            ok_rect = pygame.Rect(px + pw - 60, new_y, 50, 22)
+            self._ok_rect = ok_rect
+            pygame.draw.rect(surface, (60, 100, 60), ok_rect)
+            pygame.draw.rect(surface, self.COLOR_BORDER, ok_rect, 1)
+            t = self.font_small.render("OK", True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=ok_rect.center))
+        else:
+            self._new_rect = None
+            self._ok_rect = None
+
+    def handle_click(self, mx, my) -> bool:
+        if not self.active:
+            return False
+        # Close
+        if self._close_rect and self._close_rect.collidepoint(mx, my):
+            self.active = False
+            return True
+        # File items
+        for rect, idx in self._item_rects:
+            if rect.collidepoint(mx, my):
+                self.active = False
+                if self.callback:
+                    self.callback(str(self.files[idx]))
+                return True
+        # OK button for new file
+        if self._ok_rect and self._ok_rect.collidepoint(mx, my):
+            if self.new_name.strip():
+                name = self.new_name.strip()
+                if not name.endswith(self.extension):
+                    name += self.extension
+                filepath = str(Path(self.directory) / name)
+                self.active = False
+                if self.callback:
+                    self.callback(filepath)
+                return True
+        return True  # consume click inside overlay
+
+    def handle_key(self, event) -> bool:
+        if not self.active:
+            return False
+        if event.key == pygame.K_ESCAPE:
+            self.active = False
+            return True
+        if self.allow_new and self._new_rect:
+            if event.key == pygame.K_BACKSPACE:
+                self.new_name = self.new_name[:-1]
+            elif event.key == pygame.K_RETURN:
+                if self.new_name.strip():
+                    name = self.new_name.strip()
+                    if not name.endswith(self.extension):
+                        name += self.extension
+                    filepath = str(Path(self.directory) / name)
+                    self.active = False
+                    if self.callback:
+                        self.callback(filepath)
+            elif event.unicode and event.unicode.isprintable():
+                self.new_name += event.unicode
+            return True
+        return True
+
+    def handle_scroll(self, direction) -> bool:
+        if not self.active:
+            return False
+        if direction > 0:
+            self.scroll = max(0, self.scroll - 2)
+        else:
+            self.scroll = min(max(0, len(self.files) - 18), self.scroll + 2)
+        return True
+
+
 class SkeletonEditorApp:
     """Main application for the skeleton animation editor."""
 
@@ -19,6 +198,21 @@ class SkeletonEditorApp:
     HEIGHT = 1080
     BG_COLOR = (40, 40, 40)
     TITLE = "Skeleton Animation Editor"
+
+    # Layout constants
+    TOOLBAR_H = 30
+    TOP_Y = 30
+    TOP_H = 730
+    BOT_Y = 765
+    BOT_H = 310
+    ANIM_W = 198
+    BONE_CANVAS_X = 210
+    BONE_CANVAS_W = 700
+    PART_X = 920
+    PART_W = 400
+    PREVIEW_X = 1330
+    BONE_TREE_W = 300
+    TIMELINE_X = 305
 
     def __init__(self, assets_path: str = None):
         pygame.init()
@@ -40,13 +234,15 @@ class SkeletonEditorApp:
         # Current animation
         self.current_anim_idx = 0
         self.anim_scroll = 0
+        self.bone_tree_scroll = 0
 
         # Panels
-        # Layout: anim_list(200) | bone_canvas(700) | part_editor(400) | preview(remaining)
-        # Bottom: bone_tree(200) | timeline(rest)
-        self.bone_editor = BoneEditor(210, 30, 700, 600)
-        self.part_editor = PartEditor(920, 30, 400, 600)
-        self.timeline = TimelineEditor(210, 640, 1700, 280)
+        self.bone_editor = BoneEditor(self.BONE_CANVAS_X, self.TOP_Y,
+                                       self.BONE_CANVAS_W, self.TOP_H)
+        self.part_editor = PartEditor(self.PART_X, self.TOP_Y,
+                                       self.PART_W, self.TOP_H)
+        self.timeline = TimelineEditor(self.TIMELINE_X, self.BOT_Y,
+                                        self.WIDTH - self.TIMELINE_X - 5, self.BOT_H)
 
         # Fonts
         self.font_label = pygame.font.Font(None, 22)
@@ -59,16 +255,24 @@ class SkeletonEditorApp:
         self._anim_list_rects = []
         self._bone_tree_rects = []
         self._toolbar_btn_rects = {}
+        self._bone_edit_rects = {}  # rects for bone editing controls
+
+        # Bone editing
+        self._editing_bone_name = False
+        self._bone_name_text = ""
+
+        # File picker
+        self.file_picker = FilePicker()
 
         # Preview
-        self.preview_x = 1330
-        self.preview_y = 30
+        self.preview_x = self.PREVIEW_X
+        self.preview_y = self.TOP_Y
         self.preview_zoom = 6
 
     def _load_palette(self):
-        pal_file = self.assets_path / 'palette.pal'
+        pal_file = self.assets_path / 'bg_pal.raw'
         if pal_file.exists():
-            self.palette.load(str(pal_file))
+            self.palette.load_raw(str(pal_file))
 
     def _get_palette_colors(self):
         if self._palette_colors is None:
@@ -94,13 +298,20 @@ class SkeletonEditorApp:
     def _update(self, dt: float):
         anim = self._current_animation()
         self.timeline.update(dt, anim)
-        # Apply current pose to skeleton
+        # Apply current pose to skeleton (skip when user is dragging a bone)
         if anim:
-            pose = anim.get_pose_at(self.timeline.current_frame)
-            for bone_name, angle in pose.items():
-                if bone_name in self.project.skeleton.bones:
-                    self.project.skeleton.bones[bone_name].angle = angle
-            self.project.skeleton.resolve(self.project.origin_x, self.project.origin_y)
+            off_x, off_y = anim.get_offset_at(self.timeline.current_frame)
+            self.project.current_off_x = off_x
+            self.project.current_off_y = off_y
+            if not (self.mouse_dragging and self.drag_target == 'bone'):
+                pose = anim.get_pose_at(self.timeline.current_frame)
+                for bone_name, angle in pose.items():
+                    if bone_name in self.project.skeleton.bones:
+                        self.project.skeleton.bones[bone_name].angle = angle
+                self.project.skeleton.resolve(self.project.origin_x + off_x, self.project.origin_y + off_y)
+        else:
+            self.project.current_off_x = 0.0
+            self.project.current_off_y = 0.0
 
     # -- Rendering --
 
@@ -131,6 +342,9 @@ class SkeletonEditorApp:
         # Preview
         self._render_preview(pal)
 
+        # File picker overlay (on top of everything)
+        self.file_picker.render(self.screen)
+
     def _render_toolbar(self):
         self._toolbar_btn_rects = {}
         bx = 5
@@ -141,27 +355,62 @@ class SkeletonEditorApp:
             ("Salva", (60, 100, 60)),
             ("Esporta .spr", (120, 100, 60)),
             ("Umanoide", (80, 80, 120)),
+            ("Palette", (100, 80, 120)),
+            ("Scala+", (80, 100, 80)),
+            ("Scala-", (80, 100, 80)),
         ]:
-            bw = max(60, self.font_btn.size(label)[0] + 16)
+            bw = max(50, self.font_btn.size(label)[0] + 14)
             rect = pygame.Rect(bx, by, bw, 24)
             self._toolbar_btn_rects[label] = rect
             pygame.draw.rect(self.screen, color, rect)
             pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
             t = self.font_small.render(label, True, (255, 255, 255))
             self.screen.blit(t, t.get_rect(center=rect.center))
-            bx += bw + 4
+            bx += bw + 3
+
+        # Sprite size controls
+        bx += 8
+        sz_lbl = self.font_small.render(
+            f"Sprite: {self.project.sprite_w}x{self.project.sprite_h}", True, (180, 180, 180))
+        self.screen.blit(sz_lbl, (bx, by + 5))
+        bx += sz_lbl.get_width() + 4
+        for label in ["W-", "W+", "H-", "H+"]:
+            rect = pygame.Rect(bx, by + 1, 28, 22)
+            self._toolbar_btn_rects[f"sz_{label}"] = rect
+            pygame.draw.rect(self.screen, (60, 60, 80), rect)
+            pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
+            t = self.font_small.render(label, True, (255, 255, 255))
+            self.screen.blit(t, t.get_rect(center=rect.center))
+            bx += 31
+
+        # Origin controls
+        bx += 4
+        orig_lbl = self.font_small.render(
+            f"Orig: ({self.project.origin_x},{self.project.origin_y})", True, (180, 180, 180))
+        self.screen.blit(orig_lbl, (bx, by + 5))
+        bx += orig_lbl.get_width() + 4
+        for label in ["OX-", "OX+", "OY-", "OY+"]:
+            rect = pygame.Rect(bx, by + 1, 32, 22)
+            self._toolbar_btn_rects[f"orig_{label}"] = rect
+            pygame.draw.rect(self.screen, (60, 60, 80), rect)
+            pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
+            t = self.font_small.render(label, True, (255, 255, 255))
+            self.screen.blit(t, t.get_rect(center=rect.center))
+            bx += 35
 
         # File info
+        bx += 8
         fname = Path(self.skel_filepath).name if self.skel_filepath else "(nuovo)"
         dirty_mark = " *" if self.dirty else ""
-        info = self.font_label.render(f"  {fname}{dirty_mark}", True, (180, 180, 180))
-        self.screen.blit(info, (bx + 10, by + 4))
+        info = self.font_label.render(f"{fname}{dirty_mark}", True, (180, 180, 180))
+        self.screen.blit(info, (bx, by + 4))
 
     def _render_anim_list(self):
         lx = 5
-        ly = 30
-        lw = 198
-        panel = pygame.Rect(lx, ly, lw, 600)
+        ly = self.TOP_Y
+        lw = self.ANIM_W
+        lh = self.TOP_H
+        panel = pygame.Rect(lx, ly, lw, lh)
         pygame.draw.rect(self.screen, (30, 30, 35), panel)
         pygame.draw.rect(self.screen, (80, 80, 80), panel, 1)
 
@@ -169,7 +418,7 @@ class SkeletonEditorApp:
         self.screen.blit(title, (lx + 5, ly + 3))
 
         self._anim_list_rects = []
-        max_vis = 20
+        max_vis = (lh - 60) // 22
         for i in range(max_vis):
             idx = self.anim_scroll + i
             if idx >= len(self.project.animations):
@@ -200,9 +449,9 @@ class SkeletonEditorApp:
 
     def _render_bone_tree(self):
         tx = 5
-        ty = 640
-        tw = 198
-        th = 280
+        ty = self.BOT_Y
+        tw = self.BONE_TREE_W
+        th = self.BOT_H
         panel = pygame.Rect(tx, ty, tw, th)
         pygame.draw.rect(self.screen, (30, 30, 35), panel)
         pygame.draw.rect(self.screen, (80, 80, 80), panel, 1)
@@ -210,36 +459,135 @@ class SkeletonEditorApp:
         title = self.font_label.render("Ossa", True, (200, 200, 200))
         self.screen.blit(title, (tx + 5, ty + 3))
 
+        # Split panel: bone list (top ~160px) | edit section (bottom)
+        list_h = 160
         self._bone_tree_rects = []
         ordered = self.project.skeleton.get_ordered_bones()
-        for i, bone in enumerate(ordered):
-            if i >= 22:
+        max_visible = (list_h - 28) // 16
+        for i in range(max_visible):
+            idx = self.bone_tree_scroll + i
+            if idx >= len(ordered):
                 break
+            bone = ordered[idx]
             depth = self.project.skeleton.get_depth(bone)
-            ry = ty + 24 + i * 18
-            rect = pygame.Rect(tx + 3, ry, tw - 6, 16)
+            ry = ty + 24 + i * 16
+            rect = pygame.Rect(tx + 3, ry, tw - 6, 14)
             self._bone_tree_rects.append((rect, bone.name))
             is_sel = bone.name == self.bone_editor.selected_bone
             bg = (60, 80, 120) if is_sel else (40, 40, 45)
             pygame.draw.rect(self.screen, bg, rect)
-            indent = "  " * depth
+            indent = "  " * min(depth, 4)
             deg = math.degrees(bone.angle)
-            lbl = f"{indent}{bone.name} ({deg:.0f}\u00b0)"
+            lbl = f"{indent}{bone.name} ({deg:.0f}\u00b0 L:{bone.length:.1f})"
             t = self.font_small.render(lbl, True, (220, 220, 220))
-            self.screen.blit(t, (rect.x + 3, rect.y + 1))
+            surface_rect = t.get_rect()
+            # Clip text to fit
+            self.screen.blit(t, (rect.x + 2, rect.y + 0),
+                             area=pygame.Rect(0, 0, rect.w - 4, rect.h))
+
+        # Scroll indicator
+        if len(ordered) > max_visible:
+            ind = self.font_small.render(
+                f"{self.bone_tree_scroll + 1}-{min(self.bone_tree_scroll + max_visible, len(ordered))}/{len(ordered)}",
+                True, (100, 100, 100))
+            self.screen.blit(ind, (tx + tw - ind.get_width() - 5, ty + 3))
 
         # Add/remove bone buttons
-        btn_y = ty + 24 + min(len(ordered), 22) * 18 + 4
+        btn_y = ty + list_h
         self._bone_btns = []
         for i, (label, color) in enumerate([
             ("+Bone", (60, 120, 60)), ("-Bone", (120, 60, 60)),
         ]):
-            rect = pygame.Rect(tx + 3 + i * 55, btn_y, 52, 20)
+            rect = pygame.Rect(tx + 3 + i * 55, btn_y, 52, 18)
             self._bone_btns.append((rect, label))
             pygame.draw.rect(self.screen, color, rect)
             pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
             t = self.font_small.render(label, True, (255, 255, 255))
             self.screen.blit(t, t.get_rect(center=rect.center))
+
+        # --- Bone edit section ---
+        edit_y = btn_y + 24
+        self._bone_edit_rects = {}
+        sel_name = self.bone_editor.selected_bone
+        if sel_name and sel_name in self.project.skeleton.bones:
+            bone = self.project.skeleton.bones[sel_name]
+
+            pygame.draw.line(self.screen, (60, 60, 60), (tx + 5, edit_y - 4), (tx + tw - 5, edit_y - 4), 1)
+
+            # Row 1: Name (editable)
+            lbl = self.font_small.render("Nome:", True, (150, 150, 150))
+            self.screen.blit(lbl, (tx + 5, edit_y + 2))
+            name_rect = pygame.Rect(tx + 50, edit_y, tw - 55, 18)
+            self._bone_edit_rects['name'] = name_rect
+            name_bg = (60, 60, 80) if self._editing_bone_name else (45, 45, 50)
+            pygame.draw.rect(self.screen, name_bg, name_rect)
+            pygame.draw.rect(self.screen, (100, 100, 100), name_rect, 1)
+            display_name = self._bone_name_text + "_" if self._editing_bone_name else bone.name
+            t = self.font_small.render(display_name, True, (220, 220, 220))
+            self.screen.blit(t, (name_rect.x + 3, name_rect.y + 2))
+
+            # Row 2: Parent
+            edit_y += 22
+            parent_name = bone.parent.name if bone.parent else "(nessuno)"
+            lbl = self.font_small.render(f"Parent: {parent_name}", True, (130, 130, 130))
+            self.screen.blit(lbl, (tx + 5, edit_y + 2))
+
+            # Row 3: Length with +/-
+            edit_y += 20
+            lbl = self.font_small.render(f"Lungh: {bone.length:.1f}", True, (200, 200, 200))
+            self.screen.blit(lbl, (tx + 5, edit_y + 2))
+            for i, (key, sym) in enumerate([("len-", "-"), ("len+", "+")]):
+                rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                self._bone_edit_rects[key] = rect
+                pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                t = self.font_small.render(sym, True, (255, 255, 255))
+                self.screen.blit(t, t.get_rect(center=rect.center))
+
+            # Fine adjust
+            for i, (key, sym) in enumerate([("len--", "--"), ("len++", "++")]):
+                rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                self._bone_edit_rects[key] = rect
+                pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                t = self.font_small.render(sym, True, (200, 200, 200))
+                self.screen.blit(t, t.get_rect(center=rect.center))
+
+            # Row 4: Angle with +/-
+            edit_y += 22
+            deg = math.degrees(bone.angle)
+            lbl = self.font_small.render(f"Angolo: {deg:.1f}\u00b0", True, (200, 200, 200))
+            self.screen.blit(lbl, (tx + 5, edit_y + 2))
+            for i, (key, sym) in enumerate([("ang-", "-"), ("ang+", "+")]):
+                rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                self._bone_edit_rects[key] = rect
+                pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                t = self.font_small.render(sym, True, (255, 255, 255))
+                self.screen.blit(t, t.get_rect(center=rect.center))
+            for i, (key, sym) in enumerate([("ang--", "--"), ("ang++", "++")]):
+                rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                self._bone_edit_rects[key] = rect
+                pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                t = self.font_small.render(sym, True, (200, 200, 200))
+                self.screen.blit(t, t.get_rect(center=rect.center))
+
+            # Row 5: Draw order with +/-
+            edit_y += 22
+            lbl = self.font_small.render(f"Ordine: {bone.order}", True, (200, 200, 200))
+            self.screen.blit(lbl, (tx + 5, edit_y + 2))
+            for i, (key, sym) in enumerate([("ord-", "-"), ("ord+", "+")]):
+                rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                self._bone_edit_rects[key] = rect
+                pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                t = self.font_small.render(sym, True, (255, 255, 255))
+                self.screen.blit(t, t.get_rect(center=rect.center))
+
+        else:
+            hint = self.font_small.render("Seleziona un osso per editarlo", True, (80, 80, 80))
+            self.screen.blit(hint, (tx + 5, edit_y + 5))
 
     def _render_preview(self, palette_colors: list):
         """Render composited sprite preview."""
@@ -248,15 +596,12 @@ class SkeletonEditorApp:
         title = self.font_label.render("Anteprima", True, (200, 200, 200))
         self.screen.blit(title, (px, py))
 
-        anim = self._current_animation()
-        frame_idx = self.timeline.current_frame
-        if anim:
-            frame_data = self.project.render_frame(self.current_anim_idx, frame_idx)
-        else:
-            frame_data = None
+        # Use current bone state (already set by _update or drag)
+        frame_data = self.project.render_current_pose()
 
-        preview_size = self.project.sprite_w * self.preview_zoom
-        preview_rect = pygame.Rect(px, py + 20, preview_size, preview_size)
+        preview_w = self.project.sprite_w * self.preview_zoom
+        preview_h = self.project.sprite_h * self.preview_zoom
+        preview_rect = pygame.Rect(px, py + 20, preview_w, preview_h)
         pygame.draw.rect(self.screen, (20, 20, 25), preview_rect)
 
         if frame_data is not None and palette_colors:
@@ -265,16 +610,16 @@ class SkeletonEditorApp:
             canvas.load_data(frame_data)
             cs = canvas.render(palette_colors)
             if cs:
-                scaled = pygame.transform.scale(cs, (preview_size, preview_size))
+                scaled = pygame.transform.scale(cs, (preview_w, preview_h))
                 self.screen.blit(scaled, preview_rect)
 
         pygame.draw.rect(self.screen, (80, 80, 80), preview_rect, 1)
 
         # Preview at 1x too
-        small_y = py + 20 + preview_size + 10
-        self.font_small.render("1x:", True, (150, 150, 150))
+        small_y = py + 20 + preview_h + 10
         self.screen.blit(self.font_small.render("1x:", True, (150, 150, 150)), (px, small_y))
         if frame_data is not None and palette_colors:
+            h, w = frame_data.shape
             canvas1 = DrawingCanvas(w, h, zoom=1)
             canvas1.load_data(frame_data)
             cs1 = canvas1.render(palette_colors)
@@ -295,6 +640,17 @@ class SkeletonEditorApp:
             if event.type == pygame.QUIT:
                 self.running = False
                 return
+
+            # File picker intercepts all events when active
+            if self.file_picker.active:
+                if event.type == pygame.MOUSEBUTTONDOWN:
+                    if event.button == 1:
+                        self.file_picker.handle_click(event.pos[0], event.pos[1])
+                    elif event.button in (4, 5):
+                        self.file_picker.handle_scroll(1 if event.button == 4 else -1)
+                elif event.type == pygame.KEYDOWN:
+                    self.file_picker.handle_key(event)
+                continue
 
             if event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button == 1:
@@ -337,12 +693,21 @@ class SkeletonEditorApp:
         # Bone tree
         for rect, bone_name in self._bone_tree_rects:
             if rect.collidepoint(mx, my):
+                self._commit_bone_name()
                 self.bone_editor.selected_bone = bone_name
+                self._editing_bone_name = False
                 return
         for rect, label in getattr(self, '_bone_btns', []):
             if rect.collidepoint(mx, my):
                 self._handle_bone_button(label)
                 return
+
+        # Bone edit controls
+        if self._bone_edit_rects:
+            for key, rect in self._bone_edit_rects.items():
+                if rect.collidepoint(mx, my):
+                    self._handle_bone_edit(key)
+                    return
 
         # Bone editor
         mods = pygame.key.get_mods()
@@ -369,18 +734,36 @@ class SkeletonEditorApp:
             return
 
     def _handle_right_click(self, mx, my):
-        if self.part_editor.handle_right_click(mx, my, self.project.parts):
+        mods = pygame.key.get_mods()
+        if self.part_editor.handle_right_click(mx, my, self.project.parts, mods):
             self.dirty = True
 
     def _handle_left_up(self):
         if self.drag_target == 'bone':
             self.bone_editor.handle_drag_end()
+            # Update keyframe at current frame with new bone angles
+            self._update_keyframe_from_bones()
         elif self.drag_target == 'part':
             self.part_editor.handle_drag_end(self.project.parts)
         elif self.drag_target == 'timeline':
             self.timeline.handle_drag_end()
         self.mouse_dragging = False
         self.drag_target = None
+
+    def _update_keyframe_from_bones(self):
+        """After bone drag, write current bone angles back to keyframe if one exists."""
+        anim = self._current_animation()
+        if not anim:
+            return
+        frame = self.timeline.current_frame
+        for kf in anim.keyframes:
+            if kf.frame_index == frame:
+                # Update existing keyframe with current bone angles
+                for bn, bone in self.project.skeleton.bones.items():
+                    if bn != "root":
+                        kf.bone_angles[bn] = bone.angle
+                self.dirty = True
+                return
 
     def _handle_drag(self, mx, my):
         if self.drag_target == 'bone':
@@ -393,20 +776,34 @@ class SkeletonEditorApp:
             self.timeline.handle_drag(mx, my, self._current_animation())
 
     def _handle_scroll(self, direction, mx, my):
+        # Bone editor zoom
         if self.bone_editor.handle_scroll(direction, mx, my):
             return
+        # Timeline
         anim = self._current_animation()
         if pygame.Rect(self.timeline.panel_x, self.timeline.panel_y,
                         self.timeline.panel_w, self.timeline.panel_h).collidepoint(mx, my):
             self.timeline.handle_scroll(direction, anim)
             return
+        # Part editor
         if pygame.Rect(self.part_editor.panel_x, self.part_editor.panel_y,
                         self.part_editor.panel_w, self.part_editor.panel_h).collidepoint(mx, my):
             self.part_editor.handle_scroll(direction, self.project.parts)
             return
+        # Bone tree scroll
+        if pygame.Rect(5, self.BOT_Y, self.BONE_TREE_W, self.BOT_H).collidepoint(mx, my):
+            ordered = self.project.skeleton.get_ordered_bones()
+            max_visible = (160 - 28) // 16
+            max_scroll = max(0, len(ordered) - max_visible)
+            if direction > 0:
+                self.bone_tree_scroll = max(0, self.bone_tree_scroll - 2)
+            else:
+                self.bone_tree_scroll = min(max_scroll, self.bone_tree_scroll + 2)
+            return
         # Anim list scroll
-        if mx < 210:
-            max_scroll = max(0, len(self.project.animations) - 20)
+        if mx < 210 and my < self.BOT_Y:
+            max_vis = (self.TOP_H - 60) // 22
+            max_scroll = max(0, len(self.project.animations) - max_vis)
             if direction > 0:
                 self.anim_scroll = max(0, self.anim_scroll - 1)
             else:
@@ -414,6 +811,23 @@ class SkeletonEditorApp:
 
     def _handle_key(self, event):
         mods = pygame.key.get_mods()
+
+        # Bone name editing intercepts keys
+        if self._editing_bone_name:
+            if event.key == pygame.K_RETURN:
+                self._commit_bone_name()
+            elif event.key == pygame.K_ESCAPE:
+                self._editing_bone_name = False
+                self._bone_name_text = ""
+            elif event.key == pygame.K_BACKSPACE:
+                self._bone_name_text = self._bone_name_text[:-1]
+            elif event.unicode and event.unicode.isprintable():
+                self._bone_name_text += event.unicode
+            return
+
+        # Part name editing intercepts keys
+        if self.part_editor.handle_key(event):
+            return
 
         if event.key == pygame.K_ESCAPE:
             self.running = False
@@ -464,25 +878,84 @@ class SkeletonEditorApp:
             self.project = SkeletonProject.create_humanoid()
             self.current_anim_idx = 0
             self.dirty = True
+        elif label == "Palette":
+            self._pick_palette()
+        elif label == "Scala+":
+            self._scale_skeleton(1.2)
+        elif label == "Scala-":
+            self._scale_skeleton(1.0 / 1.2)
+        # Sprite size
+        elif label == "sz_W-":
+            self.project.sprite_w = max(8, self.project.sprite_w - 8)
+            self.dirty = True
+        elif label == "sz_W+":
+            self.project.sprite_w += 8
+            self.dirty = True
+        elif label == "sz_H-":
+            self.project.sprite_h = max(8, self.project.sprite_h - 8)
+            self.dirty = True
+        elif label == "sz_H+":
+            self.project.sprite_h += 8
+            self.dirty = True
+        # Origin
+        elif label == "orig_OX-":
+            self.project.origin_x = max(0, self.project.origin_x - 1)
+            self.dirty = True
+        elif label == "orig_OX+":
+            self.project.origin_x += 1
+            self.dirty = True
+        elif label == "orig_OY-":
+            self.project.origin_y = max(0, self.project.origin_y - 1)
+            self.dirty = True
+        elif label == "orig_OY+":
+            self.project.origin_y += 1
+            self.dirty = True
+
+    def _scale_skeleton(self, factor: float):
+        """Scale all bone lengths by factor."""
+        for bone_name, bone in self.project.skeleton.bones.items():
+            if bone_name != "root":
+                bone.length = max(1, bone.length * factor)
+        self.project.skeleton.resolve(self.project.origin_x + self.project.current_off_x,
+                                       self.project.origin_y + self.project.current_off_y)
+        self.dirty = True
+
+    def _pick_palette(self):
+        """Open file picker for .raw palette files."""
+        def on_pick(filepath):
+            self.palette.load_raw(filepath)
+            self._palette_colors = None
+            print(f"Palette importata: {filepath}")
+        search_dir = str(self.assets_path)
+        self.file_picker.open("Importa Palette", search_dir, ".raw", on_pick)
 
     def _save(self):
-        if not self.skel_filepath:
-            self.skel_filepath = str(self.assets_path / 'player.skel')
-        if SkeletonFormat.save(self.skel_filepath, self.project):
-            self.dirty = False
-            print(f"Salvato: {self.skel_filepath}")
+        if self.skel_filepath:
+            # Save directly to known path
+            if SkeletonFormat.save(self.skel_filepath, self.project):
+                self.dirty = False
+                print(f"Salvato: {self.skel_filepath}")
+        else:
+            # Open file picker with new file input
+            def on_pick(filepath):
+                self.skel_filepath = filepath
+                if SkeletonFormat.save(self.skel_filepath, self.project):
+                    self.dirty = False
+                    print(f"Salvato: {self.skel_filepath}")
+            self.file_picker.open("Salva Scheletro", str(self.assets_path), ".skel",
+                                  on_pick, allow_new=True)
 
     def _load(self):
-        # Try default path
-        default = self.assets_path / 'player.skel'
-        if default.exists():
-            proj = SkeletonFormat.load(str(default))
+        def on_pick(filepath):
+            proj = SkeletonFormat.load(filepath)
             if proj:
                 self.project = proj
-                self.skel_filepath = str(default)
+                self.skel_filepath = filepath
                 self.current_anim_idx = 0
                 self.dirty = False
-                print(f"Caricato: {default}")
+                self._palette_colors = None
+                print(f"Caricato: {filepath}")
+        self.file_picker.open("Carica Scheletro", str(self.assets_path), ".skel", on_pick)
 
     def _export_spr(self):
         anim = self._current_animation()
@@ -547,6 +1020,73 @@ class SkeletonEditorApp:
                 self.project.skeleton.remove_bone(self.bone_editor.selected_bone)
                 self.bone_editor.selected_bone = None
                 self.dirty = True
+
+    def _handle_bone_edit(self, key: str):
+        sel = self.bone_editor.selected_bone
+        if not sel or sel not in self.project.skeleton.bones:
+            return
+        bone = self.project.skeleton.bones[sel]
+
+        if key == 'name':
+            self._editing_bone_name = True
+            self._bone_name_text = bone.name
+            return
+
+        if key == 'len-':
+            bone.length = max(0.1, bone.length - 0.1)
+        elif key == 'len+':
+            bone.length += 0.1
+        elif key == 'len--':
+            bone.length = max(0.1, bone.length - 1)
+        elif key == 'len++':
+            bone.length += 1
+        elif key == 'ang-':
+            bone.angle -= math.radians(1)
+        elif key == 'ang+':
+            bone.angle += math.radians(1)
+        elif key == 'ang--':
+            bone.angle -= math.radians(10)
+        elif key == 'ang++':
+            bone.angle += math.radians(10)
+        elif key == 'ord-':
+            bone.order -= 1
+        elif key == 'ord+':
+            bone.order += 1
+        self.project.skeleton.resolve(self.project.origin_x + self.project.current_off_x,
+                                       self.project.origin_y + self.project.current_off_y)
+        self._update_keyframe_from_bones()
+        self.dirty = True
+
+    def _commit_bone_name(self):
+        """Commit bone rename."""
+        if not self._editing_bone_name:
+            return
+        sel = self.bone_editor.selected_bone
+        new_name = self._bone_name_text.strip()
+        self._editing_bone_name = False
+        self._bone_name_text = ""
+        if not sel or not new_name or new_name == sel:
+            return
+        if new_name in self.project.skeleton.bones:
+            return  # name already taken
+        sk = self.project.skeleton
+        bone = sk.bones[sel]
+        # Update bone name
+        bone.name = new_name
+        del sk.bones[sel]
+        sk.bones[new_name] = bone
+        # Update parent references in children (children store parent object, so OK)
+        # Update part bone_name references
+        for part in self.project.parts:
+            if part.bone_name == sel:
+                part.bone_name = new_name
+        # Update keyframe bone_angles references
+        for anim in self.project.animations:
+            for kf in anim.keyframes:
+                if sel in kf.bone_angles:
+                    kf.bone_angles[new_name] = kf.bone_angles.pop(sel)
+        self.bone_editor.selected_bone = new_name
+        self.dirty = True
 
 
 def main():

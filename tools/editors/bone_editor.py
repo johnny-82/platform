@@ -17,7 +17,8 @@ class BoneEditor:
     COLOR_FRAME_BORDER = (80, 80, 80)
     COLOR_PART_GHOST = 120  # alpha for part overlay
 
-    ZOOM_LEVELS = [4, 6, 8, 10, 12, 15, 18]
+    ZOOM_LEVELS = [2, 3, 4, 6, 8, 10, 12, 15, 18, 22]
+    TITLE_H = 22  # reserved height for title bar
 
     def __init__(self, x: int, y: int, w: int, h: int):
         self.panel_x = x
@@ -30,23 +31,27 @@ class BoneEditor:
         self.dragging_bone = False
         self.drag_length = False  # Ctrl+drag = adjust length
 
+        # View offset in world units (allows panning / cursor-centered zoom)
+        self.view_offset_x = 0.0
+        self.view_offset_y = 0.0
+
         self.font_small = pygame.font.Font(None, 18)
         self.font_label = pygame.font.Font(None, 22)
 
     def _world_to_screen(self, wx: float, wy: float, origin_x: int, origin_y: int) -> Tuple[int, int]:
         """Convert world (sprite) coords to screen coords."""
         cx = self.panel_x + self.panel_w // 2
-        cy = self.panel_y + self.panel_h // 2
-        sx = cx + (wx - origin_x) * self.zoom
-        sy = cy + (wy - origin_y) * self.zoom
+        cy = self.panel_y + self.TITLE_H + (self.panel_h - self.TITLE_H) // 2
+        sx = cx + (wx - origin_x + self.view_offset_x) * self.zoom
+        sy = cy + (wy - origin_y + self.view_offset_y) * self.zoom
         return int(sx), int(sy)
 
     def _screen_to_world(self, sx: int, sy: int, origin_x: int, origin_y: int) -> Tuple[float, float]:
         """Convert screen coords to world (sprite) coords."""
         cx = self.panel_x + self.panel_w // 2
-        cy = self.panel_y + self.panel_h // 2
-        wx = (sx - cx) / self.zoom + origin_x
-        wy = (sy - cy) / self.zoom + origin_y
+        cy = self.panel_y + self.TITLE_H + (self.panel_h - self.TITLE_H) // 2
+        wx = (sx - cx) / self.zoom + origin_x - self.view_offset_x
+        wy = (sy - cy) / self.zoom + origin_y - self.view_offset_y
         return wx, wy
 
     def render(self, surface: pygame.Surface, project, palette_colors: list):
@@ -55,6 +60,11 @@ class BoneEditor:
         panel_rect = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
         pygame.draw.rect(surface, self.COLOR_BG, panel_rect)
         pygame.draw.rect(surface, self.COLOR_FRAME_BORDER, panel_rect, 1)
+
+        # Clip everything below title bar
+        canvas_rect = pygame.Rect(self.panel_x + 1, self.panel_y + self.TITLE_H,
+                                   self.panel_w - 2, self.panel_h - self.TITLE_H - 1)
+        surface.set_clip(canvas_rect)
 
         sk = project.skeleton
         ox, oy = project.origin_x, project.origin_y
@@ -68,10 +78,12 @@ class BoneEditor:
         # Grid lines
         for gx in range(0, project.sprite_w + 1, 8):
             lx, _ = self._world_to_screen(gx, 0, ox, oy)
-            pygame.draw.line(surface, self.COLOR_GRID, (lx, sy0), (lx, sy1), 1)
+            if self.panel_x <= lx <= self.panel_x + self.panel_w:
+                pygame.draw.line(surface, self.COLOR_GRID, (lx, sy0), (lx, sy1), 1)
         for gy in range(0, project.sprite_h + 1, 8):
             _, ly = self._world_to_screen(0, gy, ox, oy)
-            pygame.draw.line(surface, self.COLOR_GRID, (sx0, ly), (sx1, ly), 1)
+            if self.panel_y + self.TITLE_H <= ly <= self.panel_y + self.panel_h:
+                pygame.draw.line(surface, self.COLOR_GRID, (sx0, ly), (sx1, ly), 1)
 
         # Origin crosshair
         ocx, ocy = self._world_to_screen(ox, oy, ox, oy)
@@ -82,7 +94,9 @@ class BoneEditor:
         self._render_parts_preview(surface, project, palette_colors)
 
         # Bones
-        sk.resolve(ox, oy)
+        eff_ox = ox + project.current_off_x
+        eff_oy = oy + project.current_off_y
+        sk.resolve(eff_ox, eff_oy)
         for bone in sk.get_ordered_bones():
             if bone.length <= 0:
                 continue
@@ -99,15 +113,20 @@ class BoneEditor:
             lbl = self.font_small.render(bone.name, True, (150, 150, 150))
             surface.blit(lbl, (esx + 5, esy - 6))
 
-        # Title
+        # Remove clip
+        surface.set_clip(None)
+
+        # Title (drawn on top, outside clip)
+        title_bg = pygame.Rect(self.panel_x + 1, self.panel_y + 1, self.panel_w - 2, self.TITLE_H - 1)
+        pygame.draw.rect(surface, self.COLOR_BG, title_bg)
         title = self.font_label.render(f"Scheletro (zoom {self.zoom}x)", True, (200, 200, 200))
         surface.blit(title, (self.panel_x + 5, self.panel_y + 3))
 
     def _render_parts_preview(self, surface: pygame.Surface, project, palette_colors: list):
-        """Render composited parts as semi-transparent preview."""
+        """Render composited parts as semi-transparent preview using current bone state."""
         if not palette_colors or not project.parts:
             return
-        frame = project.render_frame(0, 0)  # will use current bone angles
+        frame = project.render_current_pose()
         ox, oy = project.origin_x, project.origin_y
         h, w = frame.shape
         for py in range(h):
@@ -124,11 +143,13 @@ class BoneEditor:
 
     def handle_click(self, mx: int, my: int, project, mods: int = 0) -> bool:
         """Handle left click on skeleton canvas. Returns True if consumed."""
-        if not pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h).collidepoint(mx, my):
+        if not pygame.Rect(self.panel_x, self.panel_y + self.TITLE_H,
+                           self.panel_w, self.panel_h - self.TITLE_H).collidepoint(mx, my):
             return False
 
         sk = project.skeleton
-        ox, oy = project.origin_x, project.origin_y
+        ox = project.origin_x + project.current_off_x
+        oy = project.origin_y + project.current_off_y
         sk.resolve(ox, oy)
 
         # Find closest bone endpoint
@@ -179,7 +200,8 @@ class BoneEditor:
         if self.selected_bone not in sk.bones:
             return False
         bone = sk.bones[self.selected_bone]
-        ox, oy = project.origin_x, project.origin_y
+        ox = project.origin_x + project.current_off_x
+        oy = project.origin_y + project.current_off_y
         wx, wy = self._screen_to_world(mx, my, ox, oy)
 
         if self.drag_length:
@@ -204,12 +226,24 @@ class BoneEditor:
     def handle_scroll(self, direction: int, mx: int, my: int) -> bool:
         if not pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h).collidepoint(mx, my):
             return False
-        idx = self.ZOOM_LEVELS.index(self.zoom) if self.zoom in self.ZOOM_LEVELS else 3
+
+        old_zoom = self.zoom
+        idx = self.ZOOM_LEVELS.index(self.zoom) if self.zoom in self.ZOOM_LEVELS else 4
         if direction > 0:
             idx = min(len(self.ZOOM_LEVELS) - 1, idx + 1)
         else:
             idx = max(0, idx - 1)
-        self.zoom = self.ZOOM_LEVELS[idx]
+        new_zoom = self.ZOOM_LEVELS[idx]
+
+        if new_zoom != old_zoom:
+            # Center zoom on mouse cursor
+            cx = self.panel_x + self.panel_w // 2
+            cy = self.panel_y + self.TITLE_H + (self.panel_h - self.TITLE_H) // 2
+            # Adjust view offset so world point under cursor stays fixed
+            self.view_offset_x += (mx - cx) * (1.0 / new_zoom - 1.0 / old_zoom)
+            self.view_offset_y += (my - cy) * (1.0 / new_zoom - 1.0 / old_zoom)
+            self.zoom = new_zoom
+
         return True
 
     @staticmethod

@@ -84,7 +84,7 @@ class SkeletonFormat:
     def _serialize_part(part: SkeletonPart) -> dict:
         h, w = part.pixels.shape
         raw = part.pixels.tobytes()
-        return {
+        d = {
             'name': part.name,
             'bone': part.bone_name,
             'size': [w, h],
@@ -93,12 +93,17 @@ class SkeletonFormat:
             'visible': part.visible,
             'pixels_b64': base64.b64encode(raw).decode('ascii'),
         }
+        if part.anchor2_x is not None and part.anchor2_y is not None:
+            d['anchor2'] = [part.anchor2_x, part.anchor2_y]
+        return d
 
     @staticmethod
     def _deserialize_part(data: dict) -> SkeletonPart:
         w, h = data.get('size', [8, 8])
         part = SkeletonPart(data['name'], data.get('bone', 'root'), w, h)
         part.anchor_x, part.anchor_y = data.get('anchor', [w // 2, h // 2])
+        if 'anchor2' in data:
+            part.anchor2_x, part.anchor2_y = data['anchor2']
         part.z_order = data.get('z_order', 0)
         part.visible = data.get('visible', True)
         b64 = data.get('pixels_b64', '')
@@ -119,6 +124,7 @@ class SkeletonFormat:
                     'frame': kf.frame_index,
                     'angles': kf.bone_angles,
                     'easing': kf.easing,
+                    'offset': [kf.offset_x, kf.offset_y],
                 }
                 for kf in anim.keyframes
             ],
@@ -136,6 +142,8 @@ class SkeletonFormat:
             kf = Keyframe(kfd.get('frame', 0))
             kf.bone_angles = {k: float(v) for k, v in kfd.get('angles', {}).items()}
             kf.easing = kfd.get('easing', 'linear')
+            off = kfd.get('offset', [0, 0])
+            kf.offset_x, kf.offset_y = float(off[0]), float(off[1])
             anim.keyframes.append(kf)
         anim.keyframes.sort(key=lambda k: k.frame_index)
         return anim

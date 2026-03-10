@@ -11,7 +11,11 @@ from core import DrawingCanvas, SkeletonPart
 
 
 class PartEditor:
-    """Panel for editing skeleton parts (small pixel art sprites)."""
+    """Panel for editing skeleton parts (small pixel art sprites).
+
+    Layout: top row has part list (left) and palette (right) side by side,
+    then properties, then a large canvas area below.
+    """
 
     COLOR_BG = (30, 30, 35)
     COLOR_TEXT = (200, 200, 200)
@@ -45,15 +49,31 @@ class PartEditor:
         self._part_list_rects = []
         self._tool_btn_rects = []
         self._action_btn_rects = []
+        self._size_btn_rects = []
         self._bone_btn_rect = None
+        self._anchor2_btn_rect = None
+        self._zorder_minus_rect = None
+        self._zorder_plus_rect = None
         self._canvas_x = 0
         self._canvas_y = 0
+        self._pal_y = 0
+        self._pal_sw = 10
+        self._pal_cols = 16
+
+        # Text editing for part name
+        self._editing_name = False
+        self._name_text = ""
+        self._name_rect = None
 
     def _sync_canvas(self, parts: list):
         if 0 <= self.current_part_idx < len(parts):
             part = parts[self.current_part_idx]
             ph, pw = part.pixels.shape
-            self.zoom = max(4, min(16, 200 // max(pw, ph)))
+            # Calculate zoom to fill available canvas area
+            avail_w = self.panel_w - 20
+            avail_h = self.panel_h - 380  # rough estimate of space used by other UI
+            max_zoom = min(avail_w // max(1, pw), avail_h // max(1, ph))
+            self.zoom = max(4, min(20, max_zoom))
             self.canvas = DrawingCanvas(pw, ph, zoom=self.zoom)
             self.canvas.load_data(part.pixels)
         else:
@@ -66,6 +86,7 @@ class PartEditor:
     def select_part(self, idx: int, parts: list):
         self._sync_part_from_canvas(parts)
         self.current_part_idx = idx
+        self._editing_name = False
         self._sync_canvas(parts)
 
     def render(self, surface: pygame.Surface, parts: list, bones_dict: dict,
@@ -77,62 +98,169 @@ class PartEditor:
         title = self.font_label.render("Parti", True, self.COLOR_TEXT)
         surface.blit(title, (self.panel_x + 5, self.panel_y + 3))
 
-        # Part list
-        list_y = self.panel_y + 24
+        # --- Top row: part list (left) | palette (right) ---
+        top_y = self.panel_y + 24
+        list_w = self.panel_w - 190  # left column width
+        pal_x = self.panel_x + list_w + 5  # palette column x
+
+        # Part list (left column)
         self._part_list_rects = []
-        max_visible = 8
+        max_visible = 10
         for i in range(max_visible):
             idx = self.part_scroll + i
             if idx >= len(parts):
                 break
             part = parts[idx]
-            rect = pygame.Rect(self.panel_x + 5, list_y + i * 22, self.panel_w - 10, 20)
+            rect = pygame.Rect(self.panel_x + 5, top_y + i * 20, list_w - 10, 18)
             self._part_list_rects.append((rect, idx))
             bg = (60, 80, 120) if idx == self.current_part_idx else (45, 45, 50)
             pygame.draw.rect(surface, bg, rect)
             lbl = f"{part.name} [{part.bone_name}] z:{part.z_order}"
             t = self.font_small.render(lbl, True, (220, 220, 220))
-            surface.blit(t, (rect.x + 4, rect.y + 3))
+            surface.blit(t, (rect.x + 3, rect.y + 2))
 
-        # Add/Remove buttons
-        btn_y = list_y + max_visible * 22 + 4
+        # Scroll indicator
+        if len(parts) > max_visible:
+            ind = self.font_small.render(
+                f"{self.part_scroll + 1}-{min(self.part_scroll + max_visible, len(parts))}/{len(parts)}",
+                True, (100, 100, 100))
+            surface.blit(ind, (self.panel_x + list_w - ind.get_width() - 12, self.panel_y + 3))
+
+        # Add/Remove/Dup buttons below list
+        btn_y = top_y + max_visible * 20 + 3
         btn_w = 35
         self._action_btn_rects = []
         for i, (label, color) in enumerate([
             ("+", (60, 120, 60)), ("-", (120, 60, 60)), ("Dup", (60, 80, 120)),
         ]):
-            rect = pygame.Rect(self.panel_x + 5 + i * (btn_w + 3), btn_y, btn_w, 20)
+            rect = pygame.Rect(self.panel_x + 5 + i * (btn_w + 3), btn_y, btn_w, 18)
             self._action_btn_rects.append(rect)
             pygame.draw.rect(surface, color, rect)
             pygame.draw.rect(surface, (120, 120, 120), rect, 1)
             t = self.font_small.render(label, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=rect.center))
 
-        # Current part editor
+        # Palette (right column, 16x16 grid)
+        sw = self._pal_sw
+        cols = self._pal_cols
+        self._pal_y = top_y
+        for i in range(min(256, len(palette_colors))):
+            row = i // cols
+            col = i % cols
+            px = pal_x + col * (sw + 1)
+            py = top_y + row * (sw + 1)
+            pygame.draw.rect(surface, palette_colors[i], (px, py, sw, sw))
+            if i == self.current_color:
+                pygame.draw.rect(surface, (255, 255, 255), (px - 1, py - 1, sw + 2, sw + 2), 1)
+
+        # --- Properties section (below top row) ---
+        prop_y = top_y + max(max_visible * 20 + 24, 16 * (sw + 1) + 4)
+
         if 0 <= self.current_part_idx < len(parts):
             part = parts[self.current_part_idx]
-            edit_y = btn_y + 30
+            ph, pw = part.pixels.shape
 
-            # Bone assignment
+            # Row 1: Name (editable) | Bone | Z-order
+            # Name
+            name_lbl = self.font_small.render("Nome:", True, (150, 150, 150))
+            surface.blit(name_lbl, (self.panel_x + 5, prop_y + 2))
+            self._name_rect = pygame.Rect(self.panel_x + 48, prop_y, 100, 18)
+            name_bg = (60, 60, 80) if self._editing_name else (45, 45, 50)
+            pygame.draw.rect(surface, name_bg, self._name_rect)
+            pygame.draw.rect(surface, (100, 100, 100), self._name_rect, 1)
+            display_name = self._name_text + "_" if self._editing_name else part.name
+            t = self.font_small.render(display_name, True, (220, 220, 220))
+            surface.blit(t, (self._name_rect.x + 3, self._name_rect.y + 2))
+
+            # Bone
             bone_lbl = self.font_small.render(f"Bone: {part.bone_name}", True, self.COLOR_TEXT)
-            surface.blit(bone_lbl, (self.panel_x + 5, edit_y))
-            self._bone_btn_rect = pygame.Rect(self.panel_x + 5 + 120, edit_y - 2, 50, 18)
+            surface.blit(bone_lbl, (self.panel_x + 158, prop_y + 2))
+            self._bone_btn_rect = pygame.Rect(self.panel_x + 280, prop_y, 40, 18)
             pygame.draw.rect(surface, (60, 60, 80), self._bone_btn_rect)
             pygame.draw.rect(surface, (120, 120, 120), self._bone_btn_rect, 1)
             t = self.font_small.render("Cicla", True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=self._bone_btn_rect.center))
 
             # Z-order
-            zo_lbl = self.font_small.render(f"Z: {part.z_order}", True, self.COLOR_TEXT)
-            surface.blit(zo_lbl, (self.panel_x + 5 + 180, edit_y))
+            zo_lbl = self.font_small.render(f"Z:{part.z_order}", True, self.COLOR_TEXT)
+            surface.blit(zo_lbl, (self.panel_x + 328, prop_y + 2))
+            self._zorder_minus_rect = pygame.Rect(self.panel_x + 358, prop_y, 18, 18)
+            self._zorder_plus_rect = pygame.Rect(self.panel_x + 378, prop_y, 18, 18)
+            pygame.draw.rect(surface, (60, 60, 80), self._zorder_minus_rect)
+            pygame.draw.rect(surface, (60, 60, 80), self._zorder_plus_rect)
+            pygame.draw.rect(surface, (120, 120, 120), self._zorder_minus_rect, 1)
+            pygame.draw.rect(surface, (120, 120, 120), self._zorder_plus_rect, 1)
+            t = self.font_small.render("-", True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=self._zorder_minus_rect.center))
+            t = self.font_small.render("+", True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=self._zorder_plus_rect.center))
 
-            # Size info
-            ph, pw = part.pixels.shape
-            sz_lbl = self.font_small.render(f"Dim: {pw}x{ph}  Anchor: ({part.anchor_x},{part.anchor_y})", True, self.COLOR_TEXT)
-            surface.blit(sz_lbl, (self.panel_x + 5, edit_y + 20))
+            # Row 2: Size | Anchors
+            row2_y = prop_y + 20
+            sz_lbl = self.font_small.render(f"Dim: {pw}x{ph}", True, self.COLOR_TEXT)
+            surface.blit(sz_lbl, (self.panel_x + 5, row2_y + 2))
+            self._size_btn_rects = []
+            sbx = self.panel_x + 72
+            for label in ["W-", "W+", "H-", "H+"]:
+                rect = pygame.Rect(sbx, row2_y, 26, 18)
+                self._size_btn_rects.append((rect, label))
+                pygame.draw.rect(surface, (60, 60, 80), rect)
+                pygame.draw.rect(surface, (120, 120, 120), rect, 1)
+                t = self.font_small.render(label, True, (255, 255, 255))
+                surface.blit(t, t.get_rect(center=rect.center))
+                sbx += 28
 
-            # Canvas
-            canvas_y = edit_y + 44
+            # Anchors
+            a1_lbl = self.font_small.render(f"A1:({part.anchor_x},{part.anchor_y})", True, self.COLOR_TEXT)
+            surface.blit(a1_lbl, (self.panel_x + 190, row2_y + 2))
+            a2_str = f"({part.anchor2_x},{part.anchor2_y})" if part.anchor2_x is not None else "off"
+            a2_color = (255, 200, 100) if part.anchor2_x is not None else (100, 100, 100)
+            a2_lbl = self.font_small.render(f"A2:{a2_str}", True, a2_color)
+            surface.blit(a2_lbl, (self.panel_x + 280, row2_y + 2))
+            self._anchor2_btn_rect = pygame.Rect(self.panel_x + 370, row2_y, 26, 18)
+            a2_btn_color = (120, 80, 40) if part.anchor2_x is not None else (60, 60, 80)
+            pygame.draw.rect(surface, a2_btn_color, self._anchor2_btn_rect)
+            pygame.draw.rect(surface, (120, 120, 120), self._anchor2_btn_rect, 1)
+            a2_sym = "X" if part.anchor2_x is not None else "+"
+            t = self.font_small.render(a2_sym, True, (255, 255, 255))
+            surface.blit(t, t.get_rect(center=self._anchor2_btn_rect.center))
+
+            # Row 3: Tools + Shift buttons
+            row3_y = row2_y + 22
+            self._tool_btn_rects = []
+            for i, name in enumerate(self.TOOLS):
+                rect = pygame.Rect(self.panel_x + 5 + i * 55, row3_y, 52, 18)
+                self._tool_btn_rects.append((rect, i))
+                bg = (100, 150, 255) if i == self.current_tool else (60, 60, 60)
+                pygame.draw.rect(surface, bg, rect)
+                pygame.draw.rect(surface, (120, 120, 120), rect, 1)
+                t = self.font_small.render(name, True, (255, 255, 255))
+                surface.blit(t, t.get_rect(center=rect.center))
+
+            # Shift buttons (arrow pad)
+            self._shift_btn_rects = {}
+            pad_x = self.panel_x + 5 + len(self.TOOLS) * 55 + 10
+            for i, (key, sym) in enumerate([('left', '<'), ('up', '^'), ('down', 'v'), ('right', '>')]):
+                rect = pygame.Rect(pad_x + i * 22, row3_y, 20, 18)
+                self._shift_btn_rects[key] = rect
+                pygame.draw.rect(surface, (70, 70, 80), rect)
+                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
+                t = self.font_small.render(sym, True, (200, 200, 200))
+                surface.blit(t, t.get_rect(center=rect.center))
+
+            # FlipH / FlipV buttons
+            self._flip_btn_rects = {}
+            flip_x = pad_x + 4 * 22 + 6
+            for i, (key, label) in enumerate([('fliph', 'FlipH'), ('flipv', 'FlipV')]):
+                rect = pygame.Rect(flip_x + i * 42, row3_y, 40, 18)
+                self._flip_btn_rects[key] = rect
+                pygame.draw.rect(surface, (90, 80, 60), rect)
+                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
+                t = self.font_small.render(label, True, (255, 255, 200))
+                surface.blit(t, t.get_rect(center=rect.center))
+
+            # --- Canvas (remaining space) ---
+            canvas_y = row3_y + 24
             self._canvas_x = self.panel_x + 10
             self._canvas_y = canvas_y
             if self.canvas:
@@ -150,40 +278,27 @@ class PartEditor:
                         pygame.draw.line(surface, (60, 60, 60),
                                          (self._canvas_x, ly),
                                          (self._canvas_x + pw * self.zoom, ly), 1)
-                    # Anchor crosshair
+                    # Anchor1 crosshair (red)
                     ax = self._canvas_x + part.anchor_x * self.zoom + self.zoom // 2
                     ay = self._canvas_y + part.anchor_y * self.zoom + self.zoom // 2
                     pygame.draw.line(surface, self.COLOR_ANCHOR, (ax - 6, ay), (ax + 6, ay), 2)
                     pygame.draw.line(surface, self.COLOR_ANCHOR, (ax, ay - 6), (ax, ay + 6), 2)
-
-            # Tools
-            tools_y = canvas_y + (ph if self.canvas else 8) * self.zoom + 10
-            self._tool_btn_rects = []
-            for i, name in enumerate(self.TOOLS):
-                rect = pygame.Rect(self.panel_x + 5 + i * 55, tools_y, 52, 20)
-                self._tool_btn_rects.append((rect, i))
-                bg = (100, 150, 255) if i == self.current_tool else (60, 60, 60)
-                pygame.draw.rect(surface, bg, rect)
-                pygame.draw.rect(surface, (120, 120, 120), rect, 1)
-                t = self.font_small.render(name, True, (255, 255, 255))
-                surface.blit(t, t.get_rect(center=rect.center))
-
-            # Mini palette (2 rows of 16)
-            pal_y = tools_y + 26
-            sw = 14
-            for i in range(32):
-                row = i // 16
-                col = i % 16
-                px = self.panel_x + 5 + col * (sw + 1)
-                py = pal_y + row * (sw + 1)
-                if i < len(palette_colors):
-                    pygame.draw.rect(surface, palette_colors[i], (px, py, sw, sw))
-                if i == self.current_color:
-                    pygame.draw.rect(surface, (255, 255, 255), (px - 1, py - 1, sw + 2, sw + 2), 1)
+                    # Anchor2 crosshair (blue)
+                    if part.anchor2_x is not None and part.anchor2_y is not None:
+                        a2x = self._canvas_x + part.anchor2_x * self.zoom + self.zoom // 2
+                        a2y = self._canvas_y + part.anchor2_y * self.zoom + self.zoom // 2
+                        pygame.draw.line(surface, (80, 150, 255), (a2x - 6, a2y), (a2x + 6, a2y), 2)
+                        pygame.draw.line(surface, (80, 150, 255), (a2x, a2y - 6), (a2x, a2y + 6), 2)
+                        # Line between anchors
+                        pygame.draw.line(surface, (150, 150, 80), (ax, ay), (a2x, a2y), 1)
 
     def handle_click(self, mx: int, my: int, parts: list, bones_dict: dict) -> bool:
         if not pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h).collidepoint(mx, my):
             return False
+
+        # Commit name edit if clicking elsewhere
+        if self._editing_name:
+            self._commit_name(parts)
 
         # Part list
         for rect, idx in self._part_list_rects:
@@ -194,30 +309,36 @@ class PartEditor:
         # Action buttons
         if len(self._action_btn_rects) >= 3:
             if self._action_btn_rects[0].collidepoint(mx, my):
-                # Add part
                 name = f"part_{len(parts)}"
                 parts.append(SkeletonPart(name, "root", 8, 8))
                 self.select_part(len(parts) - 1, parts)
                 return True
             if self._action_btn_rects[1].collidepoint(mx, my) and 0 <= self.current_part_idx < len(parts):
-                # Remove part
                 parts.pop(self.current_part_idx)
                 if self.current_part_idx >= len(parts):
                     self.current_part_idx = len(parts) - 1
                 self._sync_canvas(parts)
                 return True
             if self._action_btn_rects[2].collidepoint(mx, my) and 0 <= self.current_part_idx < len(parts):
-                # Duplicate
                 src = parts[self.current_part_idx]
                 dup = SkeletonPart(src.name + "_copy", src.bone_name,
                                    src.pixels.shape[1], src.pixels.shape[0])
                 dup.pixels = src.pixels.copy()
                 dup.anchor_x = src.anchor_x
                 dup.anchor_y = src.anchor_y
+                dup.anchor2_x = src.anchor2_x
+                dup.anchor2_y = src.anchor2_y
                 dup.z_order = src.z_order
                 parts.append(dup)
                 self.select_part(len(parts) - 1, parts)
                 return True
+
+        # Name field click → start editing
+        if self._name_rect and self._name_rect.collidepoint(mx, my):
+            if 0 <= self.current_part_idx < len(parts):
+                self._editing_name = True
+                self._name_text = parts[self.current_part_idx].name
+            return True
 
         # Bone cycle button
         if self._bone_btn_rect and self._bone_btn_rect.collidepoint(mx, my):
@@ -232,24 +353,74 @@ class PartEditor:
                         part.bone_name = bone_names[0]
                 return True
 
+        # Anchor2 toggle button
+        if self._anchor2_btn_rect and self._anchor2_btn_rect.collidepoint(mx, my):
+            if 0 <= self.current_part_idx < len(parts):
+                part = parts[self.current_part_idx]
+                if part.anchor2_x is not None:
+                    part.anchor2_x = None
+                    part.anchor2_y = None
+                else:
+                    ph, pw = part.pixels.shape
+                    part.anchor2_x = min(pw - 1, part.anchor_x + pw // 2)
+                    part.anchor2_y = part.anchor_y
+                return True
+
+        # Z-order buttons
+        if self._zorder_minus_rect and self._zorder_minus_rect.collidepoint(mx, my):
+            if 0 <= self.current_part_idx < len(parts):
+                parts[self.current_part_idx].z_order -= 1
+                return True
+        if self._zorder_plus_rect and self._zorder_plus_rect.collidepoint(mx, my):
+            if 0 <= self.current_part_idx < len(parts):
+                parts[self.current_part_idx].z_order += 1
+                return True
+
+        # Size buttons
+        for rect, label in self._size_btn_rects:
+            if rect.collidepoint(mx, my):
+                if 0 <= self.current_part_idx < len(parts):
+                    part = parts[self.current_part_idx]
+                    ph, pw = part.pixels.shape
+                    if label == "W-" and pw > 1:
+                        part.resize(pw - 1, ph)
+                    elif label == "W+":
+                        part.resize(pw + 1, ph)
+                    elif label == "H-" and ph > 1:
+                        part.resize(pw, ph - 1)
+                    elif label == "H+":
+                        part.resize(pw, ph + 1)
+                    self._sync_canvas(parts)
+                return True
+
         # Tool buttons
         for rect, tool_id in self._tool_btn_rects:
             if rect.collidepoint(mx, my):
                 self.current_tool = tool_id
                 return True
 
-        # Palette
-        sw = 14
-        part = parts[self.current_part_idx] if 0 <= self.current_part_idx < len(parts) else None
-        if part and self.canvas:
-            ph, pw = part.pixels.shape
-            tools_y = self._canvas_y + ph * self.zoom + 10
-            pal_y = tools_y + 26
-            for i in range(32):
-                row = i // 16
-                col = i % 16
-                px = self.panel_x + 5 + col * (sw + 1)
-                py = pal_y + row * (sw + 1)
+        # Shift buttons
+        for direction, rect in getattr(self, '_shift_btn_rects', {}).items():
+            if rect.collidepoint(mx, my):
+                self._shift_pixels(direction, parts)
+                return True
+
+        # Flip buttons
+        for key, rect in getattr(self, '_flip_btn_rects', {}).items():
+            if rect.collidepoint(mx, my):
+                self._flip_pixels(key, parts)
+                return True
+
+        # Palette click
+        if 0 <= self.current_part_idx < len(parts):
+            pal_x = self.panel_x + (self.panel_w - 190) + 5
+            sw = self._pal_sw
+            cols = self._pal_cols
+            for i in range(256):
+                row = i // cols
+                col = i % cols
+                px = pal_x + col * (sw + 1)
+                py = self._pal_y + row * (sw + 1)
                 rect = pygame.Rect(px, py, sw, sw)
                 if rect.collidepoint(mx, my):
                     self.current_color = i
@@ -265,14 +436,19 @@ class PartEditor:
 
         return True  # consume click inside panel
 
-    def handle_right_click(self, mx: int, my: int, parts: list) -> bool:
-        """Right-click on canvas = set anchor point."""
+    def handle_right_click(self, mx: int, my: int, parts: list, mods: int = 0) -> bool:
+        """Right-click on canvas = set anchor1. Shift+right-click = set anchor2."""
         if not self.canvas or not (0 <= self.current_part_idx < len(parts)):
             return False
         px, py = self.canvas.screen_to_pixel(mx, my, self._canvas_x, self._canvas_y)
         if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
-            parts[self.current_part_idx].anchor_x = px
-            parts[self.current_part_idx].anchor_y = py
+            part = parts[self.current_part_idx]
+            if mods & pygame.KMOD_SHIFT:
+                part.anchor2_x = px
+                part.anchor2_y = py
+            else:
+                part.anchor_x = px
+                part.anchor_y = py
             return True
         return False
 
@@ -289,12 +465,70 @@ class PartEditor:
         self._drag_mode = 'none'
 
     def handle_scroll(self, direction: int, parts: list) -> bool:
-        max_scroll = max(0, len(parts) - 8)
+        max_scroll = max(0, len(parts) - 10)
         if direction > 0:
             self.part_scroll = max(0, self.part_scroll - 1)
         else:
             self.part_scroll = min(max_scroll, self.part_scroll + 1)
         return True
+
+    def handle_key(self, event) -> bool:
+        """Handle key events for name editing. Returns True if consumed."""
+        if not self._editing_name:
+            return False
+        if event.key == pygame.K_RETURN or event.key == pygame.K_ESCAPE:
+            # Commit is done on next click or here
+            return True
+        elif event.key == pygame.K_BACKSPACE:
+            self._name_text = self._name_text[:-1]
+            return True
+        elif event.unicode and event.unicode.isprintable():
+            self._name_text += event.unicode
+            return True
+        return False
+
+    def _commit_name(self, parts: list):
+        """Commit the name edit to the current part."""
+        if self._editing_name and 0 <= self.current_part_idx < len(parts):
+            name = self._name_text.strip()
+            if name:
+                parts[self.current_part_idx].name = name
+        self._editing_name = False
+        self._name_text = ""
+
+    def _shift_pixels(self, direction: str, parts: list):
+        """Shift (wrap) part pixels by 1 pixel in the given direction."""
+        if not (0 <= self.current_part_idx < len(parts)):
+            return
+        part = parts[self.current_part_idx]
+        if direction == 'left':
+            part.pixels = np.roll(part.pixels, -1, axis=1)
+        elif direction == 'right':
+            part.pixels = np.roll(part.pixels, 1, axis=1)
+        elif direction == 'up':
+            part.pixels = np.roll(part.pixels, -1, axis=0)
+        elif direction == 'down':
+            part.pixels = np.roll(part.pixels, 1, axis=0)
+        self._sync_canvas(parts)
+
+    def _flip_pixels(self, direction: str, parts: list):
+        """Flip part pixels horizontally or vertically."""
+        if not (0 <= self.current_part_idx < len(parts)):
+            return
+        part = parts[self.current_part_idx]
+        if direction == 'fliph':
+            part.pixels = np.fliplr(part.pixels)
+            ph, pw = part.pixels.shape
+            part.anchor_x = pw - 1 - part.anchor_x
+            if part.anchor2_x is not None:
+                part.anchor2_x = pw - 1 - part.anchor2_x
+        elif direction == 'flipv':
+            part.pixels = np.flipud(part.pixels)
+            ph, pw = part.pixels.shape
+            part.anchor_y = ph - 1 - part.anchor_y
+            if part.anchor2_y is not None:
+                part.anchor2_y = ph - 1 - part.anchor2_y
+        self._sync_canvas(parts)
 
     def _do_draw(self, px: int, py: int, parts: list):
         if not self.canvas:
