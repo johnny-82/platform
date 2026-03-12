@@ -210,14 +210,33 @@ class PartEditor:
                 surface.blit(t, t.get_rect(center=rect.center))
                 sbx += 28
 
+            # Render scale
+            rs = getattr(part, 'render_scale', 1)
+            rs_lbl = self.font_small.render(f"Ris:", True, (150, 150, 150))
+            surface.blit(rs_lbl, (sbx + 6, row2_y + 2))
+            self._scale_btn_rects = []
+            rsx = sbx + 30
+            for sv in [1, 2, 3]:
+                label = f"{sv}x"
+                rect = pygame.Rect(rsx, row2_y, 22, 18)
+                self._scale_btn_rects.append((rect, sv))
+                bg = (100, 130, 80) if rs == sv else (60, 60, 80)
+                pygame.draw.rect(surface, bg, rect)
+                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
+                t = self.font_small.render(label, True, (255, 255, 255))
+                surface.blit(t, t.get_rect(center=rect.center))
+                rsx += 24
+
             # Anchors
+            anch_x = rsx + 6
             a1_lbl = self.font_small.render(f"A1:({part.anchor_x},{part.anchor_y})", True, self.COLOR_TEXT)
-            surface.blit(a1_lbl, (self.panel_x + 190, row2_y + 2))
+            surface.blit(a1_lbl, (anch_x, row2_y + 2))
             a2_str = f"({part.anchor2_x},{part.anchor2_y})" if part.anchor2_x is not None else "off"
             a2_color = (255, 200, 100) if part.anchor2_x is not None else (100, 100, 100)
             a2_lbl = self.font_small.render(f"A2:{a2_str}", True, a2_color)
-            surface.blit(a2_lbl, (self.panel_x + 280, row2_y + 2))
-            self._anchor2_btn_rect = pygame.Rect(self.panel_x + 370, row2_y, 26, 18)
+            a2_lbl_x = anch_x + a1_lbl.get_width() + 10
+            surface.blit(a2_lbl, (a2_lbl_x, row2_y + 2))
+            self._anchor2_btn_rect = pygame.Rect(a2_lbl_x + a2_lbl.get_width() + 4, row2_y, 26, 18)
             a2_btn_color = (120, 80, 40) if part.anchor2_x is not None else (60, 60, 80)
             pygame.draw.rect(surface, a2_btn_color, self._anchor2_btn_rect)
             pygame.draw.rect(surface, (120, 120, 120), self._anchor2_btn_rect, 1)
@@ -393,6 +412,13 @@ class PartEditor:
                     self._sync_canvas(parts)
                 return True
 
+        # Scale buttons
+        for rect, sv in getattr(self, '_scale_btn_rects', []):
+            if rect.collidepoint(mx, my):
+                if 0 <= self.current_part_idx < len(parts):
+                    self._change_render_scale(parts[self.current_part_idx], sv, parts)
+                return True
+
         # Tool buttons
         for rect, tool_id in self._tool_btn_rects:
             if rect.collidepoint(mx, my):
@@ -509,6 +535,40 @@ class PartEditor:
             part.pixels = np.roll(part.pixels, -1, axis=0)
         elif direction == 'down':
             part.pixels = np.roll(part.pixels, 1, axis=0)
+        self._sync_canvas(parts)
+
+    def _change_render_scale(self, part, new_scale: int, parts: list):
+        """Change render scale, resizing pixels and anchors proportionally."""
+        old_scale = getattr(part, 'render_scale', 1)
+        if new_scale == old_scale:
+            return
+        ph, pw = part.pixels.shape
+        # Compute world-size (what the part covers at output resolution)
+        world_w = pw / old_scale
+        world_h = ph / old_scale
+        # New pixel dimensions
+        new_pw = int(round(world_w * new_scale))
+        new_ph = int(round(world_h * new_scale))
+        new_pw = max(1, new_pw)
+        new_ph = max(1, new_ph)
+        # Scale pixels using nearest-neighbor
+        old_pixels = part.pixels
+        new_pixels = np.full((new_ph, new_pw), self.TRANSPARENT, dtype=np.uint8)
+        for y in range(new_ph):
+            for x in range(new_pw):
+                src_x = int(x * old_scale / new_scale)
+                src_y = int(y * old_scale / new_scale)
+                if 0 <= src_x < pw and 0 <= src_y < ph:
+                    new_pixels[y, x] = old_pixels[src_y, src_x]
+        part.pixels = new_pixels
+        # Scale anchors
+        ratio = new_scale / old_scale
+        part.anchor_x = int(round(part.anchor_x * ratio))
+        part.anchor_y = int(round(part.anchor_y * ratio))
+        if part.anchor2_x is not None:
+            part.anchor2_x = int(round(part.anchor2_x * ratio))
+            part.anchor2_y = int(round(part.anchor2_y * ratio))
+        part.render_scale = new_scale
         self._sync_canvas(parts)
 
     def _flip_pixels(self, direction: str, parts: list):

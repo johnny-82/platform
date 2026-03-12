@@ -95,6 +95,8 @@ class SkeletonFormat:
         }
         if part.anchor2_x is not None and part.anchor2_y is not None:
             d['anchor2'] = [part.anchor2_x, part.anchor2_y]
+        if part.render_scale > 1:
+            d['render_scale'] = part.render_scale
         return d
 
     @staticmethod
@@ -106,6 +108,7 @@ class SkeletonFormat:
             part.anchor2_x, part.anchor2_y = data['anchor2']
         part.z_order = data.get('z_order', 0)
         part.visible = data.get('visible', True)
+        part.render_scale = data.get('render_scale', 1)
         b64 = data.get('pixels_b64', '')
         if b64:
             raw = base64.b64decode(b64)

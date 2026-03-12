@@ -111,6 +111,7 @@ class SkeletonPart:
         self.anchor2_y = None
         self.z_order = 0
         self.visible = True
+        self.render_scale = 1  # 1=normal, 2=2x supersampling, 3=3x
 
     def resize(self, new_w: int, new_h: int):
         old = self.pixels
@@ -273,11 +274,11 @@ class SkeletonProject:
             if part.bone_name not in self.skeleton.bones:
                 continue
             bone = self.skeleton.bones[part.bone_name]
-            self._blit_rotated_part(output, part, bone)
+            self._blit_rotated_part(output, part, bone, palette_colors)
 
         return output
 
-    def render_current_pose(self) -> np.ndarray:
+    def render_current_pose(self, palette_colors: list = None) -> np.ndarray:
         """Composite all parts using current bone angles (no animation pose applied).
         Returns a (sprite_h, sprite_w) uint8 array of palette indices."""
         output = np.full((self.sprite_h, self.sprite_w), SkeletonPart.TRANSPARENT,
@@ -291,21 +292,24 @@ class SkeletonProject:
             if part.bone_name not in self.skeleton.bones:
                 continue
             bone = self.skeleton.bones[part.bone_name]
-            self._blit_rotated_part(output, part, bone)
+            self._blit_rotated_part(output, part, bone, palette_colors)
         return output
 
-    def _blit_rotated_part(self, output: np.ndarray, part: SkeletonPart, bone: Bone):
+    def _blit_rotated_part(self, output: np.ndarray, part: SkeletonPart, bone: Bone,
+                           palette_colors: list = None):
         """Blit a part rotated by bone's world_angle onto output.
         With 2-point anchoring: anchor1 maps to bone base, rotation aligns
-        anchor1->anchor2 vector with the bone direction."""
+        anchor1->anchor2 vector with the bone direction.
+        Supports render_scale > 1: averages sub-pixel RGB and finds nearest palette color."""
+        scale = max(1, part.render_scale)
         ph, pw = part.pixels.shape
-        ax, ay = part.anchor_x, part.anchor_y
+        ax = part.anchor_x / scale
+        ay = part.anchor_y / scale
         bx, by = bone.world_x, bone.world_y
 
         if part.anchor2_x is not None and part.anchor2_y is not None:
-            # 2-point: compute rotation to align anchor1->anchor2 with bone direction
-            dx_a = part.anchor2_x - ax
-            dy_a = part.anchor2_y - ay
+            dx_a = part.anchor2_x / scale - ax
+            dy_a = part.anchor2_y / scale - ay
             part_angle = math.atan2(dy_a, dx_a)
             angle = bone.world_angle - part_angle
         else:
@@ -315,8 +319,10 @@ class SkeletonProject:
         sin_a = math.sin(-angle)
         oh, ow = output.shape
 
-        # Compute bounding box of rotated part in world coords
-        corners = [(-ax, -ay), (pw - ax, -ay), (pw - ax, ph - ay), (-ax, ph - ay)]
+        ew = pw / scale
+        eh = ph / scale
+
+        corners = [(-ax, -ay), (ew - ax, -ay), (ew - ax, eh - ay), (-ax, eh - ay)]
         rot_corners = [(math.cos(angle) * cx - math.sin(angle) * cy,
                         math.sin(angle) * cx + math.cos(angle) * cy)
                        for cx, cy in corners]
@@ -325,22 +331,94 @@ class SkeletonProject:
         min_ry = min(c[1] for c in rot_corners)
         max_ry = max(c[1] for c in rot_corners)
 
-        # Scan output pixels (x = column, y = row)
-        for out_x in range(int(bx + min_rx) - 1, int(bx + max_rx) + 2):
-            for out_y in range(int(by + min_ry) - 1, int(by + max_ry) + 2):
-                if not (0 <= out_x < ow and 0 <= out_y < oh):
-                    continue
-                # Inverse rotate to find source pixel
-                dx = out_x - bx
-                dy = out_y - by
-                sx = cos_a * dx - sin_a * dy + ax
-                sy = sin_a * dx + cos_a * dy + ay
-                ix = int(round(sx))
-                iy = int(round(sy))
-                if 0 <= ix < pw and 0 <= iy < ph:
-                    c = part.pixels[iy, ix]
-                    if c != SkeletonPart.TRANSPARENT:
-                        output[out_y, out_x] = c
+        if scale == 1:
+            for out_x in range(int(bx + min_rx) - 1, int(bx + max_rx) + 2):
+                for out_y in range(int(by + min_ry) - 1, int(by + max_ry) + 2):
+                    if not (0 <= out_x < ow and 0 <= out_y < oh):
+                        continue
+                    dx = out_x - bx
+                    dy = out_y - by
+                    sx = cos_a * dx - sin_a * dy + ax
+                    sy = sin_a * dx + cos_a * dy + ay
+                    ix = int(round(sx))
+                    iy = int(round(sy))
+                    if 0 <= ix < pw and 0 <= iy < ph:
+                        c = part.pixels[iy, ix]
+                        if c != SkeletonPart.TRANSPARENT:
+                            output[out_y, out_x] = c
+        else:
+            # Build palette LUT for nearest-color search (once per part)
+            use_rgb = palette_colors is not None and len(palette_colors) > 0
+            if use_rgb:
+                pal_arr = self._get_palette_array(palette_colors)
+
+            for out_x in range(int(bx + min_rx) - 1, int(bx + max_rx) + 2):
+                for out_y in range(int(by + min_ry) - 1, int(by + max_ry) + 2):
+                    if not (0 <= out_x < ow and 0 <= out_y < oh):
+                        continue
+                    # Sample sub-pixels
+                    r_sum, g_sum, b_sum = 0, 0, 0
+                    n_opaque = 0
+                    for si in range(scale):
+                        for sj in range(scale):
+                            sub_x = out_x - 0.5 + (si + 0.5) / scale
+                            sub_y = out_y - 0.5 + (sj + 0.5) / scale
+                            dx = sub_x - bx
+                            dy = sub_y - by
+                            wx = cos_a * dx - sin_a * dy + ax
+                            wy = sin_a * dx + cos_a * dy + ay
+                            ipx = int(wx * scale)
+                            ipy = int(wy * scale)
+                            if 0 <= ipx < pw and 0 <= ipy < ph:
+                                c = part.pixels[ipy, ipx]
+                                if c != SkeletonPart.TRANSPARENT:
+                                    n_opaque += 1
+                                    if use_rgb and c < len(palette_colors):
+                                        r_sum += pal_arr[c, 0]
+                                        g_sum += pal_arr[c, 1]
+                                        b_sum += pal_arr[c, 2]
+
+                    # Need at least half the samples to be opaque
+                    if n_opaque >= (scale * scale + 1) // 2:
+                        if use_rgb:
+                            avg_r = r_sum / n_opaque
+                            avg_g = g_sum / n_opaque
+                            avg_b = b_sum / n_opaque
+                            output[out_y, out_x] = self._nearest_color(
+                                avg_r, avg_g, avg_b, pal_arr)
+                        else:
+                            # Fallback: just pick center sample
+                            cx = out_x - bx
+                            cy = out_y - by
+                            sx = cos_a * cx - sin_a * cy + ax
+                            sy = sin_a * cx + cos_a * cy + ay
+                            ix = int(round(sx * scale))
+                            iy = int(round(sy * scale))
+                            if 0 <= ix < pw and 0 <= iy < ph:
+                                c = part.pixels[iy, ix]
+                                if c != SkeletonPart.TRANSPARENT:
+                                    output[out_y, out_x] = c
+
+    def _get_palette_array(self, palette_colors: list) -> np.ndarray:
+        """Convert palette color list to Nx3 numpy array (cached)."""
+        pal_id = id(palette_colors)
+        if hasattr(self, '_pal_cache_id') and self._pal_cache_id == pal_id:
+            return self._pal_cache_arr
+        arr = np.zeros((len(palette_colors), 3), dtype=np.float32)
+        for i, c in enumerate(palette_colors):
+            arr[i, 0] = c[0]
+            arr[i, 1] = c[1]
+            arr[i, 2] = c[2]
+        self._pal_cache_id = pal_id
+        self._pal_cache_arr = arr
+        return arr
+
+    @staticmethod
+    def _nearest_color(r: float, g: float, b: float, pal_arr: np.ndarray) -> int:
+        """Find palette index closest to (r,g,b) using squared Euclidean distance."""
+        diff = pal_arr - np.array([r, g, b], dtype=np.float32)
+        dist = np.sum(diff * diff, axis=1)
+        return int(np.argmin(dist))
 
     @staticmethod
     def create_humanoid() -> 'SkeletonProject':

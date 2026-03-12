@@ -126,7 +126,7 @@ class BoneEditor:
         """Render composited parts as semi-transparent preview using current bone state."""
         if not palette_colors or not project.parts:
             return
-        frame = project.render_current_pose()
+        frame = project.render_current_pose(palette_colors)
         ox, oy = project.origin_x, project.origin_y
         h, w = frame.shape
         for py in range(h):

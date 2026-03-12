@@ -597,7 +597,7 @@ class SkeletonEditorApp:
         self.screen.blit(title, (px, py))
 
         # Use current bone state (already set by _update or drag)
-        frame_data = self.project.render_current_pose()
+        frame_data = self.project.render_current_pose(palette_colors)
 
         preview_w = self.project.sprite_w * self.preview_zoom
         preview_h = self.project.sprite_h * self.preview_zoom
