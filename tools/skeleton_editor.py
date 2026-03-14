@@ -264,6 +264,10 @@ class SkeletonEditorApp:
         self._editing_bone_name = False
         self._bone_name_text = ""
 
+        # Animation name editing
+        self._editing_anim_name = False
+        self._anim_name_text = ""
+
         # File picker
         self.file_picker = FilePicker()
 
@@ -508,6 +512,29 @@ class SkeletonEditorApp:
             t = self.font_small.render(label, True, (255, 255, 255))
             self.screen.blit(t, t.get_rect(center=rect.center))
 
+        # Row 2: Rename, move up/down
+        btn_y2 = btn_y + 23
+        btn_defs2 = [
+            ("Ren", (80, 80, 100), 32), ("^", (70, 70, 80), 22), ("v", (70, 70, 80), 22),
+        ]
+        bx2 = lx + 3
+        for label, color, bw in btn_defs2:
+            rect = pygame.Rect(bx2, btn_y2, bw, 20)
+            self._anim_btns.append((rect, label))
+            pygame.draw.rect(self.screen, color, rect)
+            pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
+            t = self.font_small.render(label, True, (255, 255, 255))
+            self.screen.blit(t, t.get_rect(center=rect.center))
+            bx2 += bw + 3
+
+        # Anim name editing field (shown when editing)
+        if self._editing_anim_name:
+            name_rect = pygame.Rect(bx2 + 2, btn_y2, lw - bx2 + lx - 5, 20)
+            pygame.draw.rect(self.screen, (60, 60, 80), name_rect)
+            pygame.draw.rect(self.screen, (100, 100, 100), name_rect, 1)
+            t = self.font_small.render(self._anim_name_text + "_", True, (220, 220, 220))
+            self.screen.blit(t, (name_rect.x + 3, name_rect.y + 3))
+
     def _render_bone_tree(self):
         tx = 5
         ty = self.BONE_TREE_Y
@@ -587,64 +614,130 @@ class SkeletonEditorApp:
             t = self.font_small.render(display_name, True, (220, 220, 220))
             self.screen.blit(t, (name_rect.x + 3, name_rect.y + 2))
 
-            # Row 2: Parent
+            is_root = (sel_name == "root")
+
+            # Row 2: Parent (or info for root)
             edit_y += 22
-            parent_name = bone.parent.name if bone.parent else "(nessuno)"
-            lbl = self.font_small.render(f"Parent: {parent_name}", True, (130, 130, 130))
+            if is_root:
+                lbl = self.font_small.render("(origine scheletro)", True, (130, 130, 130))
+            else:
+                parent_name = bone.parent.name if bone.parent else "(nessuno)"
+                lbl = self.font_small.render(f"Parent: {parent_name}", True, (130, 130, 130))
             self.screen.blit(lbl, (tx + 5, edit_y + 2))
 
-            # Row 3: Length with +/-
-            edit_y += 20
-            lbl = self.font_small.render(f"Lungh: {bone.length:.1f}", True, (200, 200, 200))
-            self.screen.blit(lbl, (tx + 5, edit_y + 2))
-            for i, (key, sym) in enumerate([("len-", "-"), ("len+", "+")]):
-                rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
-                self._bone_edit_rects[key] = rect
-                pygame.draw.rect(self.screen, (60, 60, 80), rect)
-                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                t = self.font_small.render(sym, True, (255, 255, 255))
-                self.screen.blit(t, t.get_rect(center=rect.center))
+            if is_root:
+                # Root: show Origin X/Y controls
+                edit_y += 20
+                lbl = self.font_small.render(
+                    f"Orig X: {self.project.origin_x}", True, (200, 200, 200))
+                self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                for i, (key, sym) in enumerate([("ox-", "-"), ("ox+", "+")]):
+                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+                for i, (key, sym) in enumerate([("ox--", "--"), ("ox++", "++")]):
+                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (200, 200, 200))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
 
-            # Fine adjust
-            for i, (key, sym) in enumerate([("len--", "--"), ("len++", "++")]):
-                rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
-                self._bone_edit_rects[key] = rect
-                pygame.draw.rect(self.screen, (50, 50, 70), rect)
-                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                t = self.font_small.render(sym, True, (200, 200, 200))
-                self.screen.blit(t, t.get_rect(center=rect.center))
+                edit_y += 22
+                lbl = self.font_small.render(
+                    f"Orig Y: {self.project.origin_y}", True, (200, 200, 200))
+                self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                for i, (key, sym) in enumerate([("oy-", "-"), ("oy+", "+")]):
+                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+                for i, (key, sym) in enumerate([("oy--", "--"), ("oy++", "++")]):
+                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (200, 200, 200))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
 
-            # Row 4: Angle with +/-
-            edit_y += 22
-            deg = math.degrees(bone.angle)
-            lbl = self.font_small.render(f"Angolo: {deg:.1f}\u00b0", True, (200, 200, 200))
-            self.screen.blit(lbl, (tx + 5, edit_y + 2))
-            for i, (key, sym) in enumerate([("ang-", "-"), ("ang+", "+")]):
-                rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
-                self._bone_edit_rects[key] = rect
-                pygame.draw.rect(self.screen, (60, 60, 80), rect)
-                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                t = self.font_small.render(sym, True, (255, 255, 255))
-                self.screen.blit(t, t.get_rect(center=rect.center))
-            for i, (key, sym) in enumerate([("ang--", "--"), ("ang++", "++")]):
-                rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
-                self._bone_edit_rects[key] = rect
-                pygame.draw.rect(self.screen, (50, 50, 70), rect)
-                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                t = self.font_small.render(sym, True, (200, 200, 200))
-                self.screen.blit(t, t.get_rect(center=rect.center))
+                # Angle (rotate whole skeleton around hip)
+                edit_y += 22
+                deg = math.degrees(bone.angle)
+                lbl = self.font_small.render(f"Angolo: {deg:.1f}\u00b0", True, (200, 200, 200))
+                self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                for i, (key, sym) in enumerate([("ang-", "-"), ("ang+", "+")]):
+                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+                for i, (key, sym) in enumerate([("ang--", "--"), ("ang++", "++")]):
+                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (200, 200, 200))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+            else:
+                # Normal bone: Length, Angle, Order
+                # Row 3: Length with +/-
+                edit_y += 20
+                lbl = self.font_small.render(f"Lungh: {bone.length:.1f}", True, (200, 200, 200))
+                self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                for i, (key, sym) in enumerate([("len-", "-"), ("len+", "+")]):
+                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
 
-            # Row 5: Draw order with +/-
-            edit_y += 22
-            lbl = self.font_small.render(f"Ordine: {bone.order}", True, (200, 200, 200))
-            self.screen.blit(lbl, (tx + 5, edit_y + 2))
-            for i, (key, sym) in enumerate([("ord-", "-"), ("ord+", "+")]):
-                rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
-                self._bone_edit_rects[key] = rect
-                pygame.draw.rect(self.screen, (60, 60, 80), rect)
-                pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                t = self.font_small.render(sym, True, (255, 255, 255))
-                self.screen.blit(t, t.get_rect(center=rect.center))
+                # Fine adjust
+                for i, (key, sym) in enumerate([("len--", "--"), ("len++", "++")]):
+                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (200, 200, 200))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+
+                # Row 4: Angle with +/-
+                edit_y += 22
+                deg = math.degrees(bone.angle)
+                lbl = self.font_small.render(f"Angolo: {deg:.1f}\u00b0", True, (200, 200, 200))
+                self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                for i, (key, sym) in enumerate([("ang-", "-"), ("ang+", "+")]):
+                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+                for i, (key, sym) in enumerate([("ang--", "--"), ("ang++", "++")]):
+                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (200, 200, 200))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
+
+                # Row 5: Draw order with +/-
+                edit_y += 22
+                lbl = self.font_small.render(f"Ordine: {bone.order}", True, (200, 200, 200))
+                self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                for i, (key, sym) in enumerate([("ord-", "-"), ("ord+", "+")]):
+                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                    self._bone_edit_rects[key] = rect
+                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    t = self.font_small.render(sym, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center))
 
         else:
             hint = self.font_small.render("Seleziona un osso per editarlo", True, (80, 80, 80))
@@ -907,6 +1000,19 @@ class SkeletonEditorApp:
                 self._bone_name_text += event.unicode
             return
 
+        # Animation name editing intercepts keys
+        if self._editing_anim_name:
+            if event.key == pygame.K_RETURN:
+                self._commit_anim_name()
+            elif event.key == pygame.K_ESCAPE:
+                self._editing_anim_name = False
+                self._anim_name_text = ""
+            elif event.key == pygame.K_BACKSPACE:
+                self._anim_name_text = self._anim_name_text[:-1]
+            elif event.unicode and event.unicode.isprintable():
+                self._anim_name_text += event.unicode
+            return
+
         # Part name editing intercepts keys
         if self.part_editor.handle_key(event):
             return
@@ -1089,6 +1195,25 @@ class SkeletonEditorApp:
             anim = self._current_animation()
             if anim:
                 self._mirror_animation(anim)
+        elif label == "Ren":
+            anim = self._current_animation()
+            if anim:
+                self._editing_anim_name = True
+                self._anim_name_text = anim.name
+        elif label == "^":
+            if self.current_anim_idx > 0:
+                anims = self.project.animations
+                anims[self.current_anim_idx], anims[self.current_anim_idx - 1] = \
+                    anims[self.current_anim_idx - 1], anims[self.current_anim_idx]
+                self.current_anim_idx -= 1
+                self.dirty = True
+        elif label == "v":
+            anims = self.project.animations
+            if self.current_anim_idx < len(anims) - 1:
+                anims[self.current_anim_idx], anims[self.current_anim_idx + 1] = \
+                    anims[self.current_anim_idx + 1], anims[self.current_anim_idx]
+                self.current_anim_idx += 1
+                self.dirty = True
 
     def _mirror_animation(self, anim):
         """Create a horizontally mirrored animation with swap_h (swap _l/_r bones)."""
@@ -1176,7 +1301,23 @@ class SkeletonEditorApp:
             self._bone_name_text = bone.name
             return
 
-        if key == 'len-':
+        if key == 'ox-':
+            self.project.origin_x = max(0, self.project.origin_x - 1)
+        elif key == 'ox+':
+            self.project.origin_x += 1
+        elif key == 'ox--':
+            self.project.origin_x = max(0, self.project.origin_x - 5)
+        elif key == 'ox++':
+            self.project.origin_x += 5
+        elif key == 'oy-':
+            self.project.origin_y = max(0, self.project.origin_y - 1)
+        elif key == 'oy+':
+            self.project.origin_y += 1
+        elif key == 'oy--':
+            self.project.origin_y = max(0, self.project.origin_y - 5)
+        elif key == 'oy++':
+            self.project.origin_y += 5
+        elif key == 'len-':
             bone.length = max(0.1, bone.length - 0.1)
         elif key == 'len+':
             bone.length += 0.1
@@ -1231,6 +1372,18 @@ class SkeletonEditorApp:
                     kf.bone_angles[new_name] = kf.bone_angles.pop(sel)
         self.bone_editor.selected_bone = new_name
         self.dirty = True
+
+    def _commit_anim_name(self):
+        """Commit animation rename."""
+        if not self._editing_anim_name:
+            return
+        new_name = self._anim_name_text.strip()
+        self._editing_anim_name = False
+        self._anim_name_text = ""
+        anim = self._current_animation()
+        if anim and new_name and new_name != anim.name:
+            anim.name = new_name
+            self.dirty = True
 
 
 def main():
