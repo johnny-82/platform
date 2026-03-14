@@ -202,17 +202,20 @@ class SkeletonEditorApp:
     # Layout constants
     TOOLBAR_H = 30
     TOP_Y = 30
-    TOP_H = 730
-    BOT_Y = 765
-    BOT_H = 310
-    ANIM_W = 198
-    BONE_CANVAS_X = 210
-    BONE_CANVAS_W = 700
+    TOP_H = 880
+    BOT_Y = 915
+    BOT_H = 160
+    ANIM_W = 280
+    ANIM_H = 540
+    BONE_CANVAS_X = 290
+    BONE_CANVAS_W = 620
     PART_X = 920
-    PART_W = 400
-    PREVIEW_X = 1330
-    BONE_TREE_W = 300
-    TIMELINE_X = 305
+    PART_W = 600
+    PREVIEW_X = 1530
+    BONE_TREE_W = 280
+    BONE_TREE_Y = 575
+    BONE_TREE_H = 500
+    TIMELINE_X = 290
 
     def __init__(self, assets_path: str = None):
         pygame.init()
@@ -263,6 +266,10 @@ class SkeletonEditorApp:
 
         # File picker
         self.file_picker = FilePicker()
+
+        # Quit confirmation
+        self._quit_confirm = False
+        self._quit_btn_rects = {}
 
         # Preview
         self.preview_x = self.PREVIEW_X
@@ -345,6 +352,57 @@ class SkeletonEditorApp:
         # File picker overlay (on top of everything)
         self.file_picker.render(self.screen)
 
+        # Quit confirmation overlay
+        if self._quit_confirm:
+            self._render_quit_confirm()
+
+    def _render_quit_confirm(self):
+        sw, sh = self.screen.get_size()
+        overlay = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 140))
+        self.screen.blit(overlay, (0, 0))
+
+        pw, ph = 340, 120
+        px = (sw - pw) // 2
+        py = (sh - ph) // 2
+        pygame.draw.rect(self.screen, (35, 35, 40), (px, py, pw, ph))
+        pygame.draw.rect(self.screen, (100, 100, 100), (px, py, pw, ph), 2)
+
+        t = self.font_label.render("Modifiche non salvate!", True, (255, 200, 100))
+        self.screen.blit(t, (px + pw // 2 - t.get_width() // 2, py + 12))
+
+        self._quit_btn_rects = {}
+        btn_defs = [
+            ("Salva [S]", (60, 120, 60)),
+            ("Esci [N]", (120, 60, 60)),
+            ("Annulla", (80, 80, 80)),
+        ]
+        bw = 95
+        bx = px + (pw - len(btn_defs) * (bw + 8)) // 2
+        by = py + 65
+        for label, color in btn_defs:
+            rect = pygame.Rect(bx, by, bw, 30)
+            self._quit_btn_rects[label] = rect
+            pygame.draw.rect(self.screen, color, rect)
+            pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
+            t = self.font_btn.render(label, True, (255, 255, 255))
+            self.screen.blit(t, t.get_rect(center=rect.center))
+            bx += bw + 8
+
+    def _handle_quit_confirm_click(self, mx, my):
+        for label, rect in self._quit_btn_rects.items():
+            if rect.collidepoint(mx, my):
+                if label.startswith("Salva"):
+                    self._save()
+                    self.running = False
+                elif label.startswith("Esci"):
+                    self.running = False
+                else:
+                    self._quit_confirm = False
+                return
+        # Click outside buttons = cancel
+        self._quit_confirm = False
+
     def _render_toolbar(self):
         self._toolbar_btn_rects = {}
         bx = 5
@@ -409,7 +467,7 @@ class SkeletonEditorApp:
         lx = 5
         ly = self.TOP_Y
         lw = self.ANIM_W
-        lh = self.TOP_H
+        lh = self.ANIM_H
         panel = pygame.Rect(lx, ly, lw, lh)
         pygame.draw.rect(self.screen, (30, 30, 35), panel)
         pygame.draw.rect(self.screen, (80, 80, 80), panel, 1)
@@ -435,12 +493,15 @@ class SkeletonEditorApp:
 
         # Buttons
         btn_y = ly + 24 + max_vis * 22 + 4
-        btn_w = 35
         self._anim_btns = []
-        for i, (label, color) in enumerate([
-            ("+", (60, 120, 60)), ("-", (120, 60, 60)), ("Dup", (60, 80, 120)),
+        for i, (label, color, bw) in enumerate([
+            ("+", (60, 120, 60), 28), ("-", (120, 60, 60), 28),
+            ("Dup", (60, 80, 120), 35), ("Mirror", (120, 90, 60), 50),
         ]):
-            rect = pygame.Rect(lx + 3 + i * (btn_w + 3), btn_y, btn_w, 20)
+            bx = lx + 3 + sum(e[2] + 3 for e in [
+                ("+", None, 28), ("-", None, 28), ("Dup", None, 35), ("Mirror", None, 50)
+            ][:i])
+            rect = pygame.Rect(bx, btn_y, bw, 20)
             self._anim_btns.append((rect, label))
             pygame.draw.rect(self.screen, color, rect)
             pygame.draw.rect(self.screen, (120, 120, 120), rect, 1)
@@ -449,9 +510,9 @@ class SkeletonEditorApp:
 
     def _render_bone_tree(self):
         tx = 5
-        ty = self.BOT_Y
+        ty = self.BONE_TREE_Y
         tw = self.BONE_TREE_W
-        th = self.BOT_H
+        th = self.BONE_TREE_H
         panel = pygame.Rect(tx, ty, tw, th)
         pygame.draw.rect(self.screen, (30, 30, 35), panel)
         pygame.draw.rect(self.screen, (80, 80, 80), panel, 1)
@@ -459,8 +520,8 @@ class SkeletonEditorApp:
         title = self.font_label.render("Ossa", True, (200, 200, 200))
         self.screen.blit(title, (tx + 5, ty + 3))
 
-        # Split panel: bone list (top ~160px) | edit section (bottom)
-        list_h = 160
+        # Split panel: bone list (top ~300px) | edit section (bottom)
+        list_h = 300
         self._bone_tree_rects = []
         ordered = self.project.skeleton.get_ordered_bones()
         max_visible = (list_h - 28) // 16
@@ -635,11 +696,32 @@ class SkeletonEditorApp:
 
     # -- Event handling --
 
+    def _try_quit(self):
+        """Attempt to quit; show confirmation if dirty."""
+        if self.dirty:
+            self._quit_confirm = True
+        else:
+            self.running = False
+
     def _handle_events(self):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                self.running = False
+                self._try_quit()
                 return
+
+            # Quit confirmation overlay intercepts events
+            if self._quit_confirm:
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    self._handle_quit_confirm_click(event.pos[0], event.pos[1])
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        self._quit_confirm = False
+                    elif event.key == pygame.K_s:
+                        self._save()
+                        self.running = False
+                    elif event.key == pygame.K_n:
+                        self.running = False
+                continue
 
             # File picker intercepts all events when active
             if self.file_picker.active:
@@ -791,9 +873,9 @@ class SkeletonEditorApp:
             self.part_editor.handle_scroll(direction, self.project.parts)
             return
         # Bone tree scroll
-        if pygame.Rect(5, self.BOT_Y, self.BONE_TREE_W, self.BOT_H).collidepoint(mx, my):
+        if pygame.Rect(5, self.BONE_TREE_Y, self.BONE_TREE_W, self.BONE_TREE_H).collidepoint(mx, my):
             ordered = self.project.skeleton.get_ordered_bones()
-            max_visible = (160 - 28) // 16
+            max_visible = (300 - 28) // 16
             max_scroll = max(0, len(ordered) - max_visible)
             if direction > 0:
                 self.bone_tree_scroll = max(0, self.bone_tree_scroll - 2)
@@ -801,8 +883,8 @@ class SkeletonEditorApp:
                 self.bone_tree_scroll = min(max_scroll, self.bone_tree_scroll + 2)
             return
         # Anim list scroll
-        if mx < 210 and my < self.BOT_Y:
-            max_vis = (self.TOP_H - 60) // 22
+        if mx < self.ANIM_W + 10 and my < self.BONE_TREE_Y:
+            max_vis = (self.ANIM_H - 60) // 22
             max_scroll = max(0, len(self.project.animations) - max_vis)
             if direction > 0:
                 self.anim_scroll = max(0, self.anim_scroll - 1)
@@ -830,7 +912,7 @@ class SkeletonEditorApp:
             return
 
         if event.key == pygame.K_ESCAPE:
-            self.running = False
+            self._try_quit()
             return
 
         if mods & pygame.KMOD_CTRL:
@@ -1003,6 +1085,68 @@ class SkeletonEditorApp:
                 self.project.animations.append(dup)
                 self.current_anim_idx = len(self.project.animations) - 1
                 self.dirty = True
+        elif label == "Mirror":
+            anim = self._current_animation()
+            if anim:
+                self._mirror_animation(anim)
+
+    def _mirror_animation(self, anim):
+        """Create a horizontally mirrored animation with swap_h (swap _l/_r bones)."""
+        import copy
+        dup = copy.deepcopy(anim)
+
+        # Determine mirrored name
+        name = anim.name
+        if name.endswith('_r'):
+            dup.name = name[:-2] + '_l'
+        elif name.endswith('_l'):
+            dup.name = name[:-2] + '_r'
+        else:
+            dup.name = name + '_mirror'
+
+        # Find _l/_r bone pairs
+        bone_names = set()
+        for kf in dup.keyframes:
+            bone_names.update(kf.bone_angles.keys())
+        swap_pairs = {}  # maps each bone to its swap partner
+        for bn in bone_names:
+            if bn.endswith('_l'):
+                partner = bn[:-2] + '_r'
+                if partner in bone_names:
+                    swap_pairs[bn] = partner
+                    swap_pairs[partner] = bn
+            elif bn.endswith('_r'):
+                partner = bn[:-2] + '_l'
+                if partner in bone_names:
+                    swap_pairs[bn] = partner
+                    swap_pairs[partner] = bn
+
+        sk = self.project.skeleton
+        for kf in dup.keyframes:
+            old_angles = dict(kf.bone_angles)
+            new_angles = {}
+
+            for bn, angle in old_angles.items():
+                # Determine the source bone (swap _l/_r if pair exists)
+                src_bn = swap_pairs.get(bn, bn)
+                src_angle = old_angles.get(src_bn, angle)
+
+                # Flip angle horizontally
+                if bn in sk.bones and sk.bones[bn].parent is not None:
+                    if sk.bones[bn].parent.name == "root":
+                        new_angles[bn] = math.pi - src_angle
+                    else:
+                        new_angles[bn] = -src_angle
+                else:
+                    new_angles[bn] = -src_angle
+
+            kf.bone_angles = new_angles
+            kf.offset_x = -kf.offset_x
+
+        self.project.animations.append(dup)
+        self.current_anim_idx = len(self.project.animations) - 1
+        self.dirty = True
+        print(f"Mirror creato: {dup.name}")
 
     def _handle_bone_button(self, label):
         if label == "+Bone":

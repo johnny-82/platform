@@ -112,6 +112,7 @@ class SkeletonPart:
         self.z_order = 0
         self.visible = True
         self.render_scale = 1  # 1=normal, 2=2x supersampling, 3=3x
+        self.preserve_mask = np.zeros((height, width), dtype=np.bool_)
 
     def resize(self, new_w: int, new_h: int):
         old = self.pixels
@@ -119,6 +120,11 @@ class SkeletonPart:
         ch = min(old.shape[0], new_h)
         cw = min(old.shape[1], new_w)
         self.pixels[:ch, :cw] = old[:ch, :cw]
+        old_mask = self.preserve_mask
+        self.preserve_mask = np.zeros((new_h, new_w), dtype=np.bool_)
+        mh = min(old_mask.shape[0], new_h)
+        mw = min(old_mask.shape[1], new_w)
+        self.preserve_mask[:mh, :mw] = old_mask[:mh, :mw]
         self.anchor_x = min(self.anchor_x, new_w - 1)
         self.anchor_y = min(self.anchor_y, new_h - 1)
 
@@ -352,6 +358,8 @@ class SkeletonProject:
             if use_rgb:
                 pal_arr = self._get_palette_array(palette_colors)
 
+            pmask = part.preserve_mask
+
             for out_x in range(int(bx + min_rx) - 1, int(bx + max_rx) + 2):
                 for out_y in range(int(by + min_ry) - 1, int(by + max_ry) + 2):
                     if not (0 <= out_x < ow and 0 <= out_y < oh):
@@ -359,6 +367,7 @@ class SkeletonProject:
                     # Sample sub-pixels
                     r_sum, g_sum, b_sum = 0, 0, 0
                     n_opaque = 0
+                    preserved_color = -1
                     for si in range(scale):
                         for sj in range(scale):
                             sub_x = out_x - 0.5 + (si + 0.5) / scale
@@ -373,6 +382,8 @@ class SkeletonProject:
                                 c = part.pixels[ipy, ipx]
                                 if c != SkeletonPart.TRANSPARENT:
                                     n_opaque += 1
+                                    if preserved_color < 0 and pmask[ipy, ipx]:
+                                        preserved_color = c
                                     if use_rgb and c < len(palette_colors):
                                         r_sum += pal_arr[c, 0]
                                         g_sum += pal_arr[c, 1]
@@ -380,7 +391,9 @@ class SkeletonProject:
 
                     # Need at least half the samples to be opaque
                     if n_opaque >= (scale * scale + 1) // 2:
-                        if use_rgb:
+                        if preserved_color >= 0:
+                            output[out_y, out_x] = preserved_color
+                        elif use_rgb:
                             avg_r = r_sum / n_opaque
                             avg_g = g_sum / n_opaque
                             avg_b = b_sum / n_opaque

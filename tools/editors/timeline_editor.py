@@ -61,8 +61,8 @@ class TimelineEditor:
             ("Play" if not self.playing else "Stop", (60, 120, 60) if not self.playing else (120, 60, 60)),
             ("+ KF", (60, 80, 120)),
             ("- KF", (120, 60, 60)),
-            ("F-", (80, 80, 80)),
-            ("F+", (80, 80, 80)),
+            ("<<", (80, 80, 80)),
+            (">>", (80, 80, 80)),
             ("Frames-", (60, 60, 80)),
             ("Frames+", (60, 60, 80)),
             ("FPS-", (60, 60, 80)),
@@ -142,7 +142,7 @@ class TimelineEditor:
             pygame.draw.polygon(surface, self.COLOR_SCRUBBER,
                                 [(sx - 5, track_y), (sx + 5, track_y), (sx, track_y + 6)])
 
-        # Bone angles at current keyframe
+        # Keyframe hint
         info_y = track_y + 48
         kf_at_current = None
         for kf in animation.keyframes:
@@ -150,20 +150,14 @@ class TimelineEditor:
                 kf_at_current = kf
                 break
 
-        if kf_at_current and kf_at_current.bone_angles:
+        if kf_at_current:
             off_str = ""
             if kf_at_current.offset_x != 0 or kf_at_current.offset_y != 0:
-                off_str = f"  |  Offset: ({kf_at_current.offset_x:.0f}, {kf_at_current.offset_y:.0f})"
-            lbl = self.font_small.render(f"Keyframe angoli:{off_str}", True, (180, 180, 100))
+                off_str = f"  Offset: ({kf_at_current.offset_x:.0f}, {kf_at_current.offset_y:.0f})"
+            lbl = self.font_small.render(f"KF @ frame {kf_at_current.frame_index + 1}{off_str}", True, (180, 180, 100))
             surface.blit(lbl, (self.panel_x + 5, info_y))
-            info_y += 16
-            for bone_name, angle in kf_at_current.bone_angles.items():
-                deg = math.degrees(angle)
-                a_lbl = self.font_small.render(f"  {bone_name}: {deg:.1f}\u00b0", True, (160, 160, 160))
-                surface.blit(a_lbl, (self.panel_x + 5, info_y))
-                info_y += 14
         else:
-            hint = self.font_small.render("Nessun keyframe qui. Premi [+ KF] per aggiungere.", True, (100, 100, 100))
+            hint = self.font_small.render("Nessun keyframe qui. [+ KF] per aggiungere.", True, (100, 100, 100))
             surface.blit(hint, (self.panel_x + 5, info_y))
 
     def handle_click(self, mx: int, my: int, animation, skeleton) -> bool:
@@ -210,16 +204,14 @@ class TimelineEditor:
             animation.add_keyframe(self.current_frame, angles)
         elif label == "- KF":
             animation.remove_keyframe(self.current_frame)
-        elif label == "F-":
+        elif label == "<<":
             self.current_frame = max(0, self.current_frame - 1)
-        elif label == "F+":
+        elif label == ">>":
             self.current_frame = min(animation.total_frames - 1, self.current_frame + 1)
         elif label == "Frames-":
-            animation.total_frames = max(1, animation.total_frames - 1)
-            if self.current_frame >= animation.total_frames:
-                self.current_frame = animation.total_frames - 1
+            self._insert_remove_frame(animation, -1)
         elif label == "Frames+":
-            animation.total_frames += 1
+            self._insert_remove_frame(animation, +1)
         elif label == "FPS-":
             animation.fps = max(1, animation.fps - 1)
         elif label == "FPS+":
@@ -343,6 +335,32 @@ class TimelineEditor:
         src_kf.frame_index = target
         animation.keyframes.sort(key=lambda k: k.frame_index)
         self.current_frame = target
+
+    def _insert_remove_frame(self, animation, direction: int):
+        """Insert (+1) or remove (-1) a frame at the cursor position.
+        Keyframes after the cursor are shifted accordingly."""
+        cur = self.current_frame
+        if direction > 0:
+            # Insert a frame: total grows, KFs after cursor shift right
+            animation.total_frames += 1
+            for kf in animation.keyframes:
+                if kf.frame_index > cur:
+                    kf.frame_index += 1
+        else:
+            # Remove a frame: find the gap the cursor is in
+            # Don't remove if a KF sits exactly here
+            for kf in animation.keyframes:
+                if kf.frame_index == cur:
+                    return
+            if animation.total_frames <= 1:
+                return
+            # Shift KFs after cursor left by 1
+            for kf in animation.keyframes:
+                if kf.frame_index > cur:
+                    kf.frame_index -= 1
+            animation.total_frames -= 1
+            if self.current_frame >= animation.total_frames:
+                self.current_frame = animation.total_frames - 1
 
     def update(self, dt: float, animation):
         """Advance playback."""

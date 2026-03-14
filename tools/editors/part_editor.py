@@ -22,11 +22,14 @@ class PartEditor:
     COLOR_ANCHOR = (255, 80, 80)
     TRANSPARENT = 0xFF
 
-    TOOLS = ['Pencil', 'Eraser', 'Fill', 'Eyedrop']
+    TOOLS = ['Pencil', 'Eraser', 'Fill', 'Eyedrop', 'Light', 'Dark', 'Preserva']
     TOOL_PENCIL = 0
     TOOL_ERASER = 1
     TOOL_FILL = 2
     TOOL_EYEDROP = 3
+    TOOL_LIGHT = 4
+    TOOL_DARK = 5
+    TOOL_PRESERVE = 6
 
     def __init__(self, x: int, y: int, w: int, h: int):
         self.panel_x = x
@@ -36,6 +39,7 @@ class PartEditor:
 
         self.current_tool = self.TOOL_PENCIL
         self.current_color = 1
+        self.brush_size = 1
         self.zoom = 12
         self.canvas: Optional[DrawingCanvas] = None
         self.current_part_idx = -1
@@ -46,6 +50,7 @@ class PartEditor:
         self.font_btn = pygame.font.Font(None, 24)
 
         self._drag_mode = 'none'
+        self._preserve_paint_value = True
         self._part_list_rects = []
         self._tool_btn_rects = []
         self._action_btn_rects = []
@@ -59,6 +64,11 @@ class PartEditor:
         self._pal_y = 0
         self._pal_sw = 10
         self._pal_cols = 16
+
+        # Shade LUTs for light/dark tools
+        self._shade_lut_light = None
+        self._shade_lut_dark = None
+        self._shade_palette_id = None
 
         # Text editing for part name
         self._editing_name = False
@@ -91,6 +101,7 @@ class PartEditor:
 
     def render(self, surface: pygame.Surface, parts: list, bones_dict: dict,
                palette_colors: list):
+        self._ensure_shade_luts(palette_colors)
         panel = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
         pygame.draw.rect(surface, self.COLOR_BG, panel)
         pygame.draw.rect(surface, (80, 80, 80), panel, 1)
@@ -244,11 +255,15 @@ class PartEditor:
             t = self.font_small.render(a2_sym, True, (255, 255, 255))
             surface.blit(t, t.get_rect(center=self._anchor2_btn_rect.center))
 
-            # Row 3: Tools + Shift buttons
+            # Row 3: Tools (2 rows)
             row3_y = row2_y + 22
             self._tool_btn_rects = []
+            tools_per_row = 4
+            btn_w = 55
             for i, name in enumerate(self.TOOLS):
-                rect = pygame.Rect(self.panel_x + 5 + i * 55, row3_y, 52, 18)
+                row = i // tools_per_row
+                col = i % tools_per_row
+                rect = pygame.Rect(self.panel_x + 5 + col * btn_w, row3_y + row * 20, btn_w - 3, 18)
                 self._tool_btn_rects.append((rect, i))
                 bg = (100, 150, 255) if i == self.current_tool else (60, 60, 60)
                 pygame.draw.rect(surface, bg, rect)
@@ -256,11 +271,28 @@ class PartEditor:
                 t = self.font_small.render(name, True, (255, 255, 255))
                 surface.blit(t, t.get_rect(center=rect.center))
 
-            # Shift buttons (arrow pad)
+            # Brush size selector (next to second row of tools)
+            self._brush_btn_rects = {}
+            bs_x = self.panel_x + 5 + tools_per_row * btn_w + 6
+            bs_lbl = self.font_small.render(f"Pen:{self.brush_size}", True, (150, 150, 150))
+            surface.blit(bs_lbl, (bs_x, row3_y + 2))
+            bs_x += bs_lbl.get_width() + 4
+            for sz in [1, 2, 3, 5]:
+                label = str(sz)
+                rect = pygame.Rect(bs_x, row3_y, 20, 18)
+                self._brush_btn_rects[sz] = rect
+                bg = (100, 130, 80) if self.brush_size == sz else (60, 60, 80)
+                pygame.draw.rect(surface, bg, rect)
+                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
+                t = self.font_small.render(label, True, (255, 255, 255))
+                surface.blit(t, t.get_rect(center=rect.center))
+                bs_x += 22
+
+            # Shift buttons (arrow pad) - second row right side
             self._shift_btn_rects = {}
-            pad_x = self.panel_x + 5 + len(self.TOOLS) * 55 + 10
+            pad_x = self.panel_x + 5 + tools_per_row * btn_w + 6
             for i, (key, sym) in enumerate([('left', '<'), ('up', '^'), ('down', 'v'), ('right', '>')]):
-                rect = pygame.Rect(pad_x + i * 22, row3_y, 20, 18)
+                rect = pygame.Rect(pad_x + i * 22, row3_y + 20, 20, 18)
                 self._shift_btn_rects[key] = rect
                 pygame.draw.rect(surface, (70, 70, 80), rect)
                 pygame.draw.rect(surface, (100, 100, 100), rect, 1)
@@ -271,7 +303,7 @@ class PartEditor:
             self._flip_btn_rects = {}
             flip_x = pad_x + 4 * 22 + 6
             for i, (key, label) in enumerate([('fliph', 'FlipH'), ('flipv', 'FlipV')]):
-                rect = pygame.Rect(flip_x + i * 42, row3_y, 40, 18)
+                rect = pygame.Rect(flip_x + i * 42, row3_y + 20, 40, 18)
                 self._flip_btn_rects[key] = rect
                 pygame.draw.rect(surface, (90, 80, 60), rect)
                 pygame.draw.rect(surface, (100, 100, 100), rect, 1)
@@ -279,7 +311,7 @@ class PartEditor:
                 surface.blit(t, t.get_rect(center=rect.center))
 
             # --- Canvas (remaining space) ---
-            canvas_y = row3_y + 24
+            canvas_y = row3_y + 44
             self._canvas_x = self.panel_x + 10
             self._canvas_y = canvas_y
             if self.canvas:
@@ -297,6 +329,17 @@ class PartEditor:
                         pygame.draw.line(surface, (60, 60, 60),
                                          (self._canvas_x, ly),
                                          (self._canvas_x + pw * self.zoom, ly), 1)
+                    # Preserve mask overlay (green dot on preserved pixels)
+                    if hasattr(part, 'preserve_mask'):
+                        for py in range(ph):
+                            for px in range(pw):
+                                if part.preserve_mask[py, px]:
+                                    cx = self._canvas_x + px * self.zoom + self.zoom // 2
+                                    cy = self._canvas_y + py * self.zoom + self.zoom // 2
+                                    r = max(2, self.zoom // 4)
+                                    pygame.draw.circle(surface, (0, 0, 0), (cx, cy), r + 1)
+                                    pygame.draw.circle(surface, (0, 255, 100), (cx, cy), r)
+
                     # Anchor1 crosshair (red)
                     ax = self._canvas_x + part.anchor_x * self.zoom + self.zoom // 2
                     ay = self._canvas_y + part.anchor_y * self.zoom + self.zoom // 2
@@ -310,6 +353,19 @@ class PartEditor:
                         pygame.draw.line(surface, (80, 150, 255), (a2x, a2y - 6), (a2x, a2y + 6), 2)
                         # Line between anchors
                         pygame.draw.line(surface, (150, 150, 80), (ax, ay), (a2x, a2y), 1)
+
+                    # Brush size cursor (white outline square under mouse)
+                    if self.brush_size > 1 and self.current_tool in (
+                            self.TOOL_PENCIL, self.TOOL_ERASER, self.TOOL_LIGHT, self.TOOL_DARK):
+                        mx, my = pygame.mouse.get_pos()
+                        cpx, cpy = self.canvas.screen_to_pixel(mx, my, self._canvas_x, self._canvas_y)
+                        if 0 <= cpx < pw and 0 <= cpy < ph:
+                            r = self.brush_size // 2
+                            bx0 = self._canvas_x + (cpx - r) * self.zoom
+                            by0 = self._canvas_y + (cpy - r) * self.zoom
+                            bsz = self.brush_size * self.zoom
+                            pygame.draw.rect(surface, (255, 255, 255),
+                                             (bx0, by0, bsz, bsz), 1)
 
     def handle_click(self, mx: int, my: int, parts: list, bones_dict: dict) -> bool:
         if not pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h).collidepoint(mx, my):
@@ -348,6 +404,8 @@ class PartEditor:
                 dup.anchor2_x = src.anchor2_x
                 dup.anchor2_y = src.anchor2_y
                 dup.z_order = src.z_order
+                dup.render_scale = src.render_scale
+                dup.preserve_mask = src.preserve_mask.copy()
                 parts.append(dup)
                 self.select_part(len(parts) - 1, parts)
                 return True
@@ -425,6 +483,12 @@ class PartEditor:
                 self.current_tool = tool_id
                 return True
 
+        # Brush size buttons
+        for sz, rect in getattr(self, '_brush_btn_rects', {}).items():
+            if rect.collidepoint(mx, my):
+                self.brush_size = sz
+                return True
+
         # Shift buttons
         for direction, rect in getattr(self, '_shift_btn_rects', {}).items():
             if rect.collidepoint(mx, my):
@@ -457,6 +521,7 @@ class PartEditor:
             px, py = self.canvas.screen_to_pixel(mx, my, self._canvas_x, self._canvas_y)
             if 0 <= px < self.canvas.width and 0 <= py < self.canvas.height:
                 self._drag_mode = 'canvas'
+                self._preserve_first_click = True
                 self._do_draw(px, py, parts)
                 return True
 
@@ -561,6 +626,16 @@ class PartEditor:
                 if 0 <= src_x < pw and 0 <= src_y < ph:
                     new_pixels[y, x] = old_pixels[src_y, src_x]
         part.pixels = new_pixels
+        # Scale preserve mask
+        old_mask = part.preserve_mask
+        new_mask = np.zeros((new_ph, new_pw), dtype=np.bool_)
+        for y in range(new_ph):
+            for x in range(new_pw):
+                src_x = int(x * old_scale / new_scale)
+                src_y = int(y * old_scale / new_scale)
+                if 0 <= src_x < old_mask.shape[1] and 0 <= src_y < old_mask.shape[0]:
+                    new_mask[y, x] = old_mask[src_y, src_x]
+        part.preserve_mask = new_mask
         # Scale anchors
         ratio = new_scale / old_scale
         part.anchor_x = int(round(part.anchor_x * ratio))
@@ -590,13 +665,28 @@ class PartEditor:
                 part.anchor2_y = ph - 1 - part.anchor2_y
         self._sync_canvas(parts)
 
+    def _brush_positions(self, px, py):
+        """Yield (x, y) positions for current brush size, clamped to canvas."""
+        if self.brush_size <= 1:
+            yield px, py
+        else:
+            r = self.brush_size // 2
+            cw, ch = self.canvas.width, self.canvas.height
+            for dy in range(-r, -r + self.brush_size):
+                for dx in range(-r, -r + self.brush_size):
+                    bx, by = px + dx, py + dy
+                    if 0 <= bx < cw and 0 <= by < ch:
+                        yield bx, by
+
     def _do_draw(self, px: int, py: int, parts: list):
         if not self.canvas:
             return
         if self.current_tool == self.TOOL_PENCIL:
-            self.canvas.set_pixel(px, py, self.current_color)
+            for bx, by in self._brush_positions(px, py):
+                self.canvas.set_pixel(bx, by, self.current_color)
         elif self.current_tool == self.TOOL_ERASER:
-            self.canvas.set_pixel(px, py, self.TRANSPARENT)
+            for bx, by in self._brush_positions(px, py):
+                self.canvas.set_pixel(bx, by, self.TRANSPARENT)
         elif self.current_tool == self.TOOL_FILL:
             self.canvas.fill(px, py, self.current_color)
         elif self.current_tool == self.TOOL_EYEDROP:
@@ -604,4 +694,77 @@ class PartEditor:
             if c >= 0:
                 self.current_color = c
             self.current_tool = self.TOOL_PENCIL
+        elif self.current_tool in (self.TOOL_LIGHT, self.TOOL_DARK):
+            lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHT else self._shade_lut_dark
+            if lut is not None:
+                for bx, by in self._brush_positions(px, py):
+                    c = self.canvas.get_pixel(bx, by)
+                    if c >= 0 and c != self.TRANSPARENT:
+                        self.canvas.set_pixel(bx, by, lut[c])
+        elif self.current_tool == self.TOOL_PRESERVE:
+            if 0 <= self.current_part_idx < len(parts):
+                part = parts[self.current_part_idx]
+                if 0 <= py < part.preserve_mask.shape[0] and 0 <= px < part.preserve_mask.shape[1]:
+                    if getattr(self, '_preserve_first_click', False):
+                        self._preserve_paint_value = not part.preserve_mask[py, px]
+                        self._preserve_first_click = False
+                    part.preserve_mask[py, px] = self._preserve_paint_value
+            return  # don't sync canvas for preserve tool
         self._sync_part_from_canvas(parts)
+
+    def _build_shade_luts(self, palette_colors):
+        """Build lighten/darken lookup tables from current palette."""
+        import colorsys
+        n = min(len(palette_colors), 256)
+        hsv = []
+        for i in range(n):
+            r, g, b = palette_colors[i]
+            h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            hsv.append((h, s, v, r, g, b))
+        while len(hsv) < 256:
+            hsv.append((0.0, 0.0, 0.0, 0, 0, 0))
+
+        step = 0.08
+        light = list(range(256))
+        dark = list(range(256))
+
+        for i in range(n):
+            h_i, s_i, v_i, r_i, g_i, b_i = hsv[i]
+            v_light = min(1.0, v_i + step)
+            v_dark = max(0.0, v_i - step)
+            s_light = max(0.0, s_i - step * 0.5)
+
+            tr_l, tg_l, tb_l = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_light, v_light)]
+            tr_d, tg_d, tb_d = [x * 255.0 for x in colorsys.hsv_to_rgb(h_i, s_i, v_dark)]
+
+            best_l_dist = 1e9
+            best_d_dist = 1e9
+            best_l = i
+            best_d = i
+            lum_i = 0.299 * r_i + 0.587 * g_i + 0.114 * b_i
+
+            for j in range(n):
+                if j == i:
+                    continue
+                h_j, s_j, v_j, r_j, g_j, b_j = hsv[j]
+                lum_j = 0.299 * r_j + 0.587 * g_j + 0.114 * b_j
+                if lum_j > lum_i + 1:
+                    d = (r_j - tr_l) ** 2 + (g_j - tg_l) ** 2 + (b_j - tb_l) ** 2
+                    if d < best_l_dist:
+                        best_l_dist = d
+                        best_l = j
+                if lum_j < lum_i - 1:
+                    d = (r_j - tr_d) ** 2 + (g_j - tg_d) ** 2 + (b_j - tb_d) ** 2
+                    if d < best_d_dist:
+                        best_d_dist = d
+                        best_d = j
+            light[i] = best_l
+            dark[i] = best_d
+
+        self._shade_lut_light = light
+        self._shade_lut_dark = dark
+        self._shade_palette_id = id(palette_colors)
+
+    def _ensure_shade_luts(self, palette_colors):
+        if self._shade_palette_id != id(palette_colors):
+            self._build_shade_luts(palette_colors)

@@ -97,6 +97,9 @@ class SkeletonFormat:
             d['anchor2'] = [part.anchor2_x, part.anchor2_y]
         if part.render_scale > 1:
             d['render_scale'] = part.render_scale
+        if np.any(part.preserve_mask):
+            d['preserve_b64'] = base64.b64encode(
+                part.preserve_mask.astype(np.uint8).tobytes()).decode('ascii')
         return d
 
     @staticmethod
@@ -113,6 +116,10 @@ class SkeletonFormat:
         if b64:
             raw = base64.b64decode(b64)
             part.pixels = np.frombuffer(raw, dtype=np.uint8).reshape((h, w)).copy()
+        p_b64 = data.get('preserve_b64', '')
+        if p_b64:
+            raw = base64.b64decode(p_b64)
+            part.preserve_mask = np.frombuffer(raw, dtype=np.uint8).reshape((h, w)).astype(np.bool_).copy()
         return part
 
     @staticmethod
