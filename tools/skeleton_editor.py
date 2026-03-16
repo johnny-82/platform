@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from core import VGAPalette, SpriteFormat, DrawingCanvas, SkeletonProject, SkeletonFormat
+from core import VGAPalette, SpriteFormat, DrawingCanvas, SkeletonProject, SkeletonFormat, PartBinding
 from editors.bone_editor import BoneEditor
 from editors.part_editor import PartEditor
 from editors.timeline_editor import TimelineEditor
@@ -268,6 +268,12 @@ class SkeletonEditorApp:
         self._editing_anim_name = False
         self._anim_name_text = ""
 
+        # Part bindings UI
+        self.current_binding_idx = -1
+        self._binding_list_rects = []
+        self._binding_btn_rects = []
+        self._binding_scroll = 0
+
         # File picker
         self.file_picker = FilePicker()
 
@@ -340,7 +346,8 @@ class SkeletonEditorApp:
         self._render_bone_tree()
 
         # Bone canvas
-        self.bone_editor.render(self.screen, self.project, pal)
+        anim_flip = self._current_animation().flip_h if self._current_animation() else False
+        self.bone_editor.render(self.screen, self.project, pal, anim_flip)
 
         # Part editor
         self.part_editor.render(self.screen, self.project.parts,
@@ -480,7 +487,7 @@ class SkeletonEditorApp:
         self.screen.blit(title, (lx + 5, ly + 3))
 
         self._anim_list_rects = []
-        max_vis = (lh - 60) // 22
+        max_vis = 12
         for i in range(max_vis):
             idx = self.anim_scroll + i
             if idx >= len(self.project.animations):
@@ -491,9 +498,16 @@ class SkeletonEditorApp:
             self._anim_list_rects.append((rect, idx))
             bg = (60, 80, 120) if idx == self.current_anim_idx else (45, 45, 50)
             pygame.draw.rect(self.screen, bg, rect)
-            lbl = f"{anim.name} ({anim.total_frames}f)"
+            # Show indicators
+            marks = ""
+            if anim.part_bindings is not None:
+                marks += f" [{len(anim.part_bindings)}b]"
+            if anim.flip_h:
+                marks += " [H]"
+            lbl = f"{anim.name} ({anim.total_frames}f){marks}"
             t = self.font_small.render(lbl, True, (220, 220, 220))
-            self.screen.blit(t, (rect.x + 4, rect.y + 3))
+            self.screen.blit(t, (rect.x + 4, rect.y + 3),
+                             area=pygame.Rect(0, 0, rect.w - 8, rect.h))
 
         # Buttons
         btn_y = ly + 24 + max_vis * 22 + 4
@@ -534,6 +548,86 @@ class SkeletonEditorApp:
             pygame.draw.rect(self.screen, (100, 100, 100), name_rect, 1)
             t = self.font_small.render(self._anim_name_text + "_", True, (220, 220, 220))
             self.screen.blit(t, (name_rect.x + 3, name_rect.y + 3))
+
+        # --- Part Bindings section ---
+        self._bindings_panel_y = btn_y2 + 26
+        self._render_bindings(lx, self._bindings_panel_y, lw, ly + lh - (btn_y2 + 26))
+
+    def _render_bindings(self, bx, by, bw, bh):
+        """Render part bindings sub-section within the animation panel."""
+        self._binding_list_rects = []
+        self._binding_btn_rects = []
+
+        pygame.draw.line(self.screen, (60, 60, 60), (bx + 5, by), (bx + bw - 5, by), 1)
+        by += 4
+
+        anim = self._current_animation()
+
+        title = self.font_small.render("Parti (binding)", True, (180, 180, 180))
+        self.screen.blit(title, (bx + 5, by))
+
+        # Buttons row: Attiva/Reset, +Parte, -, Bone, FlipH
+        btn_y = by
+        btn_x = bx + 100
+        if anim and anim.part_bindings is None:
+            # Not active - show "Attiva" button
+            rect = pygame.Rect(btn_x, btn_y, 50, 16)
+            self._binding_btn_rects.append((rect, "Attiva"))
+            pygame.draw.rect(self.screen, (60, 100, 60), rect)
+            pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+            t = self.font_small.render("Attiva", True, (255, 255, 255))
+            self.screen.blit(t, t.get_rect(center=rect.center))
+
+            by += 18
+            hint = self.font_small.render("Default: tutte le parti", True, (80, 80, 80))
+            self.screen.blit(hint, (bx + 5, by + 2))
+            return
+
+        if not anim:
+            return
+
+        # Active bindings - show buttons
+        btn_defs = [
+            ("+", (60, 120, 60), 20),
+            ("-", (120, 60, 60), 20),
+            ("Bone", (80, 80, 120), 38),
+            ("Flip", (100, 80, 60), 32),
+            ("Reset", (90, 60, 60), 40),
+        ]
+        for label, color, w in btn_defs:
+            rect = pygame.Rect(btn_x, btn_y, w, 16)
+            self._binding_btn_rects.append((rect, label))
+            pygame.draw.rect(self.screen, color, rect)
+            pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+            t = self.font_small.render(label, True, (255, 255, 255))
+            self.screen.blit(t, t.get_rect(center=rect.center))
+            btn_x += w + 2
+
+        by += 20
+
+        # Binding list
+        bindings = anim.part_bindings
+        max_vis = max(1, (bh - 44) // 16)
+        for i in range(max_vis):
+            idx = self._binding_scroll + i
+            if idx >= len(bindings):
+                break
+            b = bindings[idx]
+            ry = by + i * 16
+            rect = pygame.Rect(bx + 3, ry, bw - 6, 14)
+            self._binding_list_rects.append((rect, idx))
+            is_sel = idx == self.current_binding_idx
+            bg = (60, 80, 120) if is_sel else (40, 40, 45)
+            pygame.draw.rect(self.screen, bg, rect)
+            flip_mark = " [H]" if b.flip_h else ""
+            lbl = f"{b.part_name} -> {b.bone_name}{flip_mark}"
+            t = self.font_small.render(lbl, True, (220, 220, 220))
+            self.screen.blit(t, (rect.x + 3, rect.y + 0),
+                             area=pygame.Rect(0, 0, rect.w - 6, rect.h))
+
+        if len(bindings) == 0:
+            hint = self.font_small.render("Nessun binding (+)", True, (80, 80, 80))
+            self.screen.blit(hint, (bx + 5, by + 2))
 
     def _render_bone_tree(self):
         tx = 5
@@ -626,44 +720,56 @@ class SkeletonEditorApp:
             self.screen.blit(lbl, (tx + 5, edit_y + 2))
 
             if is_root:
-                # Root: show Origin X/Y controls
+                # Root: show per-keyframe Offset X/Y controls
+                cur_kf = self._get_current_keyframe()
+                off_x = cur_kf.offset_x if cur_kf else 0.0
+                off_y = cur_kf.offset_y if cur_kf else 0.0
+                no_kf = cur_kf is None
+
                 edit_y += 20
+                color = (100, 100, 100) if no_kf else (200, 200, 200)
                 lbl = self.font_small.render(
-                    f"Orig X: {self.project.origin_x}", True, (200, 200, 200))
+                    f"Offset X: {off_x:.1f}", True, color)
                 self.screen.blit(lbl, (tx + 5, edit_y + 2))
-                for i, (key, sym) in enumerate([("ox-", "-"), ("ox+", "+")]):
-                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
-                    self._bone_edit_rects[key] = rect
-                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
-                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                    t = self.font_small.render(sym, True, (255, 255, 255))
-                    self.screen.blit(t, t.get_rect(center=rect.center))
-                for i, (key, sym) in enumerate([("ox--", "--"), ("ox++", "++")]):
-                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
-                    self._bone_edit_rects[key] = rect
-                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
-                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                    t = self.font_small.render(sym, True, (200, 200, 200))
-                    self.screen.blit(t, t.get_rect(center=rect.center))
+                if not no_kf:
+                    for i, (key, sym) in enumerate([("ox-", "-"), ("ox+", "+")]):
+                        rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                        self._bone_edit_rects[key] = rect
+                        pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                        pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                        t = self.font_small.render(sym, True, (255, 255, 255))
+                        self.screen.blit(t, t.get_rect(center=rect.center))
+                    for i, (key, sym) in enumerate([("ox--", "--"), ("ox++", "++")]):
+                        rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                        self._bone_edit_rects[key] = rect
+                        pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                        pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                        t = self.font_small.render(sym, True, (200, 200, 200))
+                        self.screen.blit(t, t.get_rect(center=rect.center))
 
                 edit_y += 22
                 lbl = self.font_small.render(
-                    f"Orig Y: {self.project.origin_y}", True, (200, 200, 200))
+                    f"Offset Y: {off_y:.1f}", True, color)
                 self.screen.blit(lbl, (tx + 5, edit_y + 2))
-                for i, (key, sym) in enumerate([("oy-", "-"), ("oy+", "+")]):
-                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
-                    self._bone_edit_rects[key] = rect
-                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
-                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                    t = self.font_small.render(sym, True, (255, 255, 255))
-                    self.screen.blit(t, t.get_rect(center=rect.center))
-                for i, (key, sym) in enumerate([("oy--", "--"), ("oy++", "++")]):
-                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
-                    self._bone_edit_rects[key] = rect
-                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
-                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                    t = self.font_small.render(sym, True, (200, 200, 200))
-                    self.screen.blit(t, t.get_rect(center=rect.center))
+                if not no_kf:
+                    for i, (key, sym) in enumerate([("oy-", "-"), ("oy+", "+")]):
+                        rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                        self._bone_edit_rects[key] = rect
+                        pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                        pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                        t = self.font_small.render(sym, True, (255, 255, 255))
+                        self.screen.blit(t, t.get_rect(center=rect.center))
+                    for i, (key, sym) in enumerate([("oy--", "--"), ("oy++", "++")]):
+                        rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                        self._bone_edit_rects[key] = rect
+                        pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                        pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                        t = self.font_small.render(sym, True, (200, 200, 200))
+                        self.screen.blit(t, t.get_rect(center=rect.center))
+
+                if no_kf:
+                    hint = self.font_small.render("(nessun kf, premi K)", True, (120, 100, 80))
+                    self.screen.blit(hint, (tx + 5, edit_y + 20))
 
                 # Angle (rotate whole skeleton around hip)
                 edit_y += 22
@@ -751,7 +857,10 @@ class SkeletonEditorApp:
         self.screen.blit(title, (px, py))
 
         # Use current bone state (already set by _update or drag)
-        frame_data = self.project.render_current_pose(palette_colors)
+        anim = self._current_animation()
+        bindings = anim.part_bindings if anim else None
+        anim_flip = anim.flip_h if anim else False
+        frame_data = self.project.render_current_pose(palette_colors, bindings, anim_flip)
 
         preview_w = self.project.sprite_w * self.preview_zoom
         preview_h = self.project.sprite_h * self.preview_zoom
@@ -859,10 +968,22 @@ class SkeletonEditorApp:
             if rect.collidepoint(mx, my):
                 self.current_anim_idx = idx
                 self.timeline.current_frame = 0
+                self._binding_scroll = 0
+                self.current_binding_idx = -1
                 return
         for rect, label in getattr(self, '_anim_btns', []):
             if rect.collidepoint(mx, my):
                 self._handle_anim_button(label)
+                return
+
+        # Part bindings
+        for rect, idx in self._binding_list_rects:
+            if rect.collidepoint(mx, my):
+                self.current_binding_idx = idx
+                return
+        for rect, label in self._binding_btn_rects:
+            if rect.collidepoint(mx, my):
+                self._handle_binding_button(label)
                 return
 
         # Bone tree
@@ -925,6 +1046,17 @@ class SkeletonEditorApp:
         self.mouse_dragging = False
         self.drag_target = None
 
+    def _get_current_keyframe(self):
+        """Return the keyframe at current frame, or None."""
+        anim = self._current_animation()
+        if not anim:
+            return None
+        frame = self.timeline.current_frame
+        for kf in anim.keyframes:
+            if kf.frame_index == frame:
+                return kf
+        return None
+
     def _update_keyframe_from_bones(self):
         """After bone drag, write current bone angles back to keyframe if one exists."""
         anim = self._current_animation()
@@ -975,9 +1107,23 @@ class SkeletonEditorApp:
             else:
                 self.bone_tree_scroll = min(max_scroll, self.bone_tree_scroll + 2)
             return
-        # Anim list scroll
+        # Anim panel area
         if mx < self.ANIM_W + 10 and my < self.BONE_TREE_Y:
-            max_vis = (self.ANIM_H - 60) // 22
+            # Bindings sub-panel scroll
+            bindings_y = getattr(self, '_bindings_panel_y', self.BONE_TREE_Y)
+            if my >= bindings_y:
+                anim = self._current_animation()
+                if anim and anim.part_bindings is not None:
+                    n = len(anim.part_bindings)
+                    max_vis = max(1, (self.TOP_Y + self.ANIM_H - bindings_y - 44) // 16)
+                    max_scroll = max(0, n - max_vis)
+                    if direction > 0:
+                        self._binding_scroll = max(0, self._binding_scroll - 1)
+                    else:
+                        self._binding_scroll = min(max_scroll, self._binding_scroll + 1)
+                return
+            # Anim list scroll
+            max_vis = 12
             max_scroll = max(0, len(self.project.animations) - max_vis)
             if direction > 0:
                 self.anim_scroll = max(0, self.anim_scroll - 1)
@@ -1014,7 +1160,22 @@ class SkeletonEditorApp:
             return
 
         # Part name editing intercepts keys
-        if self.part_editor.handle_key(event):
+        if self.part_editor._editing_name:
+            old_name = None
+            if 0 <= self.part_editor.current_part_idx < len(self.project.parts):
+                old_name = self.project.parts[self.part_editor.current_part_idx].name
+            if self.part_editor.handle_key(event):
+                # Check if name changed (rename committed)
+                if old_name and 0 <= self.part_editor.current_part_idx < len(self.project.parts):
+                    new_name = self.project.parts[self.part_editor.current_part_idx].name
+                    if new_name != old_name:
+                        for anim in self.project.animations:
+                            if anim.part_bindings:
+                                for b in anim.part_bindings:
+                                    if b.part_name == old_name:
+                                        b.part_name = new_name
+                return
+        elif self.part_editor.handle_key(event):
             return
 
         if event.key == pygame.K_ESCAPE:
@@ -1153,7 +1314,11 @@ class SkeletonEditorApp:
         frames = []
         # Save current bone state
         saved_angles = {bn: b.angle for bn, b in self.project.skeleton.bones.items()}
-        for f in range(anim.total_frames):
+        export_count = anim.total_frames
+        if anim.skip_last_kf and anim.loop and anim.keyframes:
+            if anim.keyframes[-1].frame_index == anim.total_frames - 1:
+                export_count = anim.total_frames - 1
+        for f in range(export_count):
             frame_data = self.project.render_frame(self.current_anim_idx, f)
             frames.append(frame_data)
         # Restore
@@ -1215,8 +1380,70 @@ class SkeletonEditorApp:
                 self.current_anim_idx += 1
                 self.dirty = True
 
+    def _handle_binding_button(self, label):
+        anim = self._current_animation()
+        if not anim:
+            return
+
+        if label == "Attiva":
+            # Activate bindings: populate from current parts list
+            anim.part_bindings = []
+            for part in self.project.parts:
+                anim.part_bindings.append(
+                    PartBinding(part.name, part.bone_name, False))
+            self.current_binding_idx = 0 if anim.part_bindings else -1
+            self.dirty = True
+            return
+
+        if label == "Reset":
+            anim.part_bindings = None
+            self.current_binding_idx = -1
+            self.dirty = True
+            return
+
+        if anim.part_bindings is None:
+            return
+
+        if label == "+":
+            # Add next unbound part from catalog
+            bound_names = {b.part_name for b in anim.part_bindings}
+            for part in self.project.parts:
+                if part.name not in bound_names:
+                    anim.part_bindings.append(
+                        PartBinding(part.name, part.bone_name, False))
+                    self.current_binding_idx = len(anim.part_bindings) - 1
+                    self.dirty = True
+                    return
+            # All parts already bound - nothing to add
+
+        elif label == "-":
+            if 0 <= self.current_binding_idx < len(anim.part_bindings):
+                anim.part_bindings.pop(self.current_binding_idx)
+                if self.current_binding_idx >= len(anim.part_bindings):
+                    self.current_binding_idx = len(anim.part_bindings) - 1
+                self.dirty = True
+
+        elif label == "Bone":
+            if 0 <= self.current_binding_idx < len(anim.part_bindings):
+                b = anim.part_bindings[self.current_binding_idx]
+                # Cycle through available bones
+                bone_names = list(self.project.skeleton.bones.keys())
+                if b.bone_name in bone_names:
+                    idx = (bone_names.index(b.bone_name) + 1) % len(bone_names)
+                    b.bone_name = bone_names[idx]
+                elif bone_names:
+                    b.bone_name = bone_names[0]
+                self.dirty = True
+
+        elif label == "Flip":
+            if 0 <= self.current_binding_idx < len(anim.part_bindings):
+                b = anim.part_bindings[self.current_binding_idx]
+                b.flip_h = not b.flip_h
+                self.dirty = True
+
     def _mirror_animation(self, anim):
-        """Create a horizontally mirrored animation with swap_h (swap _l/_r bones)."""
+        """Create a horizontally mirrored animation by toggling flip_h.
+        Same keyframes, same angles - the rendering flip handles everything."""
         import copy
         dup = copy.deepcopy(anim)
 
@@ -1229,44 +1456,8 @@ class SkeletonEditorApp:
         else:
             dup.name = name + '_mirror'
 
-        # Find _l/_r bone pairs
-        bone_names = set()
-        for kf in dup.keyframes:
-            bone_names.update(kf.bone_angles.keys())
-        swap_pairs = {}  # maps each bone to its swap partner
-        for bn in bone_names:
-            if bn.endswith('_l'):
-                partner = bn[:-2] + '_r'
-                if partner in bone_names:
-                    swap_pairs[bn] = partner
-                    swap_pairs[partner] = bn
-            elif bn.endswith('_r'):
-                partner = bn[:-2] + '_l'
-                if partner in bone_names:
-                    swap_pairs[bn] = partner
-                    swap_pairs[partner] = bn
-
-        sk = self.project.skeleton
-        for kf in dup.keyframes:
-            old_angles = dict(kf.bone_angles)
-            new_angles = {}
-
-            for bn, angle in old_angles.items():
-                # Determine the source bone (swap _l/_r if pair exists)
-                src_bn = swap_pairs.get(bn, bn)
-                src_angle = old_angles.get(src_bn, angle)
-
-                # Flip angle horizontally
-                if bn in sk.bones and sk.bones[bn].parent is not None:
-                    if sk.bones[bn].parent.name == "root":
-                        new_angles[bn] = math.pi - src_angle
-                    else:
-                        new_angles[bn] = -src_angle
-                else:
-                    new_angles[bn] = -src_angle
-
-            kf.bone_angles = new_angles
-            kf.offset_x = -kf.offset_x
+        # Toggle the rendering flip
+        dup.flip_h = not anim.flip_h
 
         self.project.animations.append(dup)
         self.current_anim_idx = len(self.project.animations) - 1
@@ -1301,22 +1492,28 @@ class SkeletonEditorApp:
             self._bone_name_text = bone.name
             return
 
-        if key == 'ox-':
-            self.project.origin_x = max(0, self.project.origin_x - 1)
-        elif key == 'ox+':
-            self.project.origin_x += 1
-        elif key == 'ox--':
-            self.project.origin_x = max(0, self.project.origin_x - 5)
-        elif key == 'ox++':
-            self.project.origin_x += 5
-        elif key == 'oy-':
-            self.project.origin_y = max(0, self.project.origin_y - 1)
-        elif key == 'oy+':
-            self.project.origin_y += 1
-        elif key == 'oy--':
-            self.project.origin_y = max(0, self.project.origin_y - 5)
-        elif key == 'oy++':
-            self.project.origin_y += 5
+        if key in ('ox-', 'ox+', 'ox--', 'ox++', 'oy-', 'oy+', 'oy--', 'oy++'):
+            kf = self._get_current_keyframe()
+            if not kf:
+                return
+            if key == 'ox-':
+                kf.offset_x -= 0.1
+            elif key == 'ox+':
+                kf.offset_x += 0.1
+            elif key == 'ox--':
+                kf.offset_x -= 1
+            elif key == 'ox++':
+                kf.offset_x += 1
+            elif key == 'oy-':
+                kf.offset_y -= 0.1
+            elif key == 'oy+':
+                kf.offset_y += 0.1
+            elif key == 'oy--':
+                kf.offset_y -= 1
+            elif key == 'oy++':
+                kf.offset_y += 1
+            self.project.current_off_x = kf.offset_x
+            self.project.current_off_y = kf.offset_y
         elif key == 'len-':
             bone.length = max(0.1, bone.length - 0.1)
         elif key == 'len+':
@@ -1326,13 +1523,17 @@ class SkeletonEditorApp:
         elif key == 'len++':
             bone.length += 1
         elif key == 'ang-':
-            bone.angle -= math.radians(1)
+            step = 0.1 if sel == "root" else 1
+            bone.angle -= math.radians(step)
         elif key == 'ang+':
-            bone.angle += math.radians(1)
+            step = 0.1 if sel == "root" else 1
+            bone.angle += math.radians(step)
         elif key == 'ang--':
-            bone.angle -= math.radians(10)
+            step = 1 if sel == "root" else 10
+            bone.angle -= math.radians(step)
         elif key == 'ang++':
-            bone.angle += math.radians(10)
+            step = 1 if sel == "root" else 10
+            bone.angle += math.radians(step)
         elif key == 'ord-':
             bone.order -= 1
         elif key == 'ord+':
@@ -1365,11 +1566,15 @@ class SkeletonEditorApp:
         for part in self.project.parts:
             if part.bone_name == sel:
                 part.bone_name = new_name
-        # Update keyframe bone_angles references
+        # Update keyframe bone_angles references and part_bindings
         for anim in self.project.animations:
             for kf in anim.keyframes:
                 if sel in kf.bone_angles:
                     kf.bone_angles[new_name] = kf.bone_angles.pop(sel)
+            if anim.part_bindings:
+                for b in anim.part_bindings:
+                    if b.bone_name == sel:
+                        b.bone_name = new_name
         self.bone_editor.selected_bone = new_name
         self.dirty = True
 

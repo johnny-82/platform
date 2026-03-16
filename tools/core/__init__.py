@@ -3,7 +3,7 @@
 from .palette import VGAPalette
 from .canvas import DrawingCanvas
 from .formats import RawSpriteFormat, RawTilesetFormat, TilemapFormat, SpriteFormat, BitmapFontFormat
-from .skeleton import Bone, Skeleton, SkeletonPart, Keyframe, Animation, SkeletonProject
+from .skeleton import Bone, Skeleton, SkeletonPart, PartBinding, Keyframe, Animation, SkeletonProject
 from .skeleton_format import SkeletonFormat
 
 __all__ = [
@@ -14,6 +14,6 @@ __all__ = [
     'TilemapFormat',
     'SpriteFormat',
     'BitmapFontFormat',
-    'Bone', 'Skeleton', 'SkeletonPart', 'Keyframe', 'Animation', 'SkeletonProject',
+    'Bone', 'Skeleton', 'SkeletonPart', 'PartBinding', 'Keyframe', 'Animation', 'SkeletonProject',
     'SkeletonFormat',
 ]

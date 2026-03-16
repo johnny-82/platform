@@ -38,24 +38,34 @@ class BoneEditor:
         self.font_small = pygame.font.Font(None, 18)
         self.font_label = pygame.font.Font(None, 22)
 
-    def _world_to_screen(self, wx: float, wy: float, origin_x: int, origin_y: int) -> Tuple[int, int]:
+        # Flip state (set per-frame by render)
+        self._flip_h = False
+        self._sprite_w = 0
+
+    def _world_to_screen(self, wx: float, wy: float, origin_x: float, origin_y: float) -> Tuple[int, int]:
         """Convert world (sprite) coords to screen coords."""
+        if self._flip_h:
+            wx = self._sprite_w - wx
         cx = self.panel_x + self.panel_w // 2
         cy = self.panel_y + self.TITLE_H + (self.panel_h - self.TITLE_H) // 2
         sx = cx + (wx - origin_x + self.view_offset_x) * self.zoom
         sy = cy + (wy - origin_y + self.view_offset_y) * self.zoom
         return int(sx), int(sy)
 
-    def _screen_to_world(self, sx: int, sy: int, origin_x: int, origin_y: int) -> Tuple[float, float]:
+    def _screen_to_world(self, sx: int, sy: int, origin_x: float, origin_y: float) -> Tuple[float, float]:
         """Convert screen coords to world (sprite) coords."""
         cx = self.panel_x + self.panel_w // 2
         cy = self.panel_y + self.TITLE_H + (self.panel_h - self.TITLE_H) // 2
         wx = (sx - cx) / self.zoom + origin_x - self.view_offset_x
         wy = (sy - cy) / self.zoom + origin_y - self.view_offset_y
+        if self._flip_h:
+            wx = self._sprite_w - wx
         return wx, wy
 
-    def render(self, surface: pygame.Surface, project, palette_colors: list):
+    def render(self, surface: pygame.Surface, project, palette_colors: list, flip_h: bool = False):
         """Render the skeleton canvas with bones, parts, and grid."""
+        self._flip_h = flip_h
+        self._sprite_w = project.sprite_w
         # Background
         panel_rect = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
         pygame.draw.rect(surface, self.COLOR_BG, panel_rect)
@@ -213,6 +223,8 @@ class BoneEditor:
             # Adjust angle
             dx = wx - bone.world_x
             dy = wy - bone.world_y
+            if self._flip_h:
+                dx = -dx  # invert X for flipped view
             new_world_angle = math.atan2(dy, dx)
             parent_world_angle = bone.parent.world_angle if bone.parent else 0
             bone.angle = new_world_angle - parent_world_angle

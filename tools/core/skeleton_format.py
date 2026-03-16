@@ -4,7 +4,7 @@ import json
 import base64
 import numpy as np
 from typing import Optional
-from .skeleton import Bone, Skeleton, SkeletonPart, Keyframe, Animation, SkeletonProject
+from .skeleton import Bone, Skeleton, SkeletonPart, PartBinding, Keyframe, Animation, SkeletonProject
 
 
 class SkeletonFormat:
@@ -124,11 +124,13 @@ class SkeletonFormat:
 
     @staticmethod
     def _serialize_animation(anim: Animation) -> dict:
-        return {
+        d = {
             'name': anim.name,
             'total_frames': anim.total_frames,
             'fps': anim.fps,
             'loop': anim.loop,
+            'skip_last_kf': anim.skip_last_kf,
+            'flip_h': anim.flip_h,
             'keyframes': [
                 {
                     'frame': kf.frame_index,
@@ -139,6 +141,16 @@ class SkeletonFormat:
                 for kf in anim.keyframes
             ],
         }
+        if anim.part_bindings is not None:
+            d['part_bindings'] = [
+                {
+                    'part': b.part_name,
+                    'bone': b.bone_name,
+                    'flip_h': b.flip_h,
+                }
+                for b in anim.part_bindings
+            ]
+        return d
 
     @staticmethod
     def _deserialize_animation(data: dict) -> Animation:
@@ -148,6 +160,8 @@ class SkeletonFormat:
             data.get('fps', 8),
         )
         anim.loop = data.get('loop', True)
+        anim.skip_last_kf = data.get('skip_last_kf', False)
+        anim.flip_h = data.get('flip_h', False)
         for kfd in data.get('keyframes', []):
             kf = Keyframe(kfd.get('frame', 0))
             kf.bone_angles = {k: float(v) for k, v in kfd.get('angles', {}).items()}
@@ -156,4 +170,13 @@ class SkeletonFormat:
             kf.offset_x, kf.offset_y = float(off[0]), float(off[1])
             anim.keyframes.append(kf)
         anim.keyframes.sort(key=lambda k: k.frame_index)
+        if 'part_bindings' in data:
+            anim.part_bindings = [
+                PartBinding(
+                    bd.get('part', ''),
+                    bd.get('bone', 'root'),
+                    bd.get('flip_h', False),
+                )
+                for bd in data['part_bindings']
+            ]
         return anim

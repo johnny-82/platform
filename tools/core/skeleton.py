@@ -129,6 +129,15 @@ class SkeletonPart:
         self.anchor_y = min(self.anchor_y, new_h - 1)
 
 
+class PartBinding:
+    """Binds a part to a specific bone within an animation."""
+
+    def __init__(self, part_name: str, bone_name: str, flip_h: bool = False):
+        self.part_name = part_name
+        self.bone_name = bone_name
+        self.flip_h = flip_h
+
+
 class Keyframe:
     """Stores bone angles at a specific frame."""
 
@@ -149,6 +158,9 @@ class Animation:
         self.fps = fps
         self.loop = True
         self.keyframes: List[Keyframe] = []
+        self.part_bindings: Optional[List[PartBinding]] = None  # None = use all parts (legacy)
+        self.skip_last_kf = False  # skip last frame in loop if it has a keyframe
+        self.flip_h = False  # mirror: flip rendered output horizontally
 
     def add_keyframe(self, frame_index: int, bone_angles: Dict[str, float],
                      offset_x: float = 0.0, offset_y: float = 0.0) -> Keyframe:
@@ -248,6 +260,30 @@ class SkeletonProject:
         self.current_off_x = 0.0  # runtime offset from animation keyframes
         self.current_off_y = 0.0
 
+    def _find_part(self, name: str) -> Optional[SkeletonPart]:
+        for p in self.parts:
+            if p.name == name:
+                return p
+        return None
+
+    def _get_render_list(self, bindings):
+        """Return list of (part, bone_name, flip_h) sorted by z_order."""
+        if bindings is not None:
+            entries = []
+            for b in bindings:
+                part = self._find_part(b.part_name)
+                if part and part.visible:
+                    entries.append((part, b.bone_name, b.flip_h))
+            entries.sort(key=lambda e: e[0].z_order)
+            return entries
+        # Legacy: all parts, default bone, no flip
+        entries = []
+        for part in self.parts:
+            if part.visible:
+                entries.append((part, part.bone_name, False))
+        entries.sort(key=lambda e: e[0].z_order)
+        return entries
+
     def render_frame(self, animation_idx: int, frame: float,
                      palette_colors: list = None) -> np.ndarray:
         """Composite all parts for a given animation frame.
@@ -257,10 +293,14 @@ class SkeletonProject:
 
         # Get pose and offset
         off_x, off_y = 0.0, 0.0
+        bindings = None
+        anim_flip_h = False
         if 0 <= animation_idx < len(self.animations):
             anim = self.animations[animation_idx]
             pose = anim.get_pose_at(frame)
             off_x, off_y = anim.get_offset_at(frame)
+            bindings = anim.part_bindings
+            anim_flip_h = anim.flip_h
         else:
             pose = {}
 
@@ -271,46 +311,49 @@ class SkeletonProject:
 
         self.skeleton.resolve(self.origin_x + off_x, self.origin_y + off_y)
 
-        # Sort parts by z_order
-        sorted_parts = sorted(self.parts, key=lambda p: p.z_order)
+        for part, bone_name, flip_h in self._get_render_list(bindings):
+            if bone_name not in self.skeleton.bones:
+                continue
+            bone = self.skeleton.bones[bone_name]
+            self._blit_rotated_part(output, part, bone, palette_colors, flip_h)
 
-        for part in sorted_parts:
-            if not part.visible:
-                continue
-            if part.bone_name not in self.skeleton.bones:
-                continue
-            bone = self.skeleton.bones[part.bone_name]
-            self._blit_rotated_part(output, part, bone, palette_colors)
+        if anim_flip_h:
+            output = np.ascontiguousarray(output[:, ::-1])
 
         return output
 
-    def render_current_pose(self, palette_colors: list = None) -> np.ndarray:
+    def render_current_pose(self, palette_colors: list = None,
+                            bindings=None, flip_h: bool = False) -> np.ndarray:
         """Composite all parts using current bone angles (no animation pose applied).
-        Returns a (sprite_h, sprite_w) uint8 array of palette indices."""
+        Returns a (sprite_h, sprite_w) uint8 array of palette indices.
+        If bindings is provided, only render bound parts.
+        If flip_h is True, flip the output horizontally."""
         output = np.full((self.sprite_h, self.sprite_w), SkeletonPart.TRANSPARENT,
                          dtype=np.uint8)
         self.skeleton.resolve(self.origin_x + self.current_off_x,
                               self.origin_y + self.current_off_y)
-        sorted_parts = sorted(self.parts, key=lambda p: p.z_order)
-        for part in sorted_parts:
-            if not part.visible:
+        for part, bone_name, part_flip in self._get_render_list(bindings):
+            if bone_name not in self.skeleton.bones:
                 continue
-            if part.bone_name not in self.skeleton.bones:
-                continue
-            bone = self.skeleton.bones[part.bone_name]
-            self._blit_rotated_part(output, part, bone, palette_colors)
+            bone = self.skeleton.bones[bone_name]
+            self._blit_rotated_part(output, part, bone, palette_colors, part_flip)
+        if flip_h:
+            output = np.ascontiguousarray(output[:, ::-1])
         return output
 
     def _blit_rotated_part(self, output: np.ndarray, part: SkeletonPart, bone: Bone,
-                           palette_colors: list = None):
+                           palette_colors: list = None, flip_h: bool = False):
         """Blit a part rotated by bone's world_angle onto output.
         With 2-point anchoring: anchor1 maps to bone base, rotation aligns
         anchor1->anchor2 vector with the bone direction.
-        Supports render_scale > 1: averages sub-pixel RGB and finds nearest palette color."""
+        Supports render_scale > 1: averages sub-pixel RGB and finds nearest palette color.
+        If flip_h, the part is mirrored horizontally before rotation."""
         scale = max(1, part.render_scale)
         ph, pw = part.pixels.shape
         ax = part.anchor_x / scale
         ay = part.anchor_y / scale
+        if flip_h:
+            ax = pw / scale - ax
         bx, by = bone.world_x, bone.world_y
 
         if part.anchor2_x is not None and part.anchor2_y is not None:
@@ -348,6 +391,8 @@ class SkeletonProject:
                     sy = sin_a * dx + cos_a * dy + ay
                     ix = int(round(sx))
                     iy = int(round(sy))
+                    if flip_h:
+                        ix = pw - 1 - ix
                     if 0 <= ix < pw and 0 <= iy < ph:
                         c = part.pixels[iy, ix]
                         if c != SkeletonPart.TRANSPARENT:
@@ -378,6 +423,8 @@ class SkeletonProject:
                             wy = sin_a * dx + cos_a * dy + ay
                             ipx = int(wx * scale)
                             ipy = int(wy * scale)
+                            if flip_h:
+                                ipx = pw - 1 - ipx
                             if 0 <= ipx < pw and 0 <= ipy < ph:
                                 c = part.pixels[ipy, ipx]
                                 if c != SkeletonPart.TRANSPARENT:
@@ -407,6 +454,8 @@ class SkeletonProject:
                             sy = sin_a * cx + cos_a * cy + ay
                             ix = int(round(sx * scale))
                             iy = int(round(sy * scale))
+                            if flip_h:
+                                ix = pw - 1 - ix
                             if 0 <= ix < pw and 0 <= iy < ph:
                                 c = part.pixels[iy, ix]
                                 if c != SkeletonPart.TRANSPARENT:

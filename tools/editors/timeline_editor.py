@@ -57,6 +57,7 @@ class TimelineEditor:
         # Controls row
         ctrl_y = self.panel_y + 24
         self._btn_rects = {}
+        skip_color = (60, 120, 100) if animation.skip_last_kf else (70, 70, 80)
         btn_defs = [
             ("Play" if not self.playing else "Stop", (60, 120, 60) if not self.playing else (120, 60, 60)),
             ("+ KF", (60, 80, 120)),
@@ -67,6 +68,7 @@ class TimelineEditor:
             ("Frames+", (60, 60, 80)),
             ("FPS-", (60, 60, 80)),
             ("FPS+", (60, 60, 80)),
+            ("SkipLast", skip_color),
             ("Copia", (80, 70, 100)),
             ("Incolla", (80, 70, 100)),
             ("KF<", (70, 70, 80)),
@@ -172,9 +174,20 @@ class TimelineEditor:
                 self._handle_button(label, animation, skeleton)
                 return True
 
-        # Track click = move scrubber
+        # Track click: check keyframe diamonds first (allows selecting KFs beyond total_frames)
         track_rect = pygame.Rect(self._track_x, self._track_y, self._track_w, 40)
         if track_rect.collidepoint(mx, my):
+            # Check if click is near a keyframe diamond
+            for kf in animation.keyframes:
+                fx = self._track_x + (kf.frame_index - self._scroll_offset) * self._frame_w + self._frame_w // 2
+                if abs(mx - fx) <= 8 and self._track_y + 4 <= my <= self._track_y + 28:
+                    # Auto-extend total_frames if KF is beyond range
+                    if kf.frame_index >= animation.total_frames:
+                        animation.total_frames = kf.frame_index + 1
+                    self.current_frame = kf.frame_index
+                    self._dragging_scrubber = True
+                    return True
+            # General track click
             frame = (mx - self._track_x) // self._frame_w + self._scroll_offset
             self.current_frame = max(0, min(animation.total_frames - 1, frame))
             self._dragging_scrubber = True
@@ -244,13 +257,17 @@ class TimelineEditor:
             self._move_all_keyframes(animation, +1)
         elif label in ("OX-", "OX+", "OY-", "OY+"):
             self._adjust_kf_offset(animation, label)
+        elif label == "SkipLast":
+            animation.skip_last_kf = not animation.skip_last_kf
         elif label == "FlipH":
             self._flip_keyframe(animation, skeleton, horizontal=True)
         elif label == "FlipV":
             self._flip_keyframe(animation, skeleton, horizontal=False)
 
     def _flip_keyframe(self, animation, skeleton, horizontal: bool):
-        """Flip bone angles in current keyframe horizontally or vertically."""
+        """Flip bone angles in current keyframe.
+        FlipH swaps _l/_r paired bone angles + negates all.
+        FlipV negates all angles."""
         kf = None
         for k in animation.keyframes:
             if k.frame_index == self.current_frame:
@@ -259,28 +276,40 @@ class TimelineEditor:
         if kf is None or not kf.bone_angles:
             return
 
-        new_angles = {}
-        for bn, angle in kf.bone_angles.items():
-            if horizontal:
-                # Direct children of root: pi - angle; deeper bones: -angle
+        if horizontal:
+            # Build _l/_r swap pairs
+            bone_names = set(kf.bone_angles.keys())
+            swap_pairs = {}
+            for bn in bone_names:
+                if bn.endswith('_l'):
+                    partner = bn[:-2] + '_r'
+                    if partner in bone_names:
+                        swap_pairs[bn] = partner
+                        swap_pairs[partner] = bn
+
+            old_angles = dict(kf.bone_angles)
+            new_angles = {}
+            for bn, angle in old_angles.items():
+                src_bn = swap_pairs.get(bn, bn)
+                src_angle = old_angles.get(src_bn, angle)
                 if bn in skeleton.bones and skeleton.bones[bn].parent is not None:
                     if skeleton.bones[bn].parent.name == "root":
-                        new_angles[bn] = math.pi - angle
+                        new_angles[bn] = math.pi - src_angle
                     else:
-                        new_angles[bn] = -angle
+                        new_angles[bn] = -src_angle
                 else:
-                    new_angles[bn] = -angle
-            else:
-                new_angles[bn] = -angle
-
-        kf.bone_angles = new_angles
-        if horizontal:
+                    new_angles[bn] = -src_angle
+            kf.bone_angles = new_angles
             kf.offset_x = -kf.offset_x
         else:
+            new_angles = {}
+            for bn, angle in kf.bone_angles.items():
+                new_angles[bn] = -angle
+            kf.bone_angles = new_angles
             kf.offset_y = -kf.offset_y
 
         # Apply flipped angles to skeleton for immediate visual feedback
-        for bn, angle in new_angles.items():
+        for bn, angle in kf.bone_angles.items():
             if bn in skeleton.bones:
                 skeleton.bones[bn].angle = angle
 
@@ -371,7 +400,13 @@ class TimelineEditor:
         if self.play_timer >= frame_dur:
             self.play_timer -= frame_dur
             self.current_frame += 1
-            if self.current_frame >= animation.total_frames:
+            # skip_last_kf: skip the last frame if it has a KF (avoids duplicate with first KF in loop)
+            end_frame = animation.total_frames
+            if animation.skip_last_kf and animation.loop and animation.keyframes:
+                last_kf = animation.keyframes[-1]
+                if last_kf.frame_index == animation.total_frames - 1:
+                    end_frame = animation.total_frames - 1
+            if self.current_frame >= end_frame:
                 if animation.loop:
                     self.current_frame = 0
                 else:
