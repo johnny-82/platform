@@ -147,6 +147,7 @@ class Keyframe:
         self.offset_x: float = 0.0  # per-keyframe origin offset
         self.offset_y: float = 0.0
         self.easing = 'linear'
+        self.ghost_of: Optional[int] = None  # frame_index of source KF, or None
 
 
 class Animation:
@@ -161,6 +162,39 @@ class Animation:
         self.part_bindings: Optional[List[PartBinding]] = None  # None = use all parts (legacy)
         self.skip_last_kf = False  # skip last frame in loop if it has a keyframe
         self.flip_h = False  # mirror: flip rendered output horizontally
+        # FOR-loop region: repeat a sub-range of frames
+        self.loop_start: Optional[int] = None   # frame index (inclusive)
+        self.loop_end: Optional[int] = None     # frame index (exclusive)
+        self.loop_count: int = 1                 # total repetitions (1 = no repeat)
+
+    def has_loop_region(self) -> bool:
+        """Check if a valid loop region is defined."""
+        return (self.loop_start is not None and self.loop_end is not None
+                and self.loop_count > 1 and self.loop_end > self.loop_start)
+
+    def get_effective_total_frames(self) -> int:
+        """Total frames including loop repetitions."""
+        if not self.has_loop_region():
+            return self.total_frames
+        loop_len = self.loop_end - self.loop_start
+        extra = loop_len * (self.loop_count - 1)
+        return self.total_frames + extra
+
+    def map_effective_frame(self, eff_frame: int) -> int:
+        """Map an effective (expanded) frame index to the base animation frame."""
+        if not self.has_loop_region():
+            return eff_frame
+        ls, le = self.loop_start, self.loop_end
+        loop_len = le - ls
+        if eff_frame < ls:
+            return eff_frame
+        # Within the repeated region
+        region_frame = eff_frame - ls
+        total_loop_frames = loop_len * self.loop_count
+        if region_frame < total_loop_frames:
+            return ls + (region_frame % loop_len)
+        # After the loop region
+        return eff_frame - loop_len * (self.loop_count - 1)
 
     def add_keyframe(self, frame_index: int, bone_angles: Dict[str, float],
                      offset_x: float = 0.0, offset_y: float = 0.0) -> Keyframe:
@@ -183,7 +217,13 @@ class Animation:
     def remove_keyframe(self, frame_index: int) -> bool:
         before = len(self.keyframes)
         self.keyframes = [kf for kf in self.keyframes if kf.frame_index != frame_index]
-        return len(self.keyframes) < before
+        removed = len(self.keyframes) < before
+        if removed:
+            # Unlink any ghosts that referenced the removed KF
+            for kf in self.keyframes:
+                if kf.ghost_of == frame_index:
+                    kf.ghost_of = None
+        return removed
 
     def _find_surrounding(self, frame: float):
         """Find surrounding keyframes and interpolation t for a given frame."""
@@ -216,11 +256,21 @@ class Animation:
 
         return kf_before, kf_after, t
 
+    def _resolve_kf(self, kf: 'Keyframe') -> 'Keyframe':
+        """Resolve ghost reference: return the source KF if ghost, else self."""
+        if kf.ghost_of is not None:
+            for src in self.keyframes:
+                if src.frame_index == kf.ghost_of and src.ghost_of is None:
+                    return src
+        return kf
+
     def get_pose_at(self, frame: float) -> Dict[str, float]:
         """Interpolate bone angles at given frame."""
         kf_before, kf_after, t = self._find_surrounding(frame)
         if kf_before is None:
             return {}
+        kf_before = self._resolve_kf(kf_before)
+        kf_after = self._resolve_kf(kf_after)
         if kf_before is kf_after:
             return dict(kf_before.bone_angles)
 
@@ -239,6 +289,8 @@ class Animation:
         kf_before, kf_after, t = self._find_surrounding(frame)
         if kf_before is None:
             return 0.0, 0.0
+        kf_before = self._resolve_kf(kf_before)
+        kf_after = self._resolve_kf(kf_after)
         if kf_before is kf_after:
             return kf_before.offset_x, kf_before.offset_y
         ox = kf_before.offset_x + (kf_after.offset_x - kf_before.offset_x) * t

@@ -131,12 +131,15 @@ class SkeletonFormat:
             'loop': anim.loop,
             'skip_last_kf': anim.skip_last_kf,
             'flip_h': anim.flip_h,
+            **(({'loop_start': anim.loop_start, 'loop_end': anim.loop_end,
+                 'loop_count': anim.loop_count} if anim.has_loop_region() else {})),
             'keyframes': [
                 {
                     'frame': kf.frame_index,
                     'angles': kf.bone_angles,
                     'easing': kf.easing,
                     'offset': [kf.offset_x, kf.offset_y],
+                    **(({'ghost_of': kf.ghost_of} if kf.ghost_of is not None else {})),
                 }
                 for kf in anim.keyframes
             ],
@@ -162,12 +165,16 @@ class SkeletonFormat:
         anim.loop = data.get('loop', True)
         anim.skip_last_kf = data.get('skip_last_kf', False)
         anim.flip_h = data.get('flip_h', False)
+        anim.loop_start = data.get('loop_start', None)
+        anim.loop_end = data.get('loop_end', None)
+        anim.loop_count = data.get('loop_count', 1)
         for kfd in data.get('keyframes', []):
             kf = Keyframe(kfd.get('frame', 0))
             kf.bone_angles = {k: float(v) for k, v in kfd.get('angles', {}).items()}
             kf.easing = kfd.get('easing', 'linear')
             off = kfd.get('offset', [0, 0])
             kf.offset_x, kf.offset_y = float(off[0]), float(off[1])
+            kf.ghost_of = kfd.get('ghost_of', None)
             anim.keyframes.append(kf)
         anim.keyframes.sort(key=lambda k: k.frame_index)
         if 'part_bindings' in data:

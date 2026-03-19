@@ -1065,6 +1065,8 @@ class SkeletonEditorApp:
         frame = self.timeline.current_frame
         for kf in anim.keyframes:
             if kf.frame_index == frame:
+                if kf.ghost_of is not None:
+                    return  # don't write to ghost KFs
                 # Update existing keyframe with current bone angles
                 for bn, bone in self.project.skeleton.bones.items():
                     if bn != "root":
@@ -1314,12 +1316,14 @@ class SkeletonEditorApp:
         frames = []
         # Save current bone state
         saved_angles = {bn: b.angle for bn, b in self.project.skeleton.bones.items()}
-        export_count = anim.total_frames
+        eff_total = anim.get_effective_total_frames()
+        export_count = eff_total
         if anim.skip_last_kf and anim.loop and anim.keyframes:
             if anim.keyframes[-1].frame_index == anim.total_frames - 1:
-                export_count = anim.total_frames - 1
-        for f in range(export_count):
-            frame_data = self.project.render_frame(self.current_anim_idx, f)
+                export_count = eff_total - 1
+        for ef in range(export_count):
+            base_f = anim.map_effective_frame(ef)
+            frame_data = self.project.render_frame(self.current_anim_idx, base_f)
             frames.append(frame_data)
         # Restore
         for bn, a in saved_angles.items():

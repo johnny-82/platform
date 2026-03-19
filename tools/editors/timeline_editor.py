@@ -38,6 +38,10 @@ class TimelineEditor:
         self._scroll_offset = 0
         self._clipboard_angles = None  # copied keyframe bone angles
         self._clipboard_offset = (0.0, 0.0)  # copied keyframe offset
+        self._ghost_picking = False  # True when waiting for user to click source KF
+        self._dragging_loop_start = False
+        self._dragging_loop_end = False
+        self._effective_frame = 0  # expanded frame counter for playback
 
     def render(self, surface: pygame.Surface, animation, skeleton):
         panel = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
@@ -49,8 +53,12 @@ class TimelineEditor:
             surface.blit(t, (self.panel_x + 10, self.panel_y + 10))
             return
 
+        eff_total = animation.get_effective_total_frames()
+        frames_str = f"{animation.total_frames}f"
+        if eff_total != animation.total_frames:
+            frames_str = f"{animation.total_frames}f (eff: {eff_total}f)"
         title = self.font_label.render(
-            f"Timeline: {animation.name} ({animation.total_frames}f @ {animation.fps}fps)",
+            f"Timeline: {animation.name} ({frames_str} @ {animation.fps}fps)",
             True, self.COLOR_TEXT)
         surface.blit(title, (self.panel_x + 5, self.panel_y + 3))
 
@@ -81,6 +89,10 @@ class TimelineEditor:
             ("OY+", (70, 70, 90)),
             ("FlipH", (90, 80, 60)),
             ("FlipV", (90, 80, 60)),
+            ("Ghost", (60, 140, 140) if self._ghost_picking else (60, 100, 120)),
+            ("Loop[", (60, 100, 60) if animation.loop_start is not None else (70, 70, 80)),
+            ("Loop]", (60, 100, 60) if animation.loop_end is not None else (70, 70, 80)),
+            (f"Rx{animation.loop_count}", (100, 90, 40) if animation.has_loop_region() else (70, 70, 80)),
         ]
         bx = self.panel_x + 5
         row_y = ctrl_y
@@ -99,7 +111,10 @@ class TimelineEditor:
             bx += bw + 3
 
         # Frame counter
-        fc = self.font_label.render(f"Frame: {self.current_frame + 1}/{animation.total_frames}", True, (255, 255, 200))
+        fc_str = f"Frame: {self.current_frame + 1}/{animation.total_frames}"
+        if self.playing and eff_total != animation.total_frames:
+            fc_str += f" (eff: {self._effective_frame + 1}/{eff_total})"
+        fc = self.font_label.render(fc_str, True, (255, 255, 200))
         surface.blit(fc, (bx + 10, row_y + 2))
 
         # Timeline track
@@ -114,6 +129,36 @@ class TimelineEditor:
         pygame.draw.rect(surface, self.COLOR_TRACK, track_rect)
         pygame.draw.rect(surface, (80, 80, 80), track_rect, 1)
 
+        # Loop region highlight
+        if animation.loop_start is not None or animation.loop_end is not None:
+            COLOR_LOOP_REGION = (50, 70, 40)
+            COLOR_LOOP_MARKER = (120, 180, 80)
+            ls = animation.loop_start if animation.loop_start is not None else 0
+            le = animation.loop_end if animation.loop_end is not None else animation.total_frames
+            lx0 = self._track_x + (ls - self._scroll_offset) * self._frame_w
+            lx1 = self._track_x + (le - self._scroll_offset) * self._frame_w
+            # Clamp to visible
+            lx0c = max(self._track_x, min(self._track_x + self._track_w, lx0))
+            lx1c = max(self._track_x, min(self._track_x + self._track_w, lx1))
+            if lx1c > lx0c:
+                region_rect = pygame.Rect(lx0c, track_y + 1, lx1c - lx0c, 38)
+                pygame.draw.rect(surface, COLOR_LOOP_REGION, region_rect)
+            # Start bracket
+            if self._track_x <= lx0 <= self._track_x + self._track_w and animation.loop_start is not None:
+                pygame.draw.line(surface, COLOR_LOOP_MARKER, (lx0, track_y + 2), (lx0, track_y + 38), 2)
+                pygame.draw.line(surface, COLOR_LOOP_MARKER, (lx0, track_y + 2), (lx0 + 6, track_y + 2), 2)
+                pygame.draw.line(surface, COLOR_LOOP_MARKER, (lx0, track_y + 38), (lx0 + 6, track_y + 38), 2)
+            # End bracket
+            if self._track_x <= lx1 <= self._track_x + self._track_w and animation.loop_end is not None:
+                pygame.draw.line(surface, COLOR_LOOP_MARKER, (lx1, track_y + 2), (lx1, track_y + 38), 2)
+                pygame.draw.line(surface, COLOR_LOOP_MARKER, (lx1, track_y + 2), (lx1 - 6, track_y + 2), 2)
+                pygame.draw.line(surface, COLOR_LOOP_MARKER, (lx1, track_y + 38), (lx1 - 6, track_y + 38), 2)
+            # Loop count label
+            if animation.has_loop_region():
+                mid_x = (lx0c + lx1c) // 2
+                lbl = self.font_small.render(f"x{animation.loop_count}", True, COLOR_LOOP_MARKER)
+                surface.blit(lbl, (mid_x - lbl.get_width() // 2, track_y + 3))
+
         # Frame markers
         for i in range(animation.total_frames):
             fx = self._track_x + (i - self._scroll_offset) * self._frame_w
@@ -126,12 +171,43 @@ class TimelineEditor:
                 num = self.font_small.render(str(i + 1), True, (120, 120, 120))
                 surface.blit(num, (fx + 2, track_y + 28))
 
+        # Ghost connection U-arrows (drawn below the track)
+        COLOR_GHOST = (80, 200, 200)
+        ghost_pairs = []
+        for kf in animation.keyframes:
+            if kf.ghost_of is None:
+                continue
+            gx = self._track_x + (kf.frame_index - self._scroll_offset) * self._frame_w + self._frame_w // 2
+            sx_src = self._track_x + (kf.ghost_of - self._scroll_offset) * self._frame_w + self._frame_w // 2
+            if (gx < self._track_x and sx_src < self._track_x) or \
+               (gx > self._track_x + self._track_w and sx_src > self._track_x + self._track_w):
+                continue
+            ghost_pairs.append((gx, sx_src))
+        # Sort by span width so narrower arrows get closer rows
+        ghost_pairs.sort(key=lambda p: abs(p[1] - p[0]))
+        arrow_base_y = track_y + 42  # just below the track
+        arrow_row_h = 6  # vertical spacing between arrow rows
+        for row_idx, (gx, sx_src) in enumerate(ghost_pairs):
+            mid_y = arrow_base_y + 4 + row_idx * arrow_row_h
+            # U-shape: down from ghost KF, horizontal, up to source KF
+            pygame.draw.line(surface, COLOR_GHOST, (gx, track_y + 38), (gx, mid_y), 1)
+            pygame.draw.line(surface, COLOR_GHOST, (gx, mid_y), (sx_src, mid_y), 1)
+            pygame.draw.line(surface, COLOR_GHOST, (sx_src, mid_y), (sx_src, track_y + 38), 1)
+            # Arrow head at source end (top of the ascending line)
+            pygame.draw.polygon(surface, COLOR_GHOST,
+                [(sx_src - 3, track_y + 42), (sx_src + 3, track_y + 42), (sx_src, track_y + 38)])
+
         # Keyframe diamonds
         for kf in animation.keyframes:
             fx = self._track_x + (kf.frame_index - self._scroll_offset) * self._frame_w + self._frame_w // 2
             if fx < self._track_x or fx > self._track_x + self._track_w:
                 continue
-            color = self.COLOR_KF_SELECTED if kf.frame_index == self.current_frame else self.COLOR_KEYFRAME
+            if kf.ghost_of is not None:
+                color = COLOR_GHOST
+            elif kf.frame_index == self.current_frame:
+                color = self.COLOR_KF_SELECTED
+            else:
+                color = self.COLOR_KEYFRAME
             diamond = [(fx, track_y + 8), (fx + 6, track_y + 16),
                        (fx, track_y + 24), (fx - 6, track_y + 16)]
             pygame.draw.polygon(surface, color, diamond)
@@ -144,8 +220,14 @@ class TimelineEditor:
             pygame.draw.polygon(surface, self.COLOR_SCRUBBER,
                                 [(sx - 5, track_y), (sx + 5, track_y), (sx, track_y + 6)])
 
-        # Keyframe hint
-        info_y = track_y + 48
+        # Compute info Y below ghost arrows
+        ghost_rows = len(ghost_pairs)
+        info_y = arrow_base_y + max(8, 4 + ghost_rows * arrow_row_h + 4)
+
+        # Ghost picking hint
+        if self._ghost_picking:
+            hint = self.font_small.render("Clicca il KF sorgente...", True, COLOR_GHOST)
+            surface.blit(hint, (self.panel_x + self.panel_w - hint.get_width() - 10, info_y))
         kf_at_current = None
         for kf in animation.keyframes:
             if kf.frame_index == self.current_frame:
@@ -154,8 +236,15 @@ class TimelineEditor:
 
         if kf_at_current:
             off_str = ""
-            if kf_at_current.offset_x != 0 or kf_at_current.offset_y != 0:
-                off_str = f"  Offset: ({kf_at_current.offset_x:.0f}, {kf_at_current.offset_y:.0f})"
+            if kf_at_current.ghost_of is not None:
+                ghost_info = f"  Ghost di KF @{kf_at_current.ghost_of + 1}"
+                resolved = animation._resolve_kf(kf_at_current)
+                if resolved is not kf_at_current:
+                    off_str = ghost_info
+                else:
+                    off_str = f"  Ghost di KF @{kf_at_current.ghost_of + 1} (sorgente non trovata!)"
+            elif kf_at_current.offset_x != 0 or kf_at_current.offset_y != 0:
+                off_str = f"  Offset: ({kf_at_current.offset_x:.1f}, {kf_at_current.offset_y:.1f})"
             lbl = self.font_small.render(f"KF @ frame {kf_at_current.frame_index + 1}{off_str}", True, (180, 180, 100))
             surface.blit(lbl, (self.panel_x + 5, info_y))
         else:
@@ -181,13 +270,25 @@ class TimelineEditor:
             for kf in animation.keyframes:
                 fx = self._track_x + (kf.frame_index - self._scroll_offset) * self._frame_w + self._frame_w // 2
                 if abs(mx - fx) <= 8 and self._track_y + 4 <= my <= self._track_y + 28:
+                    # Ghost picking mode: link current KF to clicked KF
+                    if self._ghost_picking:
+                        if kf.frame_index != self.current_frame and kf.ghost_of is None:
+                            for cur_kf in animation.keyframes:
+                                if cur_kf.frame_index == self.current_frame:
+                                    cur_kf.ghost_of = kf.frame_index
+                                    break
+                        self._ghost_picking = False
+                        return True
                     # Auto-extend total_frames if KF is beyond range
                     if kf.frame_index >= animation.total_frames:
                         animation.total_frames = kf.frame_index + 1
                     self.current_frame = kf.frame_index
                     self._dragging_scrubber = True
                     return True
-            # General track click
+            # General track click (cancel ghost picking if clicking empty area)
+            if self._ghost_picking:
+                self._ghost_picking = False
+                return True
             frame = (mx - self._track_x) // self._frame_w + self._scroll_offset
             self.current_frame = max(0, min(animation.total_frames - 1, frame))
             self._dragging_scrubber = True
@@ -208,6 +309,8 @@ class TimelineEditor:
         if label in ("Play", "Stop"):
             self.playing = not self.playing
             self.play_timer = 0.0
+            if self.playing:
+                self._effective_frame = self.current_frame  # sync on play start
         elif label == "+ KF":
             # Capture current bone angles as keyframe
             angles = {}
@@ -263,6 +366,35 @@ class TimelineEditor:
             self._flip_keyframe(animation, skeleton, horizontal=True)
         elif label == "FlipV":
             self._flip_keyframe(animation, skeleton, horizontal=False)
+        elif label == "Ghost":
+            self._handle_ghost(animation)
+        elif label == "Loop[":
+            self._toggle_loop_start(animation)
+        elif label == "Loop]":
+            self._toggle_loop_end(animation)
+        elif label.startswith("Rx"):
+            # Cycle loop_count: 2 -> 3 -> ... -> 8 -> 1 (off) -> 2
+            if animation.loop_count >= 8:
+                animation.loop_count = 1
+            else:
+                animation.loop_count = max(2, animation.loop_count + 1)
+
+    def _handle_ghost(self, animation):
+        """Toggle ghost mode on current keyframe, or enter picking mode."""
+        kf_at_current = None
+        for kf in animation.keyframes:
+            if kf.frame_index == self.current_frame:
+                kf_at_current = kf
+                break
+        if kf_at_current is None:
+            return
+        if kf_at_current.ghost_of is not None:
+            # Already a ghost: remove ghost link
+            kf_at_current.ghost_of = None
+            self._ghost_picking = False
+        else:
+            # Enter picking mode: next KF diamond click sets ghost source
+            self._ghost_picking = True
 
     def _flip_keyframe(self, animation, skeleton, horizontal: bool):
         """Flip bone angles in current keyframe.
@@ -342,6 +474,12 @@ class TimelineEditor:
             return
         for kf in animation.keyframes:
             kf.frame_index += direction
+            if kf.ghost_of is not None:
+                kf.ghost_of += direction
+        if animation.loop_start is not None:
+            animation.loop_start = max(0, animation.loop_start + direction)
+        if animation.loop_end is not None:
+            animation.loop_end = min(animation.total_frames, animation.loop_end + direction)
         self.current_frame = max(0, min(animation.total_frames - 1, self.current_frame + direction))
 
     def _move_keyframe(self, animation, frame_index: int, direction: int):
@@ -361,7 +499,12 @@ class TimelineEditor:
         for kf in animation.keyframes:
             if kf.frame_index == target:
                 return  # blocked, don't overwrite
+        old_index = src_kf.frame_index
         src_kf.frame_index = target
+        # Update ghost references pointing to the moved KF
+        for kf in animation.keyframes:
+            if kf.ghost_of == old_index:
+                kf.ghost_of = target
         animation.keyframes.sort(key=lambda k: k.frame_index)
         self.current_frame = target
 
@@ -375,6 +518,13 @@ class TimelineEditor:
             for kf in animation.keyframes:
                 if kf.frame_index > cur:
                     kf.frame_index += 1
+                if kf.ghost_of is not None and kf.ghost_of > cur:
+                    kf.ghost_of += 1
+            # Shift loop markers
+            if animation.loop_start is not None and animation.loop_start > cur:
+                animation.loop_start += 1
+            if animation.loop_end is not None and animation.loop_end > cur:
+                animation.loop_end += 1
         else:
             # Remove a frame: find the gap the cursor is in
             # Don't remove if a KF sits exactly here
@@ -387,31 +537,61 @@ class TimelineEditor:
             for kf in animation.keyframes:
                 if kf.frame_index > cur:
                     kf.frame_index -= 1
+                if kf.ghost_of is not None and kf.ghost_of > cur:
+                    kf.ghost_of -= 1
+            # Shift loop markers
+            if animation.loop_start is not None and animation.loop_start > cur:
+                animation.loop_start -= 1
+            if animation.loop_end is not None and animation.loop_end > cur:
+                animation.loop_end -= 1
             animation.total_frames -= 1
             if self.current_frame >= animation.total_frames:
                 self.current_frame = animation.total_frames - 1
 
+    def _toggle_loop_start(self, animation):
+        """Set or clear loop start at current frame."""
+        if animation.loop_start == self.current_frame:
+            animation.loop_start = None  # toggle off
+        else:
+            animation.loop_start = self.current_frame
+            # Ensure start < end
+            if animation.loop_end is not None and animation.loop_start >= animation.loop_end:
+                animation.loop_end = None
+
+    def _toggle_loop_end(self, animation):
+        """Set or clear loop end at current frame."""
+        if animation.loop_end == self.current_frame:
+            animation.loop_end = None  # toggle off
+        else:
+            animation.loop_end = self.current_frame
+            # Ensure start < end
+            if animation.loop_start is not None and animation.loop_end <= animation.loop_start:
+                animation.loop_start = None
+
     def update(self, dt: float, animation):
-        """Advance playback."""
+        """Advance playback using effective (expanded) frame counter."""
         if not self.playing or animation is None:
             return
         self.play_timer += dt
         frame_dur = 1.0 / max(1, animation.fps)
         if self.play_timer >= frame_dur:
             self.play_timer -= frame_dur
-            self.current_frame += 1
-            # skip_last_kf: skip the last frame if it has a KF (avoids duplicate with first KF in loop)
-            end_frame = animation.total_frames
+            self._effective_frame += 1
+            eff_total = animation.get_effective_total_frames()
+            # skip_last_kf: skip the last effective frame if base anim ends with a KF
+            end_frame = eff_total
             if animation.skip_last_kf and animation.loop and animation.keyframes:
                 last_kf = animation.keyframes[-1]
                 if last_kf.frame_index == animation.total_frames - 1:
-                    end_frame = animation.total_frames - 1
-            if self.current_frame >= end_frame:
+                    end_frame = eff_total - 1
+            if self._effective_frame >= end_frame:
                 if animation.loop:
-                    self.current_frame = 0
+                    self._effective_frame = 0
                 else:
-                    self.current_frame = animation.total_frames - 1
+                    self._effective_frame = eff_total - 1
                     self.playing = False
+            # Map effective frame to base frame for the rest of the editor
+            self.current_frame = animation.map_effective_frame(self._effective_frame)
 
     def handle_scroll(self, direction: int, animation) -> bool:
         if animation is None:
