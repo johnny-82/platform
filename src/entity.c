@@ -9,6 +9,15 @@ Entity entities[MAX_ENTITIES];
 /* Pushable tile group data (indexed by entity slot) */
 PushableGroup push_groups[MAX_ENTITIES];
 
+/* Cache of visible entity rects, populated by draw_entities and
+   consumed by draw_fg_over_entities (always called as a pair). */
+typedef struct {
+    int screen_x, screen_y;
+    int w, h;
+} VisibleRect;
+static VisibleRect visible_rects[MAX_ENTITIES];
+static int visible_count = 0;
+
 /* Initialize all entity slots to empty */
 void init_entities(void) {
     memset(entities, 0, sizeof(entities));
@@ -144,11 +153,16 @@ void update_player_animation(Entity *p) {
     p->anim_counter = 0;
 }
 
-/* Draw all active entities to buffer */
+/* Draw all active entities to buffer.
+   Also fills visible_rects[] / visible_count for draw_fg_over_entities. */
 void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
     int i;
     Entity *e;
     int screen_x, screen_y;
+    int ew, eh;
+    VisibleRect *vr;
+
+    visible_count = 0;
 
     for (i = 0; i < MAX_ENTITIES; i++) {
         e = &entities[i];
@@ -161,12 +175,33 @@ void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
         /* Hidden items (inside closed wardrobe) are not drawn */
         if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
 
+        /* Determine FG-bounds size (matches old draw_fg_over_entities logic) */
+        if (e->sprite != NULL) {
+            ew = e->w;
+            eh = e->h;
+        } else if (e->type == ENT_ITEM && e->param2 > 0 && map != NULL) {
+            ew = map->tile_size;
+            eh = map->tile_size;
+        } else if ((e->type == ENT_PUSHABLE || e->type == ENT_ELEVATOR) && map != NULL) {
+            ew = e->w;
+            eh = e->h;
+        } else {
+            continue;
+        }
+
         screen_x = e->x - cam_x;
         screen_y = e->y - cam_y;
 
         /* Skip if completely off-screen */
-        if (screen_x + e->w < 0 || screen_x >= SCREEN_WIDTH) continue;
-        if (screen_y + e->h < 0 || screen_y >= SCREEN_HEIGHT) continue;
+        if (screen_x + ew < 0 || screen_x >= SCREEN_WIDTH) continue;
+        if (screen_y + eh < 0 || screen_y >= SCREEN_HEIGHT) continue;
+
+        /* Cache rect for FG pass */
+        vr = &visible_rects[visible_count++];
+        vr->screen_x = screen_x;
+        vr->screen_y = screen_y;
+        vr->w = ew;
+        vr->h = eh;
 
         /* Tile-based item: draw tile from tileset instead of sprite */
         if (e->type == ENT_ITEM && e->sprite == NULL && e->param2 > 0 && map != NULL) {
@@ -191,51 +226,27 @@ void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y) {
             continue;
         }
 
-        if (e->sprite == NULL) continue;
-
         draw_sprite(buf, e->sprite, e->current_frame, screen_x, screen_y);
     }
 }
 
-/* Draw FG layer tiles over each active entity's screen rect */
+/* Draw FG layer tiles over each visible entity's cached rect.
+   Must be called after draw_entities with the same cam_x/cam_y/map.
+
+   Uses draw_tilemap_strip (clipped tile drawing) instead of the full-tile
+   draw_tilemap_tile_transparent: when an entity rect overlaps a tile only
+   partially, the strip path draws just the overlapping pixels — for a
+   16x32 player rect over 16x16 FG tiles this typically halves the work. */
 void draw_fg_over_entities(unsigned char *buf, Tilemap *map, int layer,
                            int cam_x, int cam_y) {
     int i;
-    Entity *e;
-    int screen_x, screen_y;
-    int ew, eh;
+    VisibleRect *vr;
 
     if (map == NULL || layer >= map->header.layer_count) return;
 
-    for (i = 0; i < MAX_ENTITIES; i++) {
-        e = &entities[i];
-        if (e->type == ENT_NONE || !e->active) continue;
-        if (e->type == ENT_DOOR) continue;
-        if (e->type == ENT_SWITCH) continue;
-        if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
-
-        /* Determine size: use sprite dimensions or tile_size for tile-based items/pushables */
-        if (e->sprite != NULL) {
-            ew = e->w;
-            eh = e->h;
-        } else if (e->type == ENT_ITEM && e->param2 > 0) {
-            ew = map->tile_size;
-            eh = map->tile_size;
-        } else if (e->type == ENT_PUSHABLE || e->type == ENT_ELEVATOR) {
-            ew = e->w;
-            eh = e->h;
-        } else {
-            continue;
-        }
-
-        screen_x = e->x - cam_x;
-        screen_y = e->y - cam_y;
-
-        /* Skip if completely off-screen */
-        if (screen_x + ew < 0 || screen_x >= SCREEN_WIDTH) continue;
-        if (screen_y + eh < 0 || screen_y >= SCREEN_HEIGHT) continue;
-
-        draw_fg_over_rect(buf, map, layer, cam_x, cam_y,
-                          screen_x, screen_y, ew, eh);
+    for (i = 0; i < visible_count; i++) {
+        vr = &visible_rects[i];
+        draw_tilemap_strip_fg_only(buf, map, layer, cam_x, cam_y,
+                                   vr->screen_x, vr->screen_y, vr->w, vr->h);
     }
 }

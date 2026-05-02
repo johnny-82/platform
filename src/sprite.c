@@ -106,10 +106,14 @@ void free_sprite(SpriteSheet *spr) {
 /* Draw single frame to buffer with transparency */
 void draw_sprite(unsigned char *buf, SpriteSheet *spr, int frame,
                  int screen_x, int screen_y) {
-    int sx, sy, bx, by;
+    int sx, sy;
+    int sx_start, sx_end, sy_start, sy_end;
+    int row_w;
     int w, h;
     unsigned char pixel;
     unsigned char *frame_data;
+    unsigned char *src_row;
+    unsigned char *dst_row;
 
     if (buf == NULL || spr == NULL) return;
     if (frame < 0 || frame >= spr->header.frame_count) return;
@@ -119,20 +123,26 @@ void draw_sprite(unsigned char *buf, SpriteSheet *spr, int frame,
     w = spr->header.width;
     h = spr->header.height;
 
-    for (sy = 0; sy < h; sy++) {
-        by = screen_y + sy;
-        if (by < 0) continue;
-        if (by >= SCREEN_HEIGHT) break;
+    /* Clip to screen bounds once (avoid per-pixel branches) */
+    sx_start = (screen_x < 0) ? -screen_x : 0;
+    sx_end   = (screen_x + w > SCREEN_WIDTH) ? SCREEN_WIDTH - screen_x : w;
+    sy_start = (screen_y < 0) ? -screen_y : 0;
+    sy_end   = (screen_y + h > SCREEN_HEIGHT) ? SCREEN_HEIGHT - screen_y : h;
+    if (sx_start >= sx_end || sy_start >= sy_end) return;
+    row_w = sx_end - sx_start;
 
-        for (sx = 0; sx < w; sx++) {
-            bx = screen_x + sx;
-            if (bx < 0) continue;
-            if (bx >= SCREEN_WIDTH) break;
+    /* Pre-compute row pointers; advance by w / SCREEN_WIDTH each row */
+    src_row = frame_data + sy_start * w + sx_start;
+    dst_row = buf + (screen_y + sy_start) * SCREEN_WIDTH + screen_x + sx_start;
 
-            pixel = frame_data[sy * w + sx];
+    for (sy = sy_start; sy < sy_end; sy++) {
+        for (sx = 0; sx < row_w; sx++) {
+            pixel = src_row[sx];
             if (pixel != SPR_TRANSPARENT) {
-                buf[by * SCREEN_WIDTH + bx] = pixel;
+                dst_row[sx] = pixel;
             }
         }
+        src_row += w;
+        dst_row += SCREEN_WIDTH;
     }
 }

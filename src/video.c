@@ -243,6 +243,242 @@ void flip_buffer_dirty(int x1, int y1, int x2, int y2) {
     }
 }
 
+/* Fast horizontal scroll of back buffer.
+   dx > 0: shift content left by dx (camera moved right). Forward path
+           uses inline rep movsw — about 2x faster than memmove (rep movsb).
+   dx < 0: shift content right by |dx|. Falls back to memmove for now.
+   Exposed strip on the freed edge is filled with sky_color. */
+void scroll_buffer_h(int dx, int row_count, Color sky_color) {
+    if (dx == 0 || row_count <= 0 || buffer == NULL) return;
+
+    if (dx > 0) {
+        unsigned int copy_bytes = SCREEN_WIDTH - dx;
+        unsigned int word_count = copy_bytes >> 1;
+        /* After rep movsw + movsb, SI/DI advanced by copy_bytes+1 bytes.
+           To reach next row's start, add (320 - copy_bytes - 1) = dx - 1. */
+        unsigned int next_row_inc = (unsigned int)(dx - 1);
+        unsigned int rows_left = (unsigned int)row_count;
+        unsigned char *src = buffer + dx;
+        unsigned char *dst = buffer;
+        int row;
+        unsigned char *p;
+
+        /* movsb after rep movsw covers the odd byte when copy_bytes is odd.
+           When copy_bytes is even the extra movsb writes one byte into the
+           freed strip (which is overwritten by the sky-fill below). */
+        __asm {
+            push    ds
+            push    es
+            cld
+
+            mov     dx, rows_left
+            mov     bx, next_row_inc
+            mov     ax, word_count
+
+            lds     si, dword ptr src
+            les     di, dword ptr dst
+
+        fwd_row:
+            mov     cx, ax
+            rep     movsw
+            movsb
+
+            add     si, bx
+            add     di, bx
+
+            dec     dx
+            jnz     fwd_row
+
+            pop     es
+            pop     ds
+        }
+
+        /* Fill exposed strip on the right edge */
+        p = buffer + copy_bytes;
+        for (row = 0; row < row_count; row++) {
+            _fmemset(p, sky_color, dx);
+            p += SCREEN_WIDTH;
+        }
+    } else {
+        /* Backward path: shift content right by adx.
+           Use std + rep movsw starting from each row's last word. */
+        int adx = -dx;
+        unsigned int copy_bytes = SCREEN_WIDTH - adx;
+        unsigned int word_count;
+        unsigned int rows_left = (unsigned int)row_count;
+        unsigned int row_stride = SCREEN_WIDTH;
+        unsigned char *src;
+        unsigned char *dst;
+        int row;
+        unsigned char *p;
+
+        if (copy_bytes & 1) {
+            /* Odd: do final byte first via movsb, then rep movsw. SI/DI
+               start at last byte (offset copy_bytes-1) and decrement. */
+            word_count = (copy_bytes - 1) >> 1;
+            src = buffer + copy_bytes - 1;
+            dst = buffer + adx + copy_bytes - 1;
+
+            __asm {
+                push    ds
+                push    es
+                std
+
+                mov     dx, rows_left
+                mov     bx, row_stride
+                mov     ax, word_count
+
+                lds     si, dword ptr src
+                les     di, dword ptr dst
+
+            bwd_odd_row:
+                push    si
+                push    di
+
+                movsb                   /* copy last byte; si,di -=1 */
+                dec     si              /* re-align: word LSB at pos-2 from start */
+                dec     di
+                mov     cx, ax
+                rep     movsw
+
+                pop     di
+                pop     si
+
+                add     si, bx
+                add     di, bx
+
+                dec     dx
+                jnz     bwd_odd_row
+
+                cld
+                pop     es
+                pop     ds
+            }
+        } else {
+            /* Even: SI/DI start at LSB of last word (offset copy_bytes-2). */
+            word_count = copy_bytes >> 1;
+            src = buffer + copy_bytes - 2;
+            dst = buffer + adx + copy_bytes - 2;
+
+            __asm {
+                push    ds
+                push    es
+                std
+
+                mov     dx, rows_left
+                mov     bx, row_stride
+                mov     ax, word_count
+
+                lds     si, dword ptr src
+                les     di, dword ptr dst
+
+            bwd_even_row:
+                push    si
+                push    di
+
+                mov     cx, ax
+                rep     movsw
+
+                pop     di
+                pop     si
+
+                add     si, bx
+                add     di, bx
+
+                dec     dx
+                jnz     bwd_even_row
+
+                cld
+                pop     es
+                pop     ds
+            }
+        }
+
+        /* Fill exposed strip on the left edge */
+        p = buffer;
+        for (row = 0; row < row_count; row++) {
+            _fmemset(p, sky_color, adx);
+            p += SCREEN_WIDTH;
+        }
+    }
+}
+
+/* Fast vertical scroll of back buffer.
+   dy > 0: shift content up by dy (camera moved down).
+   dy < 0: shift content down by |dy|.
+   row_count limits the affected area (e.g. VIEWPORT_H to skip the status bar).
+   Forward path: single rep movsw block. Backward path: std + rep movsw from
+   the end of the area. Byte counts are always even (row_count*320), so no
+   odd-byte handling needed. */
+void scroll_buffer_v(int dy, int row_count, Color sky_color) {
+    if (dy == 0 || row_count <= 0 || buffer == NULL) return;
+
+    if (dy > 0) {
+        int rows_kept = row_count - dy;
+        unsigned int word_count;
+        unsigned char *src;
+        unsigned char *dst;
+        if (rows_kept <= 0) {
+            _fmemset(buffer, sky_color, (unsigned)row_count * SCREEN_WIDTH);
+            return;
+        }
+        /* rows_kept * 320 bytes is always < 64K for row_count <= 200 */
+        word_count = (unsigned int)rows_kept * (SCREEN_WIDTH / 2);
+        src = buffer + dy * SCREEN_WIDTH;
+        dst = buffer;
+
+        __asm {
+            push    ds
+            push    es
+            cld
+
+            mov     cx, word_count
+            lds     si, dword ptr src
+            les     di, dword ptr dst
+
+            rep     movsw
+
+            pop     es
+            pop     ds
+        }
+
+        _fmemset(&buffer[rows_kept * SCREEN_WIDTH], sky_color,
+                 (unsigned)dy * SCREEN_WIDTH);
+    } else {
+        int ady = -dy;
+        int rows_kept = row_count - ady;
+        unsigned int word_count;
+        unsigned char *src;
+        unsigned char *dst;
+        if (rows_kept <= 0) {
+            _fmemset(buffer, sky_color, (unsigned)row_count * SCREEN_WIDTH);
+            return;
+        }
+        word_count = (unsigned int)rows_kept * (SCREEN_WIDTH / 2);
+        /* Last word's LSB byte: src ends at rows_kept*320, last word LSB at -2 */
+        src = buffer + rows_kept * SCREEN_WIDTH - 2;
+        dst = buffer + row_count * SCREEN_WIDTH - 2;
+
+        __asm {
+            push    ds
+            push    es
+            std
+
+            mov     cx, word_count
+            lds     si, dword ptr src
+            les     di, dword ptr dst
+
+            rep     movsw
+
+            cld
+            pop     es
+            pop     ds
+        }
+
+        _fmemset(buffer, sky_color, (unsigned)ady * SCREEN_WIDTH);
+    }
+}
+
 /* Release double buffer memory */
 void release_buffer(void) {
     if (buffer != NULL) {

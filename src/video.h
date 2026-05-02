@@ -35,6 +35,13 @@ void flip_buffer(void);
 void flip_buffer_dirty(int x1, int y1, int x2, int y2);
 void release_buffer(void);
 
+/* Fast scroll: shift back buffer rows. Faster than memmove because
+   no overlap check (forward copy is safe in our usage) and uses
+   _fmemcpy (rep movsw) instead of rep movsb. row_count rows are
+   shifted; exposed strip is filled with sky_color. */
+void scroll_buffer_h(int dx, int row_count, Color sky_color);
+void scroll_buffer_v(int dy, int row_count, Color sky_color);
+
 /* Bitmap structures and functions */
 struct Bitmap {
     unsigned char *data;

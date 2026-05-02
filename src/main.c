@@ -12,6 +12,7 @@
 #include "entity.h"
 #include "bullet.h"
 #include "popup.h"
+#include "profiler.h"
 
 /* Physics constants */
 #define GRAVITY 2            /* Downward acceleration (px/frame^2) */
@@ -1829,39 +1830,16 @@ void demo_with_background(void) {
                     }
                 }
 
+                prof_begin(PROF_MEMMOVE);
                 if (dx != 0) {
-                    if (dx > 0) {
-                        for (row = 0; row < VIEWPORT_H; row++) {
-                            memmove(&buffer[row * 320],
-                                    &buffer[row * 320 + dx],
-                                    320 - dx);
-                            memset(&buffer[row * 320 + 320 - dx], SKY_COLOR, dx);
-                        }
-                    } else {
-                        int adx = -dx;
-                        for (row = 0; row < VIEWPORT_H; row++) {
-                            memmove(&buffer[row * 320 + adx],
-                                    &buffer[row * 320],
-                                    320 - adx);
-                            memset(&buffer[row * 320], SKY_COLOR, adx);
-                        }
-                    }
+                    scroll_buffer_h(dx, VIEWPORT_H, SKY_COLOR);
                 }
-
                 if (dy != 0) {
-                    if (dy > 0) {
-                        memmove(buffer, &buffer[dy * 320],
-                                (unsigned)(VIEWPORT_H - dy) * 320);
-                        memset(&buffer[(VIEWPORT_H - dy) * 320], SKY_COLOR,
-                               (unsigned)dy * 320);
-                    } else {
-                        int ady = -dy;
-                        memmove(&buffer[ady * 320], buffer,
-                                (unsigned)(VIEWPORT_H - ady) * 320);
-                        memset(buffer, SKY_COLOR, (unsigned)ady * 320);
-                    }
+                    scroll_buffer_v(dy, VIEWPORT_H, SKY_COLOR);
                 }
+                prof_end(PROF_MEMMOVE);
 
+                prof_begin(PROF_STRIP);
                 /* Redraw BG tiles in newly revealed strips */
                 if (tilemap != NULL) {
                     if (dx > 0) {
@@ -1905,7 +1883,9 @@ void demo_with_background(void) {
                         }
                     }
                 }
+                prof_end(PROF_STRIP);
 
+                prof_begin(PROF_GHOSTS);
                 /* Erase old bullet ghosts (shifted by scroll delta).
                    Must clear to SKY_COLOR first because draw_tilemap_strip
                    skips tile_id==0 areas, leaving ghost pixels on empty sky. */
@@ -1998,29 +1978,40 @@ void demo_with_background(void) {
                                                  camera_x, camera_y);
                     }
                 }
+                prof_end(PROF_GHOSTS);
             }
 
             /* Save BG+FG under sprite position for next frame's fast erase */
             save_sprite_under(buffer, screen_x, screen_y, spr_w, spr_h);
             sprite_under_valid = 1;
 
+            prof_begin(PROF_ENTITIES);
             /* Draw all entities (sprites) */
             draw_entities(buffer, tilemap, camera_x, camera_y);
 
             /* Draw bullets (over sprites, under FG layer) */
             draw_bullets(buffer, camera_x, camera_y);
+            prof_end(PROF_ENTITIES);
 
             /* FG layer over entities (secret passages) */
+            prof_begin(PROF_FG);
             if (tilemap != NULL && tilemap->header.layer_count >= 2) {
                 draw_fg_over_entities(buffer, tilemap, 1, camera_x, camera_y);
             }
+            prof_end(PROF_FG);
 
             /* Status bar */
             draw_status_bar(buffer, player_hp, PLAYER_MAX_HP, player_ammo,
                             player_keys, fps_display);
 
+            /* Profiler HUD over status bar */
+            prof_draw_hud(buffer, game_font);
+
             /* Full screen flip */
+            prof_begin(PROF_FLIP);
             flip_buffer();
+            prof_end(PROF_FLIP);
+            prof_frame();
 
             last_camera_x = camera_x;
             last_camera_y = camera_y;

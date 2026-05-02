@@ -125,6 +125,9 @@ void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
 void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
                                    int tile_id, int screen_x, int screen_y);
 
+/* Resolve tile_id to current animation frame given attribute byte. */
+int tilemap_resolve_anim(Tilemap *map, int tile_id, unsigned char attr);
+
 /* Redraw only TILE_ANIMATED tiles in the visible area.
    Used after incremental scroll to update animation frames without a full redraw. */
 void draw_animated_tiles_only(unsigned char *buf, Tilemap *map, int layer,
@@ -141,6 +144,14 @@ void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
 void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
                         int cam_x, int cam_y,
                         int strip_x, int strip_y, int strip_w, int strip_h);
+
+/* Same as draw_tilemap_strip, but only tiles with TILE_FOREGROUND attribute
+   are drawn. Used for FG-over-entity passes to avoid covering the player
+   with non-foreground tiles like doors and ladders. */
+void draw_tilemap_strip_fg_only(unsigned char *buf, Tilemap *map, int layer,
+                                int cam_x, int cam_y,
+                                int strip_x, int strip_y,
+                                int strip_w, int strip_h);
 
 /* Collision detection - tile queries */
 int get_tile_at_world(Tilemap *map, int layer, int world_x, int world_y);

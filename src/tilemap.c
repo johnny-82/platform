@@ -448,6 +448,11 @@ static int resolve_anim(Tilemap *map, int tile_id, unsigned char attr) {
     return tile_id;
 }
 
+/* Public wrapper for use by other translation units (e.g. entity.c). */
+int tilemap_resolve_anim(Tilemap *map, int tile_id, unsigned char attr) {
+    return resolve_anim(map, tile_id, attr);
+}
+
 /* Draw single tile to buffer at screen coordinates */
 void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
                        int tile_id, int screen_x, int screen_y) {
@@ -816,10 +821,15 @@ void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
 /* Draw tiles from a layer only within a screen-space strip/rectangle.
    Used for incremental scrolling: draws ONLY the pixels inside the strip,
    clipping each tile to the strip bounds. For a 2px scroll, this draws
-   2px-wide slivers instead of full 16x16 tiles (8x less work). */
-void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
-                        int cam_x, int cam_y,
-                        int strip_x, int strip_y, int strip_w, int strip_h) {
+   2px-wide slivers instead of full 16x16 tiles (8x less work).
+
+   attr_filter: when non-zero, only tiles whose layer-0 attribute byte has
+   ALL bits in attr_filter set are drawn. Pass 0 to disable filtering. */
+static void draw_tilemap_strip_inner(unsigned char *buf, Tilemap *map, int layer,
+                                     int cam_x, int cam_y,
+                                     int strip_x, int strip_y,
+                                     int strip_w, int strip_h,
+                                     unsigned char attr_filter) {
     int tile_size = map->tile_size;
     int width = map->header.width;
     int height = map->header.height;
@@ -827,6 +837,7 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
     int tx, ty, tile_idx, tile_id;
     int screen_x, screen_y;
     unsigned char *tile_ids;
+    unsigned char *base_attrs;
     int is_fg;
 
     /* Strip clip bounds (clamped to screen) */
@@ -855,7 +866,8 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
     if (end_tx > width) end_tx = width;
     if (end_ty > height) end_ty = height;
 
-    tile_ids = map->layers[layer].tile_ids;
+    tile_ids   = map->layers[layer].tile_ids;
+    base_attrs = map->layers[0].attributes;
     is_fg = (layer >= 1);
 
     for (ty = start_ty; ty < end_ty; ty++) {
@@ -867,13 +879,17 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
             int row;
             unsigned long src_offset;
             unsigned char far *src_ptr;
+            unsigned char attr0;
 
             tile_idx = ty * width + tx;
             tile_id = tile_ids[tile_idx];
             if (tile_id == 0) continue;
 
+            attr0 = base_attrs[tile_idx];
+            if (attr_filter && !(attr0 & attr_filter)) continue;
+
             /* Resolve animation frame (attributes always from layer 0) */
-            tile_id = resolve_anim(map, tile_id, map->layers[0].attributes[tile_idx]);
+            tile_id = resolve_anim(map, tile_id, attr0);
 
             screen_x = (tx * tile_size) - cam_x;
             screen_y = (ty * tile_size) - cam_y;
@@ -897,40 +913,61 @@ void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
                 unsigned int rmask = tile_row_masks[tile_id];
                 int tile_row_start = dy1 - screen_y;
                 unsigned char row_buf[16];
+                unsigned char *dst_row = &buf[dy1 * 320 + dx1];
 
                 if (rmask == 0) continue;
                 rmask >>= tile_row_start;
 
                 for (row = 0; row < dh; row++) {
                     int col;
-                    unsigned char *dst_ptr;
                     unsigned char pixel;
 
-                    if (!(rmask & (1u << row))) continue;
+                    if (!(rmask & (1u << row))) {
+                        dst_row += 320;
+                        continue;
+                    }
 
                     src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
                     src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
                               + (unsigned int)(src_offset & TILESET_MASK);
 
                     _fmemcpy(row_buf, src_ptr, dw);
-                    dst_ptr = &buf[(dy1 + row) * 320 + dx1];
 
                     for (col = 0; col < dw; col++) {
                         pixel = row_buf[col];
                         if (pixel != 0) {
-                            dst_ptr[col] = pixel;
+                            dst_row[col] = pixel;
                         }
                     }
+                    dst_row += 320;
                 }
             } else {
                 /* Opaque draw clipped to strip */
+                unsigned char *dst_row = &buf[dy1 * 320 + dx1];
                 for (row = 0; row < dh; row++) {
                     src_offset = ((unsigned long)(src_y + row) << 8) + src_x;
                     src_ptr = tileset_chunks[src_offset >> TILESET_SHIFT]
                               + (unsigned int)(src_offset & TILESET_MASK);
-                    _fmemcpy(&buf[(dy1 + row) * 320 + dx1], src_ptr, dw);
+                    _fmemcpy(dst_row, src_ptr, dw);
+                    dst_row += 320;
                 }
             }
         }
     }
+}
+
+void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
+                        int cam_x, int cam_y,
+                        int strip_x, int strip_y, int strip_w, int strip_h) {
+    draw_tilemap_strip_inner(buf, map, layer, cam_x, cam_y,
+                             strip_x, strip_y, strip_w, strip_h, 0);
+}
+
+void draw_tilemap_strip_fg_only(unsigned char *buf, Tilemap *map, int layer,
+                                int cam_x, int cam_y,
+                                int strip_x, int strip_y,
+                                int strip_w, int strip_h) {
+    draw_tilemap_strip_inner(buf, map, layer, cam_x, cam_y,
+                             strip_x, strip_y, strip_w, strip_h,
+                             TILE_FOREGROUND);
 }
