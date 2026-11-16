@@ -145,14 +145,7 @@ Entity* spawn_entity(int type, int x, int y, SpriteSheet *spr);
 /* Advance animation frame if entity is moving */
 void update_entity_animation(Entity *e);
 
-/* Draw all active entities to buffer (map needed for tile-based items) */
-void draw_entities(unsigned char *buf, Tilemap *map, int cam_x, int cam_y);
-
 /* Update player animation based on state (facing, crouching, interacting) */
 void update_player_animation(Entity *p);
-
-/* Draw FG layer tiles over each active entity's screen rect */
-void draw_fg_over_entities(unsigned char *buf, Tilemap *map, int layer,
-                           int cam_x, int cam_y);
 
 #endif /* ENTITY_H */

@@ -114,48 +114,12 @@ void revert_door_tiles(Tilemap *map, int layer, unsigned char group_id, int step
    Moves tile_ids on specified layer, attributes and group_ids on layer 0. */
 void move_group_tiles(Tilemap *map, int layer, unsigned char group_id, int dx, int dy);
 
-/* Rendering */
-void draw_tilemap_layer(unsigned char *buf, Tilemap *map, int layer,
-                        int cam_x, int cam_y);
-void draw_tilemap_tile(unsigned char *buf, Tilemap *map,
-                       int tile_id, int screen_x, int screen_y);
-
-/* Draw tile with transparency (pixel 0 = transparent, not drawn).
-   Used for foreground layer overlay so BG/sprites show through. */
-void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
-                                   int tile_id, int screen_x, int screen_y);
-
 /* Resolve tile_id to current animation frame given attribute byte. */
 int tilemap_resolve_anim(Tilemap *map, int tile_id, unsigned char attr);
 
 /* Accesso diretto al tileset per il disegno in Mode X (vx.c). */
 unsigned char far *tilemap_tile_ptr(int tile_id);
 unsigned int tilemap_row_mask(int tile_id);
-
-/* Redraw only TILE_ANIMATED tiles in the visible area.
-   Used after incremental scroll to update animation frames without a full redraw. */
-void draw_animated_tiles_only(unsigned char *buf, Tilemap *map, int layer,
-                              int cam_x, int cam_y);
-
-/* Draw foreground tiles from a layer, only within a screen rectangle.
-   Used to redraw foreground tiles over sprite area (secret passages). */
-void draw_fg_over_rect(unsigned char *buf, Tilemap *map, int layer,
-                       int cam_x, int cam_y,
-                       int rect_x, int rect_y, int rect_w, int rect_h);
-
-/* Draw tiles from a layer only within a screen-space strip/rectangle.
-   Used for incremental scrolling (draw newly revealed tiles only). */
-void draw_tilemap_strip(unsigned char *buf, Tilemap *map, int layer,
-                        int cam_x, int cam_y,
-                        int strip_x, int strip_y, int strip_w, int strip_h);
-
-/* Same as draw_tilemap_strip, but only tiles with TILE_FOREGROUND attribute
-   are drawn. Used for FG-over-entity passes to avoid covering the player
-   with non-foreground tiles like doors and ladders. */
-void draw_tilemap_strip_fg_only(unsigned char *buf, Tilemap *map, int layer,
-                                int cam_x, int cam_y,
-                                int strip_x, int strip_y,
-                                int strip_w, int strip_h);
 
 /* Collision detection - tile queries */
 int get_tile_at_world(Tilemap *map, int layer, int world_x, int world_y);

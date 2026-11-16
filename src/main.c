@@ -76,15 +76,6 @@ static void vx_hud_message(void) {
                hud_cache_w, h, SPR_TRANSPARENT);
 }
 
-void draw_hud_message(unsigned char *buf) {
-    int tw, tx;
-    if (hud_msg_timer <= 0 || game_font == NULL) return;
-    tw = get_text_width(game_font, hud_msg, 0);
-    tx = (SCREEN_WIDTH - tw) / 2;
-    draw_font_text(buf, game_font, tx + 1, VIEWPORT_H - 15, hud_msg, 0, 0, 0);
-    draw_font_text(buf, game_font, tx, VIEWPORT_H - 16, hud_msg, 14, 0, 0);
-}
-
 /* Convert integer to string (no sprintf for DOS) */
 static void int_to_str(int val, char *out) {
     int i, len;
@@ -181,10 +172,9 @@ static void sb_render(int hp, int max_hp, int ammo,
 }
 
 /* Draw status bar: re-render only when values change, otherwise blit cache */
-void draw_status_bar(unsigned char *buf, int hp, int max_hp, int ammo,
+void draw_status_bar(int hp, int max_hp, int ammo,
                      unsigned char *keys, int fps_val) {
     int k, key_count = 0;
-    int row;
 
     if (game_font == NULL) return;
 
@@ -204,77 +194,6 @@ void draw_status_bar(unsigned char *buf, int hp, int max_hp, int ammo,
         /* La barra sta in una zona fissa della memoria video, mostrata
            con lo schermo diviso: si riscrive solo quando cambia. */
         vx_statusbar(sb_cache);
-    }
-    (void)buf;
-    (void)row;
-}
-
-/* Sprite save-under buffer for fast sprite erase during scrolling.
-   Saves the BG+FG composited area under the sprite before it's drawn,
-   so next frame we restore with one memcpy instead of re-rendering tiles. */
-static unsigned char sprite_under[64 * 64];
-static int sprite_under_valid = 0;
-
-/* Save rectangle from buffer to sprite_under */
-void save_sprite_under(unsigned char *buf, int x, int y, int w, int h) {
-    int row, by, x1, x2, count, pad_left;
-
-    for (row = 0; row < h; row++) {
-        by = y + row;
-        if (by < 0 || by >= VIEWPORT_H) {
-            memset(&sprite_under[row * w], SKY_COLOR, w);
-            continue;
-        }
-        x1 = x; x2 = x + w; pad_left = 0;
-        if (x1 < 0) { pad_left = -x1; x1 = 0; }
-        if (x2 > SCREEN_WIDTH) x2 = SCREEN_WIDTH;
-        count = x2 - x1;
-        if (count <= 0) {
-            memset(&sprite_under[row * w], SKY_COLOR, w);
-            continue;
-        }
-        if (pad_left > 0) memset(&sprite_under[row * w], SKY_COLOR, pad_left);
-        memcpy(&sprite_under[row * w + pad_left], &buf[by * SCREEN_WIDTH + x1], count);
-        if (pad_left + count < w)
-            memset(&sprite_under[row * w + pad_left + count], SKY_COLOR,
-                   w - pad_left - count);
-    }
-}
-
-/* Restore sprite_under back to buffer at saved position */
-void restore_sprite_under(unsigned char *buf, int x, int y, int w, int h) {
-    int row, by, x1, x2, count, pad_left;
-
-    for (row = 0; row < h; row++) {
-        by = y + row;
-        if (by < 0 || by >= VIEWPORT_H) continue;
-        x1 = x; x2 = x + w; pad_left = 0;
-        if (x1 < 0) { pad_left = -x1; x1 = 0; }
-        if (x2 > SCREEN_WIDTH) x2 = SCREEN_WIDTH;
-        count = x2 - x1;
-        if (count <= 0) continue;
-        memcpy(&buf[by * SCREEN_WIDTH + x1],
-               &sprite_under[row * w + pad_left], count);
-    }
-}
-
-/* Copy rectangle from clean_bg to buffer (for erasing sprite trails) */
-void restore_rect(unsigned char *dst, unsigned char *src,
-                  int x, int y, int w, int h) {
-    int row, x1, x2, by, count;
-
-    for (row = 0; row < h; row++) {
-        by = y + row;
-        if (by < 0) continue;
-        if (by >= VIEWPORT_H) break;
-
-        x1 = (x < 0) ? 0 : x;
-        x2 = (x + w > SCREEN_WIDTH) ? SCREEN_WIDTH : x + w;
-        count = x2 - x1;
-        if (count <= 0) continue;
-
-        memcpy(&dst[by * SCREEN_WIDTH + x1],
-               &src[by * SCREEN_WIDTH + x1], count);
     }
 }
 
@@ -960,39 +879,13 @@ void demo_with_background(void) {
     Entity *player = NULL;
     SpriteSheet *player_spr = NULL;
     unsigned char palette[768];
-    unsigned char *clean_bg = NULL;
     unsigned char player_keys[256];
-    int old_bul_sx[MAX_BULLETS];
-    int old_bul_sy[MAX_BULLETS];
-    int old_bul_act[MAX_BULLETS];
     int elev_prev_x[MAX_ENTITIES];
     int elev_prev_y[MAX_ENTITIES];
-    int old_ent_sx[MAX_ENTITIES];
-    int old_ent_sy[MAX_ENTITIES];
-    int old_ent_w[MAX_ENTITIES];
-    int old_ent_h[MAX_ENTITIES];
-    int old_ent_vis[MAX_ENTITIES];
     int player_speed = 2;
     int last_player_x = 0;
     int last_player_y = 0;
-    int camera_x = 0;
-    int camera_y = 0;
-    int last_camera_x = -1;
-    int last_camera_y = -1;
-    int old_screen_x = 0;
-    int old_screen_y = 0;
-    int spr_w = 32;
-    int spr_h = 32;
-    int bg_rebuild = 1;
-    int clean_bg_valid = 0;
 
-    /* Dirty tile queue: tiles changed at runtime that need redraw */
-    #define MAX_DIRTY_TILES 16
-    struct { int tx, ty; } dirty_tiles[MAX_DIRTY_TILES];
-    int dirty_count = 0;
-    #define MARK_DIRTY(TX,TY) do { vx_tiles_changed(); if (dirty_count < MAX_DIRTY_TILES) { \
-        dirty_tiles[dirty_count].tx = (TX); \
-        dirty_tiles[dirty_count].ty = (TY); dirty_count++; } } while(0)
     unsigned long fps_last_tick = 0;
     unsigned logic_tick = 0;        /* tick del BIOS in cui è partito il passo di logica */
     int fps_frame_count = 0;
@@ -1001,7 +894,6 @@ void demo_with_background(void) {
     int player_hp = PLAYER_MAX_HP;
     int player_lives = 3;
     int shoot_cooldown = 0;
-    int anim_ticked = 0;
     FILE *fp = NULL;
     int i = 0;
     int world_w = 0;
@@ -1009,8 +901,6 @@ void demo_with_background(void) {
 
     /* Try loading custom palette */
     memset(palette, 0, 768);
-    memset(old_bul_act, 0, sizeof(old_bul_act));
-    memset(old_ent_vis, 0, sizeof(old_ent_vis));
     memset(player_keys, 0, sizeof(player_keys));
     fp = fopen("ASSETS\\BG_PAL.RAW", "rb");
     if (fp == NULL) fp = fopen("ASSETS/BG_PAL.RAW", "rb");
@@ -1317,8 +1207,6 @@ void demo_with_background(void) {
     }
 
     if (player != NULL) {
-        spr_w = player->w;
-        spr_h = player->h;
         player->on_ground = 0;
     }
 
@@ -1346,7 +1234,6 @@ void demo_with_background(void) {
     /* Main game loop: un giro = un passo di logica (un tick del BIOS,
        18,2 Hz) seguito da tutti i fotogrammi che stanno nel tick */
     for (frame = 0; ; frame++) {
-        int screen_x, screen_y;
         static int riding_elev = -1;
 
         if (player == NULL) break;
@@ -1380,16 +1267,11 @@ void demo_with_background(void) {
         last_player_y = player->y;
 
         /* Update tile animation */
-        anim_ticked = 0;
         if (tilemap != NULL) {
             update_tilemap_animation(tilemap);
-            /* anim_counter resets to 0 the frame the animation advances */
-            anim_ticked = (tilemap->anim_counter == 0);
             /* A tile was broken: force full background rebuild */
             if (tilemap->modified) {
                 tilemap->modified = 0;
-                clean_bg_valid = 0;
-                bg_rebuild = 1;
             }
         }
 
@@ -1604,9 +1486,7 @@ void demo_with_background(void) {
                     tx < tilemap->header.width && ty < tilemap->header.height) {
                     if (tilemap->header.layer_count >= 2)
                         tilemap->layers[1].tile_ids[idx] = 0;
-                    MARK_DIRTY(tx, ty);
                 }
-                clean_bg_valid = 0;
             }
         }
 
@@ -1660,8 +1540,6 @@ void demo_with_background(void) {
                         }
                         item->active = 0;
                         item->type = ENT_NONE;
-                        bg_rebuild = 1;
-                        clean_bg_valid = 0;
                         break;
                     }
                 }
@@ -1685,8 +1563,6 @@ void demo_with_background(void) {
                 if (e->timer >= 0 && (e->timer % DOOR_ANIM_SPEED) == 0) {
                     advance_door_tiles(tilemap, door_layer,
                                        (unsigned char)e->param2, door_step);
-                    bg_rebuild = 1;
-                    clean_bg_valid = 0;
                 }
                 if (e->timer <= 0) {
                     e->state = DOOR_OPEN;
@@ -1701,8 +1577,6 @@ void demo_with_background(void) {
                             }
                         }
                         e->timer = 0; /* Stay open indefinitely */
-                        bg_rebuild = 1;
-                        clean_bg_valid = 0;
                     } else {
                         /* Normal door: pause then teleport */
                         e->timer = DOOR_OPEN_PAUSE;
@@ -1730,8 +1604,6 @@ void demo_with_background(void) {
                                        qualunque sia l'altezza del personaggio */
                                     player->y = door_floor_y(tilemap, dest) - player->h;
                                     player->vy = 0;
-                                    bg_rebuild = 1;
-                                    clean_bg_valid = 0;
                                     break;
                                 }
                             }
@@ -1747,13 +1619,9 @@ void demo_with_background(void) {
                 if (e->timer >= 0 && (e->timer % DOOR_ANIM_SPEED) == 0) {
                     revert_door_tiles(tilemap, door_layer,
                                       (unsigned char)e->param2, door_step);
-                    bg_rebuild = 1;
-                    clean_bg_valid = 0;
                 }
                 if (e->timer <= 0) {
                     e->state = DOOR_CLOSED;
-                    bg_rebuild = 1;
-                    clean_bg_valid = 0;
                 }
             }
         }
@@ -1910,8 +1778,6 @@ void demo_with_background(void) {
                         }
                         e->active = 0;
                         e->type = ENT_NONE;
-                        bg_rebuild = 1;
-                        clean_bg_valid = 0;
                     }
                     break;
                 }
@@ -1956,9 +1822,7 @@ void demo_with_background(void) {
                         tilemap->layers[1].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
                     else
                         tilemap->layers[0].tile_ids[idx] = is_on ? (unsigned char)e->param3 : (unsigned char)e->param2;
-                    MARK_DIRTY(tx, ty);
                     switch_activate(e, is_on, tilemap);
-                    clean_bg_valid = 0;
                 }
             } else if (e->subtype == SWITCH_LEVER) {
                 /* Lever toggle handled in ALT input section below */
@@ -1989,9 +1853,7 @@ void demo_with_background(void) {
                     tilemap->layers[1].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
                 else
                     tilemap->layers[0].tile_ids[idx] = new_state ? (unsigned char)e->param3 : (unsigned char)e->param2;
-                MARK_DIRTY(tx, ty);
                 switch_activate(e, new_state, tilemap);
-                clean_bg_valid = 0;
                 player->current_frame = PFRAME_INTERACT;
                 player->timer = 8;
             }
@@ -2006,8 +1868,6 @@ void demo_with_background(void) {
         /* Door/elevator tiles changed: force background rebuild this frame */
         if (tilemap != NULL && tilemap->modified) {
             tilemap->modified = 0;
-            clean_bg_valid = 0;
-            bg_rebuild = 1;
         }
 
         /* Update animation for all entities */
@@ -2020,29 +1880,15 @@ void demo_with_background(void) {
             }
         }
 
-        /* Camera follows player */
-        camera_x = player->x - 160 + player->w / 2;
-        camera_y = player->y - VIEWPORT_H / 2 - CAMERA_BIAS + player->h / 2;
 
-        /* Clamp camera to world bounds */
-        if (camera_x < 0) camera_x = 0;
-        if (camera_x > world_w - 320) camera_x = world_w - 320;
-        if (camera_y < 0) camera_y = 0;
-        if (camera_y > world_h - VIEWPORT_H) camera_y = world_h - VIEWPORT_H;
 
-        /* Player screen position */
-        screen_x = player->x - camera_x;
-        screen_y = player->y - camera_y;
 
         /* === RENDERING === */
-        (void)screen_x; (void)screen_y;
-        bg_rebuild = 0;
-        dirty_count = 0;
         /* La mappa può essere cambiata (porte, tile rotti, animazioni):
            il confronto con ciò che è a schermo costa poco e non
            dimentica nulla, quindi si fa a ogni passo di logica. */
         vx_tiles_changed();
-        draw_status_bar(NULL, player_hp, PLAYER_MAX_HP, player_ammo,
+        draw_status_bar(player_hp, PLAYER_MAX_HP, player_ammo,
                         player_keys, fps_display);
 
         do {
@@ -2069,7 +1915,6 @@ void demo_with_background(void) {
 
     /* Cleanup */
     cleanup_keyboard();
-    if (clean_bg != NULL) free(clean_bg);
     free_font(game_font);
     /* Free sprites from entities before releasing */
     if (player_spr != NULL) free_sprite(player_spr);

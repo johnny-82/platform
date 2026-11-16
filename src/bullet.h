@@ -34,7 +34,4 @@ Bullet *spawn_bullet(int x, int y, int vx, int vy,
    Sets map->modified if a breakable tile is hit. */
 void update_bullets(Tilemap *map);
 
-/* Draw all active bullets to the framebuffer */
-void draw_bullets(unsigned char *buf, int cam_x, int cam_y);
-
 #endif /* BULLET_H */

@@ -31,8 +31,4 @@ SpriteSheet* load_sprite(const char *filename);
 /* Free sprite sheet and all frame data */
 void free_sprite(SpriteSheet *spr);
 
-/* Draw single frame to buffer with transparency (skip color 255) */
-void draw_sprite(unsigned char *buf, SpriteSheet *spr, int frame,
-                 int screen_x, int screen_y);
-
 #endif /* SPRITE_H */

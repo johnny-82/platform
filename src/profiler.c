@@ -14,9 +14,6 @@ static unsigned int  slot_start[PROF_SLOTS];
 static unsigned long slot_accum[PROF_SLOTS];
 static unsigned long slot_last[PROF_SLOTS];
 
-static const char * const prof_label[PROF_SLOTS] = {
-    "BG ", "ENT", "FG ", "OVL", "FLP"
-};
 
 static unsigned int read_pit(void) {
     unsigned int v;
@@ -53,51 +50,5 @@ unsigned int prof_get_us(int slot) {
     unsigned long us = slot_last[slot] * 1000UL / 1193UL;
     return (us > 65535UL) ? 65535U : (unsigned int)us;
 }
-
-#if PROFILE_HUD
-
-void prof_draw_hud(unsigned char *buf, void *font) {
-    int i, row;
-    char line[8];
-    int y = 2;
-    unsigned int ms;
-    BitmapFont *f = (BitmapFont *)font;
-    unsigned char *p;
-    int rect_h;
-
-    if (f == NULL) return;
-
-    /* Clear backing rect to kill scroll trails. */
-    rect_h = PROF_SLOTS * 9 + 4;
-    p = buf;
-    for (row = 0; row < rect_h; row++) {
-        _fmemset(p, 0, 48);
-        p += SCREEN_WIDTH;
-    }
-
-    for (i = 0; i < PROF_SLOTS; i++) {
-        ms = prof_get_us(i) / 1000U;
-        if (ms > 99) ms = 99;
-
-        line[0] = prof_label[i][0];
-        line[1] = prof_label[i][1];
-        line[2] = prof_label[i][2];
-        line[3] = ' ';
-        line[4] = (char)('0' + (ms / 10U));
-        line[5] = (char)('0' + (ms % 10U));
-        line[6] = 0;
-
-        draw_font_text(buf, f, 2, y, line, 14, 0, 0);
-        y += 9;
-    }
-}
-
-#else
-
-void prof_draw_hud(unsigned char *buf, void *font) {
-    (void)buf; (void)font;
-}
-
-#endif /* PROFILE_HUD */
 
 #endif /* PROFILE */
