@@ -325,6 +325,9 @@ class SkeletonEditorApp:
                 for bone_name, angle in pose.items():
                     if bone_name in self.project.skeleton.bones:
                         self.project.skeleton.bones[bone_name].angle = angle
+                # Reset root angle to 0 if not in pose (old keyframes without root)
+                if "root" not in pose:
+                    self.project.skeleton.root.angle = 0.0
                 self.project.skeleton.resolve(self.project.origin_x + off_x, self.project.origin_y + off_y)
         else:
             self.project.current_off_x = 0.0
@@ -771,25 +774,27 @@ class SkeletonEditorApp:
                     hint = self.font_small.render("(nessun kf, premi K)", True, (120, 100, 80))
                     self.screen.blit(hint, (tx + 5, edit_y + 20))
 
-                # Angle (rotate whole skeleton around hip)
+                # Angle (rotate whole skeleton — per-keyframe)
                 edit_y += 22
                 deg = math.degrees(bone.angle)
-                lbl = self.font_small.render(f"Angolo: {deg:.1f}\u00b0", True, (200, 200, 200))
+                color = (100, 100, 100) if no_kf else (200, 200, 200)
+                lbl = self.font_small.render(f"Angolo: {deg:.1f}\u00b0", True, color)
                 self.screen.blit(lbl, (tx + 5, edit_y + 2))
-                for i, (key, sym) in enumerate([("ang-", "-"), ("ang+", "+")]):
-                    rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
-                    self._bone_edit_rects[key] = rect
-                    pygame.draw.rect(self.screen, (60, 60, 80), rect)
-                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                    t = self.font_small.render(sym, True, (255, 255, 255))
-                    self.screen.blit(t, t.get_rect(center=rect.center))
-                for i, (key, sym) in enumerate([("ang--", "--"), ("ang++", "++")]):
-                    rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
-                    self._bone_edit_rects[key] = rect
-                    pygame.draw.rect(self.screen, (50, 50, 70), rect)
-                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
-                    t = self.font_small.render(sym, True, (200, 200, 200))
-                    self.screen.blit(t, t.get_rect(center=rect.center))
+                if not no_kf:
+                    for i, (key, sym) in enumerate([("ang-", "-"), ("ang+", "+")]):
+                        rect = pygame.Rect(tx + 120 + i * 24, edit_y, 22, 18)
+                        self._bone_edit_rects[key] = rect
+                        pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                        pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                        t = self.font_small.render(sym, True, (255, 255, 255))
+                        self.screen.blit(t, t.get_rect(center=rect.center))
+                    for i, (key, sym) in enumerate([("ang--", "--"), ("ang++", "++")]):
+                        rect = pygame.Rect(tx + 175 + i * 28, edit_y, 26, 18)
+                        self._bone_edit_rects[key] = rect
+                        pygame.draw.rect(self.screen, (50, 50, 70), rect)
+                        pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                        t = self.font_small.render(sym, True, (200, 200, 200))
+                        self.screen.blit(t, t.get_rect(center=rect.center))
             else:
                 # Normal bone: Length, Angle, Order
                 # Row 3: Length with +/-
@@ -1069,8 +1074,7 @@ class SkeletonEditorApp:
                     return  # don't write to ghost KFs
                 # Update existing keyframe with current bone angles
                 for bn, bone in self.project.skeleton.bones.items():
-                    if bn != "root":
-                        kf.bone_angles[bn] = bone.angle
+                    kf.bone_angles[bn] = bone.angle
                 self.dirty = True
                 return
 
@@ -1207,8 +1211,7 @@ class SkeletonEditorApp:
             if anim:
                 angles = {}
                 for bn, bone in self.project.skeleton.bones.items():
-                    if bn != "root":
-                        angles[bn] = bone.angle
+                    angles[bn] = bone.angle
                 anim.add_keyframe(self.timeline.current_frame, angles)
                 self.dirty = True
 

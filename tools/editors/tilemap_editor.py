@@ -78,19 +78,19 @@ class TilemapEditor:
     # Layout - Tile picker (16x16 grid, all 256 tiles)
     TILE_PICKER_X = 30
     TILE_PICKER_Y = 160
-    TILE_PICKER_SWATCH = 27
+    TILE_PICKER_SWATCH = 32
     TILE_PICKER_SPACING = 1
     TILE_PICKER_COLS = 16
     TILE_PICKER_ROWS = 16
 
-    # Attributes panel (below picker)
+    # Attributes panel (below picker) - computed from picker dimensions
     ATTRS_X = 30
-    ATTRS_Y = 640
+    ATTRS_Y = TILE_PICKER_Y + (TILE_PICKER_SWATCH + TILE_PICKER_SPACING) * TILE_PICKER_ROWS + TILE_PICKER_SPACING + 30
 
     # Map viewport (right of picker)
-    MAP_VIEW_X = 510
+    MAP_VIEW_X = TILE_PICKER_X + (TILE_PICKER_SWATCH + TILE_PICKER_SPACING) * TILE_PICKER_COLS + TILE_PICKER_SPACING + 20
     MAP_VIEW_Y = 160
-    MAP_VIEW_WIDTH = 1370
+    MAP_VIEW_WIDTH = 1920 - MAP_VIEW_X - 20
     MAP_VIEW_HEIGHT = 650
 
     # Colors
@@ -251,6 +251,7 @@ class TilemapEditor:
         self._dropdown_options = []  # [(value, label), ...]
         self._dropdown_rects = []  # [pygame.Rect, ...] one per option
         self._dropdown_field_rect = None  # Rect of the field that opened the dropdown
+        self._dropdown_scroll = 0  # scroll offset (number of items skipped)
 
         # Selection mode
         self.select_mode = False
@@ -285,6 +286,18 @@ class TilemapEditor:
         self._shape_end = (-1, -1)
         self._shape_type = 0  # 0=line, 1=filled rect
 
+        # Object navigation by type (arrows in object panel)
+        self._obj_nav_index = {}  # type -> current index
+        self._obj_nav_btns = []  # [(rect, etype, delta), ...]
+
+        # Confirmation popup state
+        self._confirm_active = False
+        self._confirm_title = ""
+        self._confirm_message = ""
+        self._confirm_action = None  # callable
+        self._confirm_btn_yes = None
+        self._confirm_btn_no = None
+
     def _invalidate_tile_cache(self):
         """Clear all cached tile surfaces"""
         self._tile_cache.clear()
@@ -298,6 +311,27 @@ class TilemapEditor:
         max_y = max(0.0, self.map_height - visible_y)
         self.camera_x = max(0.0, min(self.camera_x, max_x))
         self.camera_y = max(0.0, min(self.camera_y, max_y))
+
+    def _center_camera_on(self, world_x, world_y):
+        """Center camera on a world position (in pixels)"""
+        zoomed_tile = self.TILE_SIZE * self.zoom_level
+        visible_x = self.MAP_VIEW_WIDTH / zoomed_tile
+        visible_y = self.MAP_VIEW_HEIGHT / zoomed_tile
+        self.camera_x = world_x / self.TILE_SIZE - visible_x / 2
+        self.camera_y = world_y / self.TILE_SIZE - visible_y / 2
+        self._clamp_camera()
+
+    def _navigate_to_object(self, etype, delta):
+        """Navigate to the next/prev object of the given type"""
+        typed_objs = [(i, o) for i, o in enumerate(self.objects) if o['type'] == etype]
+        if not typed_objs:
+            return
+        cur = self._obj_nav_index.get(etype, -1)
+        cur = (cur + delta) % len(typed_objs)
+        self._obj_nav_index[etype] = cur
+        idx, obj = typed_objs[cur]
+        self.selected_object = idx
+        self._center_camera_on(obj['x'] + self.TILE_SIZE // 2, obj['y'] + self.TILE_SIZE // 2)
 
     # ── Undo/Redo ─────────────────────────────────────────────
 
@@ -1254,6 +1288,9 @@ class TilemapEditor:
         # Draw bottom controls (mode, resize, map list)
         self._render_controls(surface)
 
+        # Confirmation popup (on top of everything)
+        self._render_confirm_popup(surface)
+
     def _render_tile_picker(self, surface: pygame.Surface, palette_colors: list[Tuple[int, int, int]]) -> None:
         """Render tileset tile picker - all 256 tiles in 16x16 grid"""
         if self.brush_w > 1 or self.brush_h > 1:
@@ -1378,12 +1415,23 @@ class TilemapEditor:
                 dot_y = by + 4
                 pygame.draw.circle(surface, color, (dot_x, dot_y), 3)
 
-        # "Cancella gruppi" button (clear all group_ids)
+        # "Cancella gruppo" button (clear selected group)
         clear_y = y + 4 * 22 + 8
+        self._btn_clear_group = pygame.Rect(panel_x, clear_y, 160, 24)
+        sel_in_use = self.selected_group_id in groups_in_use
+        bg_c = (80, 60, 40) if sel_in_use else (50, 50, 50)
+        fg_c = (255, 200, 150) if sel_in_use else (100, 100, 100)
+        pygame.draw.rect(surface, bg_c, self._btn_clear_group)
+        pygame.draw.rect(surface, fg_c, self._btn_clear_group, 1)
+        t = self.font_label.render(f"Cancella gruppo {self.selected_group_id}", True, fg_c)
+        surface.blit(t, t.get_rect(center=self._btn_clear_group.center))
+
+        # "Cancella tutti" button (clear all group_ids)
+        clear_y += 28
         self._btn_clear_groups = pygame.Rect(panel_x, clear_y, 160, 24)
         pygame.draw.rect(surface, (80, 40, 40), self._btn_clear_groups)
         pygame.draw.rect(surface, (150, 80, 80), self._btn_clear_groups, 1)
-        t = self.font_label.render("Cancella gruppi", True, (255, 180, 180))
+        t = self.font_label.render("Cancella tutti", True, (255, 180, 180))
         surface.blit(t, t.get_rect(center=self._btn_clear_groups.center))
 
         # Info about hovered cell's group
@@ -1396,20 +1444,81 @@ class TilemapEditor:
                 info = self.font_label.render("Cella: nessun gruppo", True, (120, 120, 120))
             surface.blit(info, (panel_x, clear_y + 32))
 
+    def _get_indicator_info(self, obj):
+        """Return compact info string for map indicator, or None"""
+        t = obj['type']
+        if t == self.ENT_ITEM:
+            st = obj.get('subtype', 0)
+            if st == 1:
+                return f"k{obj['param1']}"
+            elif st == 3:
+                return "med"
+            elif st == 4:
+                return "life"
+            elif obj.get('param2', 0) > 0:
+                return f"t{obj['param2']}"
+        elif t == self.ENT_ELEVATOR:
+            is_horiz = obj['flags'] & 0x01
+            is_invert = (obj['flags'] & 0x02) != 0
+            if is_horiz:
+                d = "l" if is_invert else "r"
+            else:
+                d = "u" if is_invert else "d"
+            return f"g{obj['param1']} {d}{obj['param2']}"
+        elif t == self.ENT_PUSHABLE:
+            return f"g{obj['param1']}"
+        elif t == self.ENT_DOOR:
+            return f"id{obj['param1']} g{obj['param2']}"
+        elif t == self.ENT_SWITCH:
+            acts = {0: "porta", 1: "elev", 2: "pass"}
+            act = acts.get(obj['flags'] & 0x07, "?")
+            return f">{obj['param1']} {act}"
+        return None
+
+    def _get_field_hint(self, obj, fkey):
+        """Return contextual hint string for a numeric field, or None"""
+        # Gruppo tile field (elevator/pushable param1, door param2)
+        if fkey == 'param1' and obj['type'] in (self.ENT_ELEVATOR, self.ENT_PUSHABLE):
+            used = sorted(set(int(g) for g in np.unique(self.group_ids) if g > 0))
+            if used:
+                return "Gruppi: " + ",".join(str(g) for g in used[:8])
+        elif fkey == 'param2' and obj['type'] == self.ENT_DOOR:
+            used = sorted(set(int(g) for g in np.unique(self.group_ids) if g > 0))
+            if used:
+                return "Gruppi: " + ",".join(str(g) for g in used[:8])
+        # ID porta field (door param1)
+        elif fkey == 'param1' and obj['type'] == self.ENT_DOOR:
+            ids = sorted(set(o['param1'] for o in self.objects if o['type'] == self.ENT_DOOR and o['param1'] > 0))
+            if ids:
+                return "ID: " + ",".join(str(i) for i in ids[:8])
+        # Switch target ID
+        elif fkey == 'param1' and obj['type'] == self.ENT_SWITCH:
+            sw_act = obj['flags'] & 0x07
+            if sw_act == 0:  # door
+                ids = sorted(set(o['param1'] for o in self.objects if o['type'] == self.ENT_DOOR and o['param1'] > 0))
+            elif sw_act == 1:  # elevator
+                ids = sorted(set(o['param1'] for o in self.objects if o['type'] == self.ENT_ELEVATOR and o['param1'] > 0))
+            else:  # passage - group IDs
+                ids = sorted(set(int(g) for g in np.unique(self.group_ids) if g > 0))
+            if ids:
+                return "Target: " + ",".join(str(i) for i in ids[:8])
+        return None
+
     def _render_object_panel(self, surface: pygame.Surface, palette_colors: list = None) -> None:
         """Render object editing panel (replaces attributes panel area when in object mode)"""
         panel_x = self.ATTRS_X
         panel_y = self.ATTRS_Y - 18
-        fields_x = panel_x + 140
+        fields_x = panel_x + 160
 
         title = self.font_small.render("Oggetti", True, self.COLOR_TEXT)
         surface.blit(title, (panel_x, panel_y))
 
-        # Entity type selector buttons (left column)
+        # Entity type selector buttons (left column) with count + nav arrows
         y = panel_y + 20
         self._obj_type_btns = []
+        self._obj_nav_btns = []
         for etype, ename in self.ENTITY_NAMES.items():
-            btn = pygame.Rect(panel_x, y, 130, 18)
+            btn = pygame.Rect(panel_x, y, 100, 18)
             self._obj_type_btns.append((btn, etype))
             color = self.ENTITY_COLORS.get(etype, (150, 150, 150))
             bg = (60, 60, 60)
@@ -1422,6 +1531,23 @@ class TilemapEditor:
                 pygame.draw.rect(surface, (80, 80, 80), btn, 1)
             label = self.font_label.render(ename, True, color)
             surface.blit(label, (btn.x + 4, btn.y + 3))
+            # Count + nav arrows
+            count = sum(1 for o in self.objects if o['type'] == etype)
+            if count > 0:
+                cnt_t = self.font_label.render(f"({count})", True, (150, 150, 150))
+                surface.blit(cnt_t, (btn.right + 2, y + 3))
+                ax = btn.right + cnt_t.get_width() + 4
+                btn_l = pygame.Rect(ax, y, 14, 18)
+                btn_r = pygame.Rect(ax + 16, y, 14, 18)
+                self._obj_nav_btns.append((btn_l, etype, -1))
+                self._obj_nav_btns.append((btn_r, etype, 1))
+                for nb in (btn_l, btn_r):
+                    pygame.draw.rect(surface, (50, 50, 50), nb)
+                    pygame.draw.rect(surface, (90, 90, 90), nb, 1)
+                tl = self.font_label.render("<", True, (180, 180, 180))
+                tr = self.font_label.render(">", True, (180, 180, 180))
+                surface.blit(tl, tl.get_rect(center=btn_l.center))
+                surface.blit(tr, tr.get_rect(center=btn_r.center))
             y += 22
 
         # Selected object properties (right column, starting at same Y as first button)
@@ -1537,6 +1663,13 @@ class TilemapEditor:
                     ft = self.font_label.render(ftxt, True, (220, 220, 220))
                     surface.blit(ft, (frect.x + 4, frect.y + 3))
                 fy += 22
+                # Contextual hint for numeric fields
+                if fmode == 'numeric':
+                    hint = self._get_field_hint(obj, fkey)
+                    if hint:
+                        ht = self.font_label.render(hint, True, (120, 120, 120))
+                        surface.blit(ht, (fields_x + 80, fy - 4))
+                        fy += 12
                 fi += 1
 
             fy += 4
@@ -1582,6 +1715,20 @@ class TilemapEditor:
                 t = self.font_label.render("Tirabile", True, self.COLOR_TEXT)
                 surface.blit(t, (fields_x + 16, fy))
                 self._extra_cb_rects.append((cb_rect, 'push_pullable'))
+                fy += 16
+            elif obj['type'] == self.ENT_ITEM:
+                self._wardrobe_cb_rect = None
+                # Animated checkbox (flag bit 2 = ITEM_ANIMATED)
+                is_anim = (obj['flags'] & 0x04) != 0
+                cb_rect = pygame.Rect(fields_x, fy, 12, 12)
+                pygame.draw.rect(surface, (50, 50, 50), cb_rect)
+                pygame.draw.rect(surface, (100, 100, 100), cb_rect, 1)
+                if is_anim:
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+2, cb_rect.y+6), (cb_rect.x+5, cb_rect.y+9), 2)
+                    pygame.draw.line(surface, (100, 255, 100), (cb_rect.x+5, cb_rect.y+9), (cb_rect.x+10, cb_rect.y+2), 2)
+                t = self.font_label.render("Animato (4 tile)", True, self.COLOR_TEXT)
+                surface.blit(t, (fields_x + 16, fy))
+                self._extra_cb_rects.append((cb_rect, 'item_animated'))
                 fy += 16
             elif obj['type'] != self.ENT_ITEM:
                 self._wardrobe_cb_rect = None
@@ -1642,21 +1789,19 @@ class TilemapEditor:
             self._render_dropdown_overlay(surface)
 
     def _build_location_options(self):
-        """Build (value, label) list for item Posizione dropdown."""
+        """Build (value, label) list for item Posizione dropdown.
+        Only shows 'Visibile' and groups actually present on the map."""
         options = [(0, "Visibile")]
-        for gid in range(1, 16):
-            # Determine if this group is used by a door (wardrobe/door) or breakable tiles
+        used_gids = sorted(set(int(g) for g in np.unique(self.group_ids) if g > 0))
+        for gid in used_gids:
             has_door = any(
                 o['type'] == self.ENT_DOOR and o['param2'] == gid
                 for o in self.objects
             )
-            has_tiles = int(np.any(self.group_ids == gid))
             if has_door:
                 suffix = " (armadio)"
-            elif has_tiles:
-                suffix = " (breakable)"
             else:
-                suffix = ""
+                suffix = " (breakable)"
             options.append((gid, f"Gruppo {gid}{suffix}"))
         return options
 
@@ -1677,7 +1822,7 @@ class TilemapEditor:
                 obj['flags'] |= 0x02  # In breakable
 
     def _render_dropdown_overlay(self, surface):
-        """Render the open dropdown list overlay."""
+        """Render the open dropdown list overlay with scroll support."""
         fr = self._dropdown_field_rect
         self._dropdown_rects = []
         mouse_pos = pygame.mouse.get_pos()
@@ -1685,18 +1830,105 @@ class TilemapEditor:
         dd_y = fr.bottom
         dd_w = fr.width
         opt_h = 18
-        total_h = len(self._dropdown_options) * opt_h
+        n = len(self._dropdown_options)
+        # Limit visible items so dropdown stays within window
+        screen_h = surface.get_height()
+        max_visible = max(3, (screen_h - dd_y - 4) // opt_h)
+        visible = min(n, max_visible)
+        # Clamp scroll
+        max_scroll = max(0, n - visible)
+        self._dropdown_scroll = max(0, min(self._dropdown_scroll, max_scroll))
+        scroll = self._dropdown_scroll
+        total_h = visible * opt_h
         # Background
         bg_rect = pygame.Rect(dd_x, dd_y, dd_w, total_h)
         pygame.draw.rect(surface, (40, 40, 50), bg_rect)
         pygame.draw.rect(surface, (100, 150, 255), bg_rect, 1)
-        for i, (val, label) in enumerate(self._dropdown_options):
-            orect = pygame.Rect(dd_x, dd_y + i * opt_h, dd_w, opt_h)
+        for vi in range(visible):
+            i = scroll + vi
+            val, label = self._dropdown_options[i]
+            orect = pygame.Rect(dd_x, dd_y + vi * opt_h, dd_w, opt_h)
             self._dropdown_rects.append(orect)
             if orect.collidepoint(mouse_pos):
                 pygame.draw.rect(surface, (60, 80, 120), orect)
             t = self.font_label.render(label, True, (220, 220, 220))
             surface.blit(t, (orect.x + 4, orect.y + 3))
+        # Scroll indicators
+        if scroll > 0:
+            t = self.font_label.render("...", True, (150, 150, 150))
+            surface.blit(t, (dd_x + dd_w - 16, dd_y + 2))
+        if scroll < max_scroll:
+            t = self.font_label.render("...", True, (150, 150, 150))
+            surface.blit(t, (dd_x + dd_w - 16, dd_y + total_h - opt_h + 2))
+
+    def _show_confirm(self, title, message, action):
+        """Show a confirmation popup."""
+        self._confirm_active = True
+        self._confirm_title = title
+        self._confirm_message = message
+        self._confirm_action = action
+
+    def _do_clear_group(self, gid):
+        """Clear a single group from the map."""
+        self.push_undo()
+        self.group_ids[self.group_ids == gid] = 0
+        self.dirty = True
+
+    def _do_clear_all_groups(self):
+        """Clear all groups from the map."""
+        self.push_undo()
+        self.group_ids[:] = 0
+        self.dirty = True
+
+    def _render_confirm_popup(self, surface):
+        """Render confirmation popup overlay."""
+        if not self._confirm_active:
+            return
+        sw, sh = surface.get_size()
+        overlay = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        surface.blit(overlay, (0, 0))
+        # Dialog box
+        dw, dh = 420, 160
+        dx = (sw - dw) // 2
+        dy = (sh - dh) // 2
+        pygame.draw.rect(surface, (50, 50, 55), (dx, dy, dw, dh))
+        pygame.draw.rect(surface, (200, 200, 200), (dx, dy, dw, dh), 2)
+        # Title
+        t = self.font_btn.render(self._confirm_title, True, (255, 200, 50))
+        surface.blit(t, t.get_rect(center=(dx + dw // 2, dy + 30)))
+        # Message (multi-line support)
+        lines = self._confirm_message.split("\n")
+        for li, line in enumerate(lines):
+            t = self.font_label.render(line, True, (200, 200, 200))
+            surface.blit(t, t.get_rect(center=(dx + dw // 2, dy + 60 + li * 18)))
+        # Buttons
+        btn_w, btn_h = 120, 32
+        btn_y = dy + dh - 48
+        self._confirm_btn_yes = pygame.Rect(dx + dw // 2 - btn_w - 10, btn_y, btn_w, btn_h)
+        self._confirm_btn_no = pygame.Rect(dx + dw // 2 + 10, btn_y, btn_w, btn_h)
+        pygame.draw.rect(surface, (150, 60, 60), self._confirm_btn_yes)
+        pygame.draw.rect(surface, (150, 150, 150), self._confirm_btn_yes, 1)
+        t = self.font_small.render("Conferma", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self._confirm_btn_yes.center))
+        pygame.draw.rect(surface, (80, 80, 80), self._confirm_btn_no)
+        pygame.draw.rect(surface, (150, 150, 150), self._confirm_btn_no, 1)
+        t = self.font_small.render("Annulla", True, (255, 255, 255))
+        surface.blit(t, t.get_rect(center=self._confirm_btn_no.center))
+
+    def handle_confirm_click(self, mouse_x, mouse_y):
+        """Handle click on confirmation popup. Returns True if popup was active."""
+        if not self._confirm_active:
+            return False
+        if self._confirm_btn_yes and self._confirm_btn_yes.collidepoint(mouse_x, mouse_y):
+            if self._confirm_action:
+                self._confirm_action()
+            self._confirm_active = False
+            return True
+        if self._confirm_btn_no and self._confirm_btn_no.collidepoint(mouse_x, mouse_y):
+            self._confirm_active = False
+            return True
+        return True  # Block clicks outside buttons while popup active
 
     def _render_door_preview(self, surface: pygame.Surface, palette_colors: list,
                              px: int = None, py: int = None) -> None:
@@ -2028,11 +2260,29 @@ class TilemapEditor:
             border_color = (255, 255, 255) if idx == self.selected_object else color
             pygame.draw.rect(surface, border_color, marker_rect, border_w)
 
-            # Label
-            cx = ox + zoomed_tile // 2
-            cy = oy + zoomed_tile // 2
-            label = self.font_label.render(name, True, color)
-            surface.blit(label, (cx - label.get_width() // 2, oy + zoomed_tile + 2))
+            # Label + info inside marker (only in obj/group modes)
+            if self.object_mode or self.paint_groups:
+                font_size = max(10, min(18, int(10 * self.zoom_level)))
+                if not hasattr(self, '_indicator_font_cache') or self._indicator_font_cache[0] != font_size:
+                    self._indicator_font_cache = (font_size, pygame.font.Font(None, font_size))
+                ifont = self._indicator_font_cache[1]
+                cx = ox + zoomed_tile // 2
+                info_str = self._get_indicator_info(obj)
+                label = ifont.render(name, True, (255, 255, 255))
+                lw, lh = label.get_size()
+                line2 = None
+                if info_str:
+                    line2 = ifont.render(info_str, True, (255, 255, 255))
+                total_h = lh + (line2.get_height() if line2 else 0)
+                ty = oy + max(0, (int(zoomed_tile) - total_h) // 2)
+                bg_w = max(lw, line2.get_width() if line2 else 0) + 4
+                bg_h = total_h + 2
+                bg_surf = pygame.Surface((bg_w, bg_h), pygame.SRCALPHA)
+                bg_surf.fill((0, 0, 0, 160))
+                surface.blit(bg_surf, (cx - bg_w // 2, ty))
+                surface.blit(label, (cx - lw // 2, ty + 1))
+                if line2:
+                    surface.blit(line2, (cx - line2.get_width() // 2, ty + lh))
 
         # Measure tool overlay
         if self.measure_active and self.measure_start[0] >= 0:
@@ -2216,6 +2466,10 @@ class TilemapEditor:
 
     def handle_click(self, mouse_x: int, mouse_y: int) -> None:
         """Handle mouse clicks"""
+        # Confirmation popup intercepts all clicks
+        if self._confirm_active:
+            self.handle_confirm_click(mouse_x, mouse_y)
+            return
         # Stop resize editing if clicking outside fields
         if self.resize_editing >= 0:
             if not (hasattr(self, 'resize_w_rect') and self.resize_w_rect.collidepoint(mouse_x, mouse_y)) and \
@@ -2431,11 +2685,28 @@ class TilemapEditor:
                 for btn, gid in self._group_btns:
                     if btn.collidepoint(mouse_x, mouse_y):
                         self.selected_group_id = gid
+                        # Center camera on group if in use
+                        if np.any(self.group_ids == gid):
+                            ys, xs = np.where(self.group_ids == gid)
+                            cx = (int(xs.min()) + int(xs.max()) + 1) * self.TILE_SIZE // 2
+                            cy = (int(ys.min()) + int(ys.max()) + 1) * self.TILE_SIZE // 2
+                            self._center_camera_on(cx, cy)
                         return
+            if hasattr(self, '_btn_clear_group') and self._btn_clear_group.collidepoint(mouse_x, mouse_y):
+                gid = self.selected_group_id
+                if np.any(self.group_ids == gid):
+                    self._show_confirm(
+                        f"Cancella gruppo {gid}",
+                        f"Rimuovere il gruppo {gid} dalla mappa?",
+                        lambda g=gid: self._do_clear_group(g))
+                return
             if hasattr(self, '_btn_clear_groups') and self._btn_clear_groups.collidepoint(mouse_x, mouse_y):
-                self.push_undo()
-                self.group_ids[:] = 0
-                self.dirty = True
+                self._show_confirm(
+                    "Cancella tutti i gruppi",
+                    "Questa azione rimuovera' tutti i gruppi dalla mappa.\n"
+                    "Porte, elevator e pushable potrebbero smettere\n"
+                    "di funzionare correttamente!",
+                    self._do_clear_all_groups)
                 return
             return
         for i, (name, attr) in enumerate(self.ATTRIBUTES):
@@ -2504,6 +2775,11 @@ class TilemapEditor:
                 if btn.collidepoint(mouse_x, mouse_y):
                     self.object_place_type = etype
                     return
+            # Object navigation arrows
+            for btn, etype, delta in self._obj_nav_btns:
+                if btn.collidepoint(mouse_x, mouse_y):
+                    self._navigate_to_object(etype, delta)
+                    return
 
         # Wardrobe checkbox toggle
         if (self.object_mode and hasattr(self, '_wardrobe_cb_rect') and
@@ -2526,13 +2802,16 @@ class TilemapEditor:
                             obj['flags'] ^= 0x02  # Toggle ELEV_INVERT
                         elif cb_id == 'push_pullable':
                             obj['flags'] ^= 0x01  # Toggle PUSH_PULLABLE
+                        elif cb_id == 'item_animated':
+                            obj['flags'] ^= 0x04  # Toggle ITEM_ANIMATED
                         self.dirty = True
                     return
 
         # Dropdown option click (if dropdown is open)
         if self.object_mode and self._dropdown_open >= 0 and self._dropdown_rects:
-            for i, orect in enumerate(self._dropdown_rects):
+            for vi, orect in enumerate(self._dropdown_rects):
                 if orect.collidepoint(mouse_x, mouse_y):
+                    i = self._dropdown_scroll + vi
                     if 0 <= self.selected_object < len(self.objects):
                         obj = self.objects[self.selected_object]
                         val, label = self._dropdown_options[i]
@@ -2570,6 +2849,7 @@ class TilemapEditor:
                             self._dropdown_options = item_dd_fields[fi]
                             self._dropdown_field_rect = frect
                             self._dropdown_rects = []
+                            self._dropdown_scroll = 0
                             self.obj_editing_field = -1
                         else:
                             field_keys = self._get_obj_field_keys()
@@ -2704,6 +2984,13 @@ class TilemapEditor:
 
     def handle_scroll(self, direction: int, mouse_x: int = -1, mouse_y: int = -1) -> None:
         """Handle mouse wheel zoom, anchored to mouse position"""
+        if self._confirm_active:
+            return
+        # Scroll dropdown if open
+        if self._dropdown_open >= 0 and self._dropdown_options:
+            self._dropdown_scroll -= direction
+            self._dropdown_scroll = max(0, self._dropdown_scroll)
+            return
         old_zoom = self.zoom_level
         if direction > 0:
             self.zoom_level = min(self.ZOOM_MAX, self.zoom_level + self.ZOOM_STEP)
@@ -2884,6 +3171,7 @@ class TilemapEditor:
         self._dropdown_options = []
         self._dropdown_rects = []
         self._dropdown_field_rect = None
+        self._dropdown_scroll = 0
 
     def handle_key_event(self, event) -> bool:
         """Handle full key event for text fields. Returns True if consumed."""

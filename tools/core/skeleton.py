@@ -360,6 +360,9 @@ class SkeletonProject:
         for bone_name, angle in pose.items():
             if bone_name in self.skeleton.bones:
                 self.skeleton.bones[bone_name].angle = angle
+        # Reset root angle if not in pose (old keyframes without root)
+        if "root" not in pose:
+            self.skeleton.root.angle = 0.0
 
         self.skeleton.resolve(self.origin_x + off_x, self.origin_y + off_y)
 
