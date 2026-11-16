@@ -42,14 +42,22 @@ static int bullet_hit_entity(Bullet *b) {
     if (b->owner == BULLET_OWNER_PLAYER) {
         for (i = 0; i < MAX_ENTITIES; i++) {
             Entity *e = &entities[i];
-            if (!e->active || e->type == ENT_NONE || e->type == ENT_PLAYER || e->type == ENT_DOOR) continue;
+            if (!e->active) continue;
+            /* Solo i nemici subiscono danni. Casse e ascensori fermano il
+               proiettile senza esserne toccati (il loro campo health ha
+               un altro significato); oggetti, leve e porte lo lasciano
+               passare. */
+            if (e->type != ENT_ENEMY && e->type != ENT_PUSHABLE &&
+                e->type != ENT_ELEVATOR) continue;
             /* Simple AABB */
             if (b->x >= e->x && b->x < e->x + e->w &&
                 b->y >= e->y && b->y < e->y + e->h) {
-                e->health -= b->damage;
-                if (e->health <= 0) {
-                    e->active = 0;
-                    e->type   = ENT_NONE;
+                if (e->type == ENT_ENEMY) {
+                    e->health -= b->damage;
+                    if (e->health <= 0) {
+                        e->active = 0;
+                        e->type   = ENT_NONE;
+                    }
                 }
                 return 1;
             }
