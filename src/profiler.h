@@ -10,13 +10,12 @@
 #define PROFILE_HUD 0
 
 /* Slot ids — keep in sync with prof_label[] in profiler.c */
-#define PROF_MEMMOVE  0
-#define PROF_STRIP    1
-#define PROF_GHOSTS   2
-#define PROF_ENTITIES 3
-#define PROF_FG       4
-#define PROF_FLIP     5
-#define PROF_SLOTS    6
+#define PROF_BG       0   /* sfondo: tile nuovi, finestra, cancellazione sprite */
+#define PROF_ENTITIES 1
+#define PROF_FG       2
+#define PROF_OVERLAY  3   /* messaggi e popup */
+#define PROF_FLIP     4
+#define PROF_SLOTS    5
 
 #if PROFILE
 

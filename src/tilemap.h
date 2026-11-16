@@ -128,6 +128,10 @@ void draw_tilemap_tile_transparent(unsigned char *buf, Tilemap *map,
 /* Resolve tile_id to current animation frame given attribute byte. */
 int tilemap_resolve_anim(Tilemap *map, int tile_id, unsigned char attr);
 
+/* Accesso diretto al tileset per il disegno in Mode X (vx.c). */
+unsigned char far *tilemap_tile_ptr(int tile_id);
+unsigned int tilemap_row_mask(int tile_id);
+
 /* Redraw only TILE_ANIMATED tiles in the visible area.
    Used after incremental scroll to update animation frames without a full redraw. */
 void draw_animated_tiles_only(unsigned char *buf, Tilemap *map, int layer,

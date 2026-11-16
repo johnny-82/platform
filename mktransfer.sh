@@ -2,6 +2,17 @@
 # Create floppy image with all platform files for transfer to 86Box
 # Uses mtools (mcopy, mmd) - no sudo needed!
 
+# ./mktransfer.sh -r   rilegge dal floppy i tempi scritti da PROVA.BAT
+if [ "$1" = "-r" ]; then
+  if mcopy -n -i platform.img "::TEST.TXT" build/TEST.TXT 2>/dev/null; then
+    tr -d '\r' < build/TEST.TXT
+  else
+    echo "Nessun TEST.TXT sul floppy: esegui prima PROVA in 86Box."
+    exit 1
+  fi
+  exit 0
+fi
+
 echo "Creating floppy image with platform files..."
 echo
 
@@ -52,6 +63,11 @@ if [ -f assets/font.fnt ]; then
   echo "  ✓ FONT.FNT (bitmap font)"
 fi
 
+# PROVA.BAT: misure automatiche (GAME -t), tempi in TEST.TXT
+printf '@echo off\r\necho Misure in corso: la camera gira da sola per circa mezzo minuto.\r\nGAME -t\r\ntype TEST.TXT\r\n' > build/PROVA.BAT
+mcopy -i platform.img build/PROVA.BAT "::PROVA.BAT"
+echo "  ✓ PROVA.BAT (misure: scrive TEST.TXT)"
+
 echo
 echo "✓ All files copied successfully"
 echo
@@ -77,6 +93,6 @@ echo
 echo "Ready to use in 86Box:"
 echo "1. Settings → Storage → Floppy drive A"
 echo "2. Select: $(pwd)/platform.img"
-echo "3. Boot DOS and run: GAME.EXE"
+echo "3. Boot DOS and run: GAME.EXE  (oppure PROVA per le misure, poi ./mktransfer.sh -r)"
 echo
 

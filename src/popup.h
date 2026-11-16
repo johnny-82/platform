@@ -42,6 +42,9 @@ void popup_draw(unsigned char *buf, BitmapFont *font);
 int popup_is_active(void);
 int popup_get_result(void);
 
+/* Rettangolo occupato sullo schermo, ombra compresa (dopo popup_draw) */
+void popup_get_rect(int *x, int *y, int *w, int *h);
+
 /* Force close */
 void popup_close(void);
 

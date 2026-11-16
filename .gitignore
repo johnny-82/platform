@@ -14,3 +14,6 @@ __pycache__/
 # Test/debug assets
 assets/bg_test.raw
 assets/test_stripes.raw
+
+# Cartella di compilazione
+build/

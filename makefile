@@ -1,32 +1,42 @@
-# Makefile for DOS Platformer Engine
-# Using Open Watcom C/C++
+# Platform per DOS (286) - Open Watcom
+#
+#   make        compila game.exe
+#   make test   banco di prova del modulo video su Linux (VGA emulata)
+#   make clean
 
-CC = wcc
-CFLAGS = -0 -q -d3 -w4 -fpi87 -ml
-LD = wlink
-LFLAGS = option quiet
+WATCOM ?= $(HOME)/watcom
+export WATCOM
+export INCLUDE := $(WATCOM)/h
+export PATH := $(WATCOM)/binl64:$(WATCOM)/binl:$(PATH)
 
-TARGET = build/game.exe
-SOURCES = src/main.c src/video.c src/keyboard.c src/tilemap.c src/sprite.c src/font.c src/entity.c
-OBJECTS = src/main.obj src/video.obj src/keyboard.obj src/tilemap.obj src/sprite.obj src/font.obj src/entity.obj
+# -ml modello large, -2 istruzioni 286, -ot ottimizza per la velocità,
+# -s niente controllo dello stack (ci sono gestori di interrupt)
+CFLAGS = -q -ml -2 -ot -s -w3 -zq -fr=build/
 
-# Default target
-all: $(TARGET)
+MODS = main video keyboard tilemap sprite font entity bullet popup profiler vx timer
+OBJS = $(MODS:%=build/%.obj) build/vxa.obj
 
-# Link executable
-$(TARGET): $(OBJECTS)
-	$(LD) $(LFLAGS) name $(TARGET) file {$(OBJECTS)}
+all: game.exe
 
-# Compile C files
-src/%.obj: src/%.c
-	$(CC) $(CFLAGS) -fo=$@ $<
+game.exe: $(OBJS)
+	wlink option quiet system dos option stack=8192 option map=build/game.map name $@ file { $(OBJS) }
 
-# Clean build artifacts
+build/%.obj: src/%.c $(wildcard src/*.h)
+	@mkdir -p build
+	wcc $(CFLAGS) -fo=$@ $<
+
+build/vxa.obj: src/vxa.asm
+	@mkdir -p build
+	nasm -f obj -o $@ $<
+
+test:
+	@mkdir -p build
+	gcc -DHOST -Dfar= -D_fmemcpy=memcpy -D_fmemset=memset -funsigned-char \
+	    -O1 -g -w -fsanitize=address,undefined \
+	    -o build/hosttest host/hosttest.c src/vx.c src/tilemap.c
+	./build/hosttest
+
 clean:
-	rm -f src/*.obj build/*.exe
+	rm -f build/*.obj build/*.err build/*.map build/hosttest build/*.ppm game.exe
 
-# Run in DOSBox (if available)
-run: $(TARGET)
-	dosbox $(TARGET)
-
-.PHONY: all clean run
+.PHONY: all test clean

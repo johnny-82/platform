@@ -971,3 +971,16 @@ void draw_tilemap_strip_fg_only(unsigned char *buf, Tilemap *map, int layer,
                              strip_x, strip_y, strip_w, strip_h,
                              TILE_FOREGROUND);
 }
+
+/* Puntatore al primo pixel di un tile nel tileset (256 byte per riga:
+   la riga successiva del tile sta 256 byte più avanti). Un tile non è
+   mai a cavallo di due blocchi da 8 KB. */
+unsigned char far *tilemap_tile_ptr(int tile_id) {
+    unsigned long soff = ((unsigned long)(tile_id >> 4) << 12) + ((tile_id & 0x0F) << 4);
+    return tileset_chunks[soff >> TILESET_SHIFT] + (unsigned int)(soff & TILESET_MASK);
+}
+
+/* Bit N = la riga N del tile contiene almeno un pixel non trasparente. */
+unsigned int tilemap_row_mask(int tile_id) {
+    return tile_row_masks[tile_id & 0xFF];
+}

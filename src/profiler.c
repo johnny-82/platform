@@ -15,7 +15,7 @@ static unsigned long slot_accum[PROF_SLOTS];
 static unsigned long slot_last[PROF_SLOTS];
 
 static const char * const prof_label[PROF_SLOTS] = {
-    "MMV", "STR", "GHO", "ENT", "FG ", "FLP"
+    "BG ", "ENT", "FG ", "OVL", "FLP"
 };
 
 static unsigned int read_pit(void) {

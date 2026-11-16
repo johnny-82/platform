@@ -224,3 +224,11 @@ void popup_close(void) {
     popup.active = 0;
     popup.result = -1;
 }
+
+/* Rettangolo occupato sullo schermo, ombra compresa (valido dopo popup_draw). */
+void popup_get_rect(int *x, int *y, int *w, int *h) {
+    *x = popup.x;
+    *y = popup.y;
+    *w = popup.w + POPUP_SHADOW;
+    *h = popup.h + POPUP_SHADOW;
+}
