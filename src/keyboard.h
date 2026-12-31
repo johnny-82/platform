@@ -7,6 +7,7 @@
 #define KEY_CTRL  0x1D  /* Left Control — fire weapon */
 #define KEY_ALT   0x38  /* Left Alt — use item / interact */
 #define KEY_ENTER 0x1C
+#define KEY_F2    0x3C  /* Fotogrammi liberi / bloccati a 35 al secondo */
 #define KEY_SPACE 0x39
 #define KEY_UP    0x48
 #define KEY_DOWN  0x50

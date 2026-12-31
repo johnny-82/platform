@@ -219,6 +219,21 @@ static void c_blit(unsigned char far *dst, const unsigned char far *src,
     }
 }
 
+/* Sorgente letta all'indietro (sprite specchiati), sempre con trasparenza */
+static void c_blit_rev(unsigned char far *dst, const unsigned char far *src,
+                       unsigned sstride, unsigned count, unsigned rows, int key) {
+    unsigned i;
+    unsigned char c;
+    while (rows--) {
+        for (i = 0; i < count; i++) {
+            c = *(src - i * 4);
+            if (c != (unsigned char)key) dst[i] = c;
+        }
+        dst += STRIDE;
+        src += sstride;
+    }
+}
+
 static void c_cell(unsigned char far *d, const unsigned char far *s) {
     int row;
     for (row = 0; row < 16; row++) {
@@ -255,6 +270,7 @@ static void c_cell_zero(unsigned char far *d) {
 #ifdef HOST
 #define X_COPY      c_copy
 #define X_BLIT      c_blit
+#define X_BLIT_REV  c_blit_rev
 #define X_CELL      c_cell
 #define X_CELL_KEY  c_cell_key
 #define X_CELL_ZERO c_cell_zero
@@ -263,12 +279,15 @@ extern void __cdecl vxa_copy(unsigned char far *dst, const unsigned char far *sr
                              unsigned n, unsigned rows);
 extern void __cdecl vxa_blit(unsigned char far *dst, const unsigned char far *src,
                              unsigned sstride, unsigned count, unsigned rows, int key);
+extern void __cdecl vxa_blit_rev(unsigned char far *dst, const unsigned char far *src,
+                                 unsigned sstride, unsigned count, unsigned rows, int key);
 extern void __cdecl vxa_cell(unsigned char far *dst, const unsigned char far *src);
 extern void __cdecl vxa_cell_key(unsigned char far *dst, const unsigned char far *src,
                                  unsigned mask);
 extern void __cdecl vxa_cell_zero(unsigned char far *dst);
 #define X_COPY      vxa_copy
 #define X_BLIT      vxa_blit
+#define X_BLIT_REV  vxa_blit_rev
 #define X_CELL      vxa_cell
 #define X_CELL_KEY  vxa_cell_key
 #define X_CELL_ZERO vxa_cell_zero
@@ -313,6 +332,9 @@ static void m_cell(int tx, int ty, int bg, int fg) {
 /* Porta lo sfondo sulla finestra che comincia al tile (tx0, ty0):
    disegna le celle appena entrate e, se la mappa è cambiata, quelle
    che ora mostrano tile diversi (segnalandole alle due pagine). */
+static int check_wait = 0;      /* il ricontrollo può aspettare un fotogramma scarico */
+static int check_late = 0;      /* fotogrammi già rimandati */
+
 static void m_update(int tx0, int ty0) {
     int mw = (int)vmap->header.width, mh = (int)vmap->header.height;
     const unsigned char *l0 = vmap->layers[0].tile_ids;
@@ -320,21 +342,31 @@ static void m_update(int tx0, int ty0) {
     const unsigned char *l1 = (vmap->header.layer_count >= 2)
                               ? vmap->layers[1].tile_ids : 0;
     int af = vmap->anim_frame;
-    int tx, ty, bg, fg, ci, cy, all, inside, in_y, idx;
+    int tx, ty, bg, fg, ci, cy, all, inside, in_y, idx, dirty;
 
     all = !m_valid || abs(tx0 - m_tx0) >= COLS || abs(ty0 - m_ty0) >= ROWS;
-    if (!all && !tiles_dirty && tx0 == m_tx0 && ty0 == m_ty0)
+    dirty = tiles_dirty;
+    /* Il ricontrollo di tutte le celle è pesante: se può aspettare non
+       si fa nel fotogramma del passo di logica (il primo) né in uno in
+       cui entrano nuovi tile. */
+    if (!all && dirty && check_wait &&
+        (check_late == 0 ||
+         ((tx0 != m_tx0 || ty0 != m_ty0) && check_late < 3))) {
+        check_late++;
+        dirty = 0;
+    }
+    if (!all && !dirty && tx0 == m_tx0 && ty0 == m_ty0)
         return;
 
     for (ty = ty0; ty < ty0 + ROWS; ty++) {
         in_y = !all && ty >= m_ty0 && ty < m_ty0 + ROWS;
-        if (in_y && !tiles_dirty && tx0 == m_tx0)
+        if (in_y && !dirty && tx0 == m_tx0)
             continue;
         cy = (ty % ROWS) * COLS;
         idx = ty * mw + tx0;
         for (tx = tx0; tx < tx0 + COLS; tx++, idx++) {
             inside = in_y && tx >= m_tx0 && tx < m_tx0 + COLS;
-            if (inside && !tiles_dirty)
+            if (inside && !dirty)
                 continue;
             /* tile mostrati nella cella, con l'animazione già risolta */
             bg = fg = 0;
@@ -359,7 +391,7 @@ static void m_update(int tx0, int ty0) {
     m_tx0 = tx0;
     m_ty0 = ty0;
     m_valid = 1;
-    tiles_dirty = 0;
+    if (all || dirty) tiles_dirty = 0;
 }
 
 /* ------------------------------------------------------- pagine video */
@@ -446,7 +478,7 @@ refresh:
 /* Disegno ritagliato su [cx0,cx1) x [cy0,cy1) nella pagina nascosta. */
 static void blit(const unsigned char far *src, int stride, int w, int h,
                  int wx, int wy, int key,
-                 int cx0, int cy0, int cx1, int cy1, int record) {
+                 int cx0, int cy0, int cx1, int cy1, int record, int flip) {
     Page *p = &pages[hidden];
     int x0 = wx, y0 = wy, x1 = wx + w, y1 = wy + h;
     int cw, ch, q, i0;
@@ -461,7 +493,8 @@ static void blit(const unsigned char far *src, int stride, int w, int h,
     if (cw <= 0 || ch <= 0)
         return;
 
-    src += (unsigned)(y0 - wy) * (unsigned)stride + (x0 - wx);
+    src += (unsigned)(y0 - wy) * (unsigned)stride +
+           (flip ? w - 1 - (x0 - wx) : x0 - wx);
     base = p->win + (unsigned)(y0 - w_y0) * STRIDE - (w_x0 >> 2);
 
     for (q = 0; q < 4; q++) {
@@ -471,8 +504,12 @@ static void blit(const unsigned char far *src, int stride, int w, int h,
         count = (unsigned)(cw - i0 + 3) >> 2;
         d0 = base + ((x0 + i0) >> 2);
         V_PLANE(q);
-        X_BLIT(vp(d0, (unsigned)(ch - 1) * STRIDE + count), src + i0,
-               stride, count, ch, key);
+        if (flip)
+            X_BLIT_REV(vp(d0, (unsigned)(ch - 1) * STRIDE + count), src - i0,
+                       stride, count, ch, key);
+        else
+            X_BLIT(vp(d0, (unsigned)(ch - 1) * STRIDE + count), src + i0,
+                   stride, count, ch, key);
     }
     if (record)
         add_rect(p, x0, y0, cw, ch);
@@ -509,6 +546,15 @@ void vx_shutdown(void) {
 
 void vx_tiles_changed(void) {
     tiles_dirty = 1;
+    check_wait = 0;
+}
+
+void vx_tiles_check(void) {
+    if (tiles_dirty)
+        return;                 /* già in attesa: non si rimanda all'infinito */
+    tiles_dirty = 1;
+    check_wait = 1;
+    check_late = 0;
 }
 
 void vx_begin(int cx, int cy) {
@@ -540,21 +586,30 @@ void vx_begin(int cx, int cy) {
 }
 
 void vx_sprite(const unsigned char far *src, int stride, int w, int h,
-               int wx, int wy, int key) {
+               int wx, int wy, int key, int flip) {
     blit(src, stride, w, h, wx, wy, key,
-         cam_x, cam_y, cam_x + VX_VIEW_W, cam_y + VX_VIEW_H, 1);
+         cam_x, cam_y, cam_x + VX_VIEW_W, cam_y + VX_VIEW_H, 1, flip);
 }
 
 void vx_tile(int tile_id, int wx, int wy) {
     if (tile_id <= 0 || tilemap_row_mask(tile_id) == 0)
         return;
     blit(tilemap_tile_ptr(tile_id), 256, 16, 16, wx, wy, 0,
-         cam_x, cam_y, cam_x + VX_VIEW_W, cam_y + VX_VIEW_H, 1);
+         cam_x, cam_y, cam_x + VX_VIEW_W, cam_y + VX_VIEW_H, 1, 0);
 }
 
 void vx_fg_over(int wx, int wy, int w, int h) {
+    /* Si ridisegnano celle intere, con la routine veloce dello sfondo.
+       Non serve ritagliare: la finestra della pagina è allineata ai tile
+       e contiene tutte le celle visibili. Fuori dal rettangolo si
+       riscrive ciò che c'è già, o si copre altro che sta comunque
+       dietro al primo piano. */
+    #define FG_MAX 32
+    static const unsigned char far *src[FG_MAX];
+    static unsigned dst[FG_MAX], mask[FG_MAX];
     int x0 = wx, y0 = wy, x1 = wx + w, y1 = wy + h;
-    int tx, ty, idx, id;
+    int tx, ty, idx, id, n = 0, q, k;
+    unsigned base;
     unsigned char attr;
 
     if (vmap->header.layer_count < 2)
@@ -565,12 +620,15 @@ void vx_fg_over(int wx, int wy, int w, int h) {
     if (y1 > cam_y + VX_VIEW_H) y1 = cam_y + VX_VIEW_H;
     if (x0 >= x1 || y0 >= y1)
         return;
+    x1 = (x1 - 1) >> 4;
+    y1 = (y1 - 1) >> 4;
+    if (x1 >= (int)vmap->header.width)  x1 = vmap->header.width - 1;
+    if (y1 >= (int)vmap->header.height) y1 = vmap->header.height - 1;
+    base = pages[hidden].win - (w_x0 >> 2);
 
-    for (ty = y0 >> 4; ty <= (y1 - 1) >> 4; ty++) {
-        if (ty >= (int)vmap->header.height) break;
-        for (tx = x0 >> 4; tx <= (x1 - 1) >> 4; tx++) {
-            if (tx >= (int)vmap->header.width) break;
-            idx = ty * vmap->header.width + tx;
+    for (ty = y0 >> 4; ty <= y1; ty++) {
+        idx = ty * vmap->header.width + (x0 >> 4);
+        for (tx = x0 >> 4; tx <= x1; tx++, idx++) {
             attr = vmap->layers[0].attributes[idx];
             if (!(attr & TILE_FOREGROUND))
                 continue;
@@ -578,11 +636,29 @@ void vx_fg_over(int wx, int wy, int w, int h) {
             if (id == 0)
                 continue;
             id = tilemap_resolve_anim(vmap, id, attr);
-            if (tilemap_row_mask(id) == 0)
+            mask[n] = tilemap_row_mask(id);
+            if (mask[n] == 0)
                 continue;
-            blit(tilemap_tile_ptr(id), 256, 16, 16, tx << 4, ty << 4, 0,
-                 x0, y0, x1, y1, 0);
+            src[n] = tilemap_tile_ptr(id);
+            dst[n] = base + (unsigned)((ty << 4) - w_y0) * STRIDE + (tx << 2);
+            n++;
+            if (n == FG_MAX) {
+                for (q = 0; q < 4; q++) {
+                    V_PLANE(q);
+                    for (k = 0; k < n; k++)
+                        X_CELL_KEY(vp(dst[k], 15 * STRIDE + 4), src[k] + q, mask[k]);
+                }
+                n = 0;
+            }
         }
+    }
+    if (n == 0)
+        return;
+    /* Un solo cambio di piano per tutte le celle */
+    for (q = 0; q < 4; q++) {
+        V_PLANE(q);
+        for (k = 0; k < n; k++)
+            X_CELL_KEY(vp(dst[k], 15 * STRIDE + 4), src[k] + q, mask[k]);
     }
 }
 
@@ -609,7 +685,7 @@ void vx_note(int wx, int wy, int w, int h) {
 
 void vx_overlay(const unsigned char far *src, int sx, int sy, int w, int h,
                 int key) {
-    vx_sprite(src, 320, w, h, cam_x + sx, cam_y + sy, key);
+    vx_sprite(src, 320, w, h, cam_x + sx, cam_y + sy, key, 0);
 }
 
 void vx_end(int vsync) {
@@ -622,12 +698,17 @@ void vx_end(int vsync) {
 }
 
 void vx_statusbar(const unsigned char *bar) {
+    vx_statusbar_part(bar, 0, 320);
+}
+
+void vx_statusbar_part(const unsigned char *bar, int x, int w) {
     int q;
 
     v_guard(0, BAR_ROWS * STRIDE);
     for (q = 0; q < 4; q++) {
         V_PLANE(q);
-        X_BLIT(vp(0, (BAR_ROWS - 1) * STRIDE + 80), bar + q, 320, 80, BAR_ROWS, -1);
+        X_BLIT(vp(x >> 2, (BAR_ROWS - 1) * STRIDE + (w >> 2)), bar + x + q,
+               320, w >> 2, BAR_ROWS, -1);
     }
 }
 
@@ -653,7 +734,7 @@ int vx_selftest(void) {
         memset(a, 0xEE, ST_SIZE);
         memset(b, 0xEE, ST_SIZE);
         so = RND() % 2000;
-        switch (t & 3) {
+        switch (t % 5) {
         case 0:
             n = (t & 4) ? 4 : 1 + RND() % STRIDE;
             rows = 1 + RND() % 19;
@@ -669,6 +750,14 @@ int vx_selftest(void) {
             vxa_blit(b + 8, src + so, stride, count, rows, key);
             break;
         case 2:
+            stride = 32 + RND() % 300;
+            count = 1 + RND() % 20;
+            rows = 1 + RND() % 16;
+            key = (int)(RND() & 255);
+            c_blit_rev(a + 8, src + so + 80, stride, count, rows, key);
+            vxa_blit_rev(b + 8, src + so + 80, stride, count, rows, key);
+            break;
+        case 3:
             c_cell(a + 8, src + so);
             vxa_cell(b + 8, src + so);
             break;

@@ -37,14 +37,20 @@ void vx_shutdown(void);
    al prossimo fotogramma vengono ridisegnati solo quelli diversi. */
 void vx_tiles_changed(void);
 
+/* Come sopra, ma il controllo può slittare di qualche fotogramma (al più
+   3) per non cadere in uno già pesante. Da chiamare a ogni passo. */
+void vx_tiles_check(void);
+
 /* Inizio del fotogramma: prepara la pagina nascosta per la camera data
    (sfondo aggiornato, sprite del fotogramma precedente cancellati). */
 void vx_begin(int cam_x, int cam_y);
 
 /* Immagine lineare (stride byte per riga) con colore trasparente "key"
-   (key < 0: opaca). Ritagliata sull'area visibile. */
+   (key < 0: opaca). Ritagliata sull'area visibile. flip = 1 la
+   specchia in orizzontale (richiede key >= 0): costa come il disegno
+   normale e non serve tenere in memoria i frame per la sinistra. */
 void vx_sprite(const unsigned char far *src, int stride, int w, int h,
-               int wx, int wy, int key);
+               int wx, int wy, int key, int flip);
 
 /* Tile del tileset, colore 0 trasparente (oggetti, ascensori, casse). */
 void vx_tile(int tile_id, int wx, int wy);
@@ -65,6 +71,8 @@ void vx_end(int vsync);
 
 /* Barra di stato: immagine lineare 320x16. */
 void vx_statusbar(const unsigned char *bar);
+/* Solo le colonne da x a x+w (multipli di 4) della stessa immagine. */
+void vx_statusbar_part(const unsigned char *bar, int x, int w);
 
 /* Autoverifica assembly contro C (0 = tutto uguale). Solo prima del
    primo fotogramma. */

@@ -95,16 +95,13 @@ typedef struct {
 } PassageSave;
 
 /* Player animation frames */
-#define PFRAME_STAND_R   0
-#define PFRAME_WALK_R    1
-#define PFRAME_WALK_R_N  4
-#define PFRAME_STAND_L   5
-#define PFRAME_WALK_L    6
-#define PFRAME_WALK_L_N  4
-#define PFRAME_CROUCH_R  10
-#define PFRAME_CROUCH_L  11
-#define PFRAME_INTERACT  12
-#define PFRAME_CLIMB     13
+/* Solo frame rivolti a destra: verso sinistra li specchia il disegno */
+#define PFRAME_STAND     0
+#define PFRAME_WALK      1
+#define PFRAME_WALK_N    4
+#define PFRAME_CROUCH    5
+#define PFRAME_INTERACT  6
+#define PFRAME_CLIMB     7
 #define PFRAME_CLIMB_N   4
 
 /* Door animation */

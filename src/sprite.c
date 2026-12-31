@@ -4,10 +4,44 @@
 #include "sprite.h"
 #include "video.h"
 
+/* Salva nel frame i la sola parte visibile di pix. 0 = memoria finita */
+static int store_trimmed(SpriteSheet *spr, int i, const unsigned char *pix) {
+    int w = spr->header.width, h = spr->header.height;
+    int x, y, x0 = w, y0 = h, x1 = -1, y1 = -1;
+    const unsigned char *p = pix;
+    unsigned char *d;
+
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++, p++) {
+            if (*p == SPR_TRANSPARENT) continue;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            y1 = y;
+        }
+    }
+    spr->cx[i] = spr->cy[i] = spr->cw[i] = spr->ch[i] = 0;
+    if (x1 < 0) return 1;               /* frame vuoto: niente da disegnare */
+
+    spr->cx[i] = x0;
+    spr->cy[i] = y0;
+    spr->cw[i] = x1 - x0 + 1;
+    spr->ch[i] = y1 - y0 + 1;
+    d = (unsigned char *)malloc(spr->cw[i] * spr->ch[i]);
+    if (d == NULL) return 0;
+    spr->frames[i] = d;
+    for (y = y0; y <= y1; y++) {
+        memcpy(d, pix + y * w + x0, spr->cw[i]);
+        d += spr->cw[i];
+    }
+    return 1;
+}
+
 /* Load .spr file (SPRT header + concatenated frames) */
 SpriteSheet* load_sprite(const char *filename) {
     SpriteSheet *spr;
     SpriteHeader header;
+    unsigned char *tmp;
     FILE *fp;
     int i;
 
@@ -62,22 +96,30 @@ SpriteSheet* load_sprite(const char *filename) {
         spr->frames[i] = NULL;
     }
 
+    tmp = (unsigned char *)malloc(spr->frame_size);
+    if (tmp == NULL) {
+        printf("[ERROR] Could not allocate frame buffer\n");
+        fclose(fp);
+        free_sprite(spr);
+        return NULL;
+    }
+
     /* Load each frame */
     for (i = 0; i < header.frame_count; i++) {
-        spr->frames[i] = (unsigned char *)malloc(spr->frame_size);
-        if (spr->frames[i] == NULL) {
-            printf("[ERROR] Could not allocate frame %d\n", i);
-            fclose(fp);
-            free_sprite(spr);
-            return NULL;
-        }
-
-        if (fread(spr->frames[i], 1, spr->frame_size, fp) != spr->frame_size) {
+        if (fread(tmp, 1, spr->frame_size, fp) != spr->frame_size) {
             printf("[ERROR] Could not read frame %d data\n", i);
-            fclose(fp);
-            free_sprite(spr);
-            return NULL;
+            break;
         }
+        if (!store_trimmed(spr, i, tmp)) {
+            printf("[ERROR] Could not allocate frame %d\n", i);
+            break;
+        }
+    }
+    free(tmp);
+    if (i < header.frame_count) {
+        fclose(fp);
+        free_sprite(spr);
+        return NULL;
     }
 
     fclose(fp);

@@ -169,34 +169,26 @@ void update_player_animation(Entity *p) {
 
     /* Crouching: KEY_DOWN + on_ground + not moving horizontally */
     if (is_key_pressed(KEY_DOWN) && p->on_ground && p->vx == 0) {
-        p->current_frame = p->facing ? PFRAME_CROUCH_L : PFRAME_CROUCH_R;
+        p->current_frame = PFRAME_CROUCH;
         p->anim_counter = 0;
         return;
     }
 
     /* Walking */
     if (p->vx != 0) {
-        int base, count;
-        if (p->facing) {
-            base = PFRAME_WALK_L;
-            count = PFRAME_WALK_L_N;
-        } else {
-            base = PFRAME_WALK_R;
-            count = PFRAME_WALK_R_N;
-        }
         p->anim_counter++;
         if (p->anim_counter >= p->anim_delay) {
             p->anim_counter = 0;
             /* Cycle within walk range */
-            if (p->current_frame < base || p->current_frame >= base + count)
-                p->current_frame = base;
+            if (p->current_frame < PFRAME_WALK || p->current_frame >= PFRAME_WALK + PFRAME_WALK_N)
+                p->current_frame = PFRAME_WALK;
             else
-                p->current_frame = base + ((p->current_frame - base + 1) % count);
+                p->current_frame = PFRAME_WALK + ((p->current_frame - PFRAME_WALK + 1) % PFRAME_WALK_N);
         }
         return;
     }
 
     /* Idle */
-    p->current_frame = p->facing ? PFRAME_STAND_L : PFRAME_STAND_R;
+    p->current_frame = PFRAME_STAND;
     p->anim_counter = 0;
 }

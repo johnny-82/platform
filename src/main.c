@@ -97,62 +97,84 @@ static int sb_prev_ammo = -1;
 static int sb_prev_keys = -1;
 static int sb_prev_fps = -1;
 
+/* La barra è divisa in campi indipendenti: ridisegnarla tutta costa
+   ~35 ms su un 286 e fa scattare il gioco, quindi si aggiorna solo il
+   campo che cambia. Posizioni e larghezze multiple di 4 (Mode X). */
+#define SB_HP    0x01
+#define SB_AMMO  0x02
+#define SB_KEYS  0x04
+#define SB_FPS   0x08
+#define SB_FIELDS 4
+static const int sb_field_x[SB_FIELDS] = {  0, 80, 152, 280 };
+static const int sb_field_w[SB_FIELDS] = { 80, 72, 128,  40 };
+
+/* Sfondo di un campo: bordo in alto (8) e fondo scuro (1) */
+static void sb_clear(int x, int w) {
+    int row;
+    memset(&sb_cache[x], 8, w);
+    for (row = 1; row < STATUSBAR_H; row++)
+        memset(&sb_cache[row * SCREEN_WIDTH + x], 1, w);
+}
+
 /* Render status bar content into sb_cache (offset-relative, Y=0..15) */
-static void sb_render(int hp, int max_hp, int ammo,
+static void sb_render(int what, int hp, int max_hp, int ammo,
                       int key_count, int fps_val) {
     int x, y, row, col;
     int bar_x, bar_w, bar_fill, bar_h;
     unsigned char bar_color;
     char str[16];
 
-    /* Clear to dark background (palette 1) */
-    memset(sb_cache, 1, sizeof(sb_cache));
-    /* Top border (palette 8) */
-    memset(sb_cache, 8, SCREEN_WIDTH);
+    for (x = 0; x < SB_FIELDS; x++) {
+        if (what & (1 << x)) sb_clear(sb_field_x[x], sb_field_w[x]);
+    }
 
     y = 3;  /* relative Y inside the 16px bar */
 
     /* HP label + bar */
-    x = 4;
-    draw_font_text(sb_cache, game_font, x + 1, y + 1, "HP", 0, 0, 0);
-    draw_font_text(sb_cache, game_font, x, y, "HP", 15, 0, 0);
+    if (what & SB_HP) {
+        x = 4;
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, "HP", 0, 0, 0);
+        draw_font_text(sb_cache, game_font, x, y, "HP", 15, 0, 0);
 
-    bar_x = x + 18;
-    bar_w = 50;
-    bar_h = 6;
-    /* Outline (horizontal) */
-    for (col = bar_x - 1; col <= bar_x + bar_w; col++) {
-        sb_cache[(y - 1) * SCREEN_WIDTH + col] = 8;
-        sb_cache[(y + bar_h) * SCREEN_WIDTH + col] = 8;
-    }
-    /* Outline (vertical) */
-    for (row = y; row < y + bar_h; row++) {
-        sb_cache[row * SCREEN_WIDTH + bar_x - 1] = 8;
-        sb_cache[row * SCREEN_WIDTH + bar_x + bar_w] = 8;
-    }
-    /* Fill */
-    bar_fill = (max_hp > 0) ? (bar_w * hp) / max_hp : 0;
-    if (bar_fill < 0) bar_fill = 0;
-    if (bar_fill > bar_w) bar_fill = bar_w;
-    if (hp * 100 / max_hp > 60) bar_color = 10;
-    else if (hp * 100 / max_hp > 30) bar_color = 14;
-    else bar_color = 4;
-    for (row = y; row < y + bar_h; row++) {
-        if (bar_fill > 0)
-            memset(&sb_cache[row * SCREEN_WIDTH + bar_x], bar_color, bar_fill);
+        bar_x = x + 18;
+        bar_w = 50;
+        bar_h = 6;
+        /* Outline (horizontal) */
+        for (col = bar_x - 1; col <= bar_x + bar_w; col++) {
+            sb_cache[(y - 1) * SCREEN_WIDTH + col] = 8;
+            sb_cache[(y + bar_h) * SCREEN_WIDTH + col] = 8;
+        }
+        /* Outline (vertical) */
+        for (row = y; row < y + bar_h; row++) {
+            sb_cache[row * SCREEN_WIDTH + bar_x - 1] = 8;
+            sb_cache[row * SCREEN_WIDTH + bar_x + bar_w] = 8;
+        }
+        /* Fill */
+        bar_fill = (max_hp > 0) ? (bar_w * hp) / max_hp : 0;
+        if (bar_fill < 0) bar_fill = 0;
+        if (bar_fill > bar_w) bar_fill = bar_w;
+        if (hp * 100 / max_hp > 60) bar_color = 10;
+        else if (hp * 100 / max_hp > 30) bar_color = 14;
+        else bar_color = 4;
+        for (row = y; row < y + bar_h; row++) {
+            if (bar_fill > 0)
+                memset(&sb_cache[row * SCREEN_WIDTH + bar_x], bar_color, bar_fill);
+        }
     }
 
     /* AMMO */
-    x = 80;
-    draw_font_text(sb_cache, game_font, x + 1, y + 1, "AMMO:", 0, 0, 0);
-    draw_font_text(sb_cache, game_font, x, y, "AMMO:", 15, 0, 0);
-    int_to_str(ammo, str);
-    x += get_text_width(game_font, "AMMO:", 0) + 2;
-    draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0, 0, 0);
-    draw_font_text(sb_cache, game_font, x, y, str, 14, 0, 0);
+    if (what & SB_AMMO) {
+        x = 80;
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, "AMMO:", 0, 0, 0);
+        draw_font_text(sb_cache, game_font, x, y, "AMMO:", 15, 0, 0);
+        int_to_str(ammo, str);
+        x += get_text_width(game_font, "AMMO:", 0) + 2;
+        draw_font_text(sb_cache, game_font, x + 1, y + 1, str, 0, 0, 0);
+        draw_font_text(sb_cache, game_font, x, y, str, 14, 0, 0);
+    }
 
     /* KEYS */
-    if (key_count > 0) {
+    if ((what & SB_KEYS) && key_count > 0) {
         x = 155;
         draw_font_text(sb_cache, game_font, x + 1, y + 1, "KEY:", 0, 0, 0);
         draw_font_text(sb_cache, game_font, x, y, "KEY:", 15, 0, 0);
@@ -163,10 +185,11 @@ static void sb_render(int hp, int max_hp, int ammo,
     }
 
     /* FPS */
-    int_to_str(fps_val, str);
-    {
-        int fw = get_text_width(game_font, str, 0);
-        int fx = SCREEN_WIDTH - fw - 4;
+    if (what & SB_FPS) {
+        int fw, fx;
+        int_to_str(fps_val, str);
+        fw = get_text_width(game_font, str, 0);
+        fx = SCREEN_WIDTH - fw - 4;
         draw_font_text(sb_cache, game_font, fx + 1, y + 1, str, 0, 0, 0);
         draw_font_text(sb_cache, game_font, fx, y, str, 10, 0, 0);
     }
@@ -175,7 +198,7 @@ static void sb_render(int hp, int max_hp, int ammo,
 /* Draw status bar: re-render only when values change, otherwise blit cache */
 void draw_status_bar(int hp, int max_hp, int ammo,
                      unsigned char *keys, int fps_val) {
-    int k, key_count = 0;
+    int k, key_count = 0, what = 0;
 
     if (game_font == NULL) return;
 
@@ -184,17 +207,23 @@ void draw_status_bar(int hp, int max_hp, int ammo,
         if (keys[k] > 0) key_count += keys[k];
     }
 
-    /* Check if anything changed */
-    if (hp != sb_prev_hp || ammo != sb_prev_ammo ||
-        key_count != sb_prev_keys || fps_val != sb_prev_fps) {
-        sb_render(hp, max_hp, ammo, key_count, fps_val);
+    /* Check which fields changed (all of them the first time) */
+    if (hp != sb_prev_hp)          what |= SB_HP;
+    if (ammo != sb_prev_ammo)      what |= SB_AMMO;
+    if (key_count != sb_prev_keys) what |= SB_KEYS;
+    if (fps_val != sb_prev_fps)    what |= SB_FPS;
+    if (what) {
+        sb_render(what, hp, max_hp, ammo, key_count, fps_val);
         sb_prev_hp = hp;
         sb_prev_ammo = ammo;
         sb_prev_keys = key_count;
         sb_prev_fps = fps_val;
         /* La barra sta in una zona fissa della memoria video, mostrata
            con lo schermo diviso: si riscrive solo quando cambia. */
-        vx_statusbar(sb_cache);
+        for (k = 0; k < SB_FIELDS; k++) {
+            if (what & (1 << k))
+                vx_statusbar_part(sb_cache, sb_field_x[k], sb_field_w[k]);
+        }
     }
 }
 
@@ -679,11 +708,69 @@ static void snapshot_positions(void) {
     }
 }
 
+/* ── Ritmo dei fotogrammi ────────────────────────────────────────────
+   Bloccato (normale): ogni fotogramma dura due quadri della VGA (35 al
+   secondo) e un passo di logica dura esattamente due fotogrammi. Chi si
+   muove di 2 pixel per passo avanza così di 1 pixel per fotogramma,
+   sempre. Il passo diventa di 4 quadri, ~57 ms invece di 55: il gioco va
+   il 4% più piano, ma senza i saltelli dovuti alla differenza fra 18,2 Hz
+   e 70/4 Hz.
+   Libero (F2): si disegna più in fretta possibile, con ritmo irregolare.
+   Tempi in unità di timer_now (0,838 us). */
+#define STEP_TICKS 65536L               /* un tick del BIOS */
+static int frame_lock = 1;              /* F2 */
+static unsigned vga_period = 17024;     /* un quadro a 70,09 Hz */
+static unsigned long last_flip = 0;
+static unsigned long draw_time = 0;     /* durata dell'ultimo disegno */
+static unsigned long vclock = 0;        /* tempo contato in quadri interi */
+static int vframes = 2;                 /* quadri previsti per il fotogramma */
+
+/* Durata di un passo di logica */
+static long step_ticks(void) {
+    /* solo se lo schermo va davvero a circa 70 Hz */
+    if (frame_lock && vga_period > 16300 && vga_period < 17800)
+        return 4L * vga_period;
+    return STEP_TICKS;
+}
+
+/* Misura la durata di un quadro; se il risultato non è credibile resta
+   il valore standard. Va chiamata dopo timer_init. */
+static void measure_vga_period(void) {
+    unsigned long t0 = 0, dt;
+    unsigned n;
+    int i;
+
+    for (i = 0; i <= 8; i++) {
+        for (n = 0; (inp(0x3DA) & 0x08) && n < 60000u; n++) ;
+        for (n = 0; !(inp(0x3DA) & 0x08) && n < 60000u; n++) ;
+        if (i == 0) t0 = timer_now();
+    }
+    dt = (timer_now() - t0) >> 3;
+    if (dt > 14000UL && dt < 25000UL)   /* 48-85 Hz */
+        vga_period = (unsigned)dt;
+}
+
+/* Istante a cui riferire le posizioni del prossimo fotogramma. Nel modo
+   bloccato si contano quadri interi, così le posizioni non risentono
+   delle piccole variazioni nei tempi di disegno. */
+static unsigned long frame_time(void) {
+    unsigned long need;
+
+    if (!frame_lock) return timer_now();
+    need = timer_now() + draw_time - last_flip;
+    /* disegno troppo lungo: apparirà uno o due quadri dopo. Oltre i 4
+       (meno di 18 fps) è il gioco a rallentare. */
+    for (vframes = 2; vframes < 4 && need > (unsigned long)vframes * vga_period; )
+        vframes++;
+    return vclock + (unsigned long)vframes * vga_period;
+}
+
 static void render_frame(Entity *player, int alpha, int world_w, int world_h,
                          int vsync) {
     static int rx[MAX_ENTITIES], ry[MAX_ENTITIES], rw[MAX_ENTITIES], rh[MAX_ENTITIES];
     int nvis = 0;
     int i, pi, px, py, cam_x, cam_y;
+    unsigned long t_start = timer_now();
 
     pi = (int)(player - entities);
     px = lerp(prev_ex[pi], player->x, alpha);
@@ -703,7 +790,7 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
     prof_begin(PROF_ENTITIES);
     for (i = 0; i < MAX_ENTITIES; i++) {
         Entity *e = &entities[i];
-        int ex, ey, ew, eh;
+        int ex, ey, ew, eh, cf = 0, flip = 0;
 
         if (e->type == ENT_NONE || !e->active) continue;
         if (e->type == ENT_DOOR || e->type == ENT_SWITCH) continue;     /* sono tile */
@@ -721,6 +808,20 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
         }
         ex = lerp(prev_ex[i], e->x, alpha);
         ey = lerp(prev_ey[i], e->y, alpha);
+        if (e->sprite != NULL) {
+            /* Frame non ancora disegnato: si usa il primo (da fermo) */
+            cf = e->current_frame;
+            if (cf < 0 || cf >= (int)e->sprite->header.frame_count) cf = 0;
+            if (e->sprite->frames[cf] == NULL) continue;    /* vuoto */
+            /* Sulla scala si è di spalle: niente specchio */
+            flip = e->facing && !e->on_ladder;
+            /* Da qui in poi conta solo la parte visibile */
+            ex += flip ? (int)e->sprite->header.width - e->sprite->cx[cf] - e->sprite->cw[cf]
+                       : e->sprite->cx[cf];
+            ey += e->sprite->cy[cf];
+            ew = e->sprite->cw[cf];
+            eh = e->sprite->ch[cf];
+        }
         if (ex + ew <= cam_x || ex >= cam_x + 320) continue;
         if (ey + eh <= cam_y || ey >= cam_y + VIEWPORT_H) continue;
 
@@ -738,12 +839,9 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
                 vx_tile(pg->tile_ids[ti],
                         ex + pg->rel_tx[ti] * tilemap->tile_size,
                         ey + pg->rel_ty[ti] * tilemap->tile_size);
-        } else if (e->current_frame >= 0 &&
-                   e->current_frame < (int)e->sprite->header.frame_count &&
-                   e->sprite->frames[e->current_frame] != NULL) {
-            vx_sprite(e->sprite->frames[e->current_frame],
-                      e->sprite->header.width, e->sprite->header.width,
-                      e->sprite->header.height, ex, ey, SPR_TRANSPARENT);
+        } else {
+            vx_sprite(e->sprite->frames[cf], ew, ew, eh, ex, ey,
+                      SPR_TRANSPARENT, flip);
         }
     }
 
@@ -790,9 +888,40 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
     prof_end(PROF_OVERLAY);
 
     prof_begin(PROF_FLIP);
+    draw_time = timer_now() - t_start;
+    if (vsync && frame_lock) {
+        /* Salta il primo quadro: si aspetta fino a metà del secondo, poi
+           vx_end attende il ritorno verticale che lo conclude */
+        unsigned long wait = vga_period + (vga_period >> 1);
+        while (timer_now() - last_flip < wait) ;
+    }
     vx_end(vsync);
+    last_flip = timer_now();
+    vclock += (unsigned long)vframes * vga_period;
     prof_end(PROF_FLIP);
     prof_frame();
+}
+
+/* Cerca il punto in cui il giocatore è coperto da più tile di primo piano */
+static int bench_find_fg(Entity *player, int *px, int *py) {
+    int tx, ty, i, j, n, best = 0;
+    int w = tilemap->header.width, h = tilemap->header.height;
+    int tw = player->w >> 4, th = player->h >> 4;
+
+    if (tilemap->header.layer_count < 2) return 0;
+    for (ty = 0; ty + th <= h; ty++) {
+        for (tx = 0; tx + tw <= w; tx++) {
+            n = 0;
+            for (j = 0; j < th; j++)
+                for (i = 0; i < tw; i++) {
+                    int idx = (ty + j) * w + tx + i;
+                    if ((tilemap->layers[0].attributes[idx] & TILE_FOREGROUND) &&
+                        tilemap->layers[1].tile_ids[idx] != 0) n++;
+                }
+            if (n > best) { best = n; *px = tx << 4; *py = ty << 4; }
+        }
+    }
+    return best;
 }
 
 /* Prova automatica: la camera percorre la mappa da sola, senza aspettare
@@ -805,6 +934,7 @@ static void run_bench(Entity *player, int world_w, int world_h) {
         { "verticale 2 px        ", 0, 2 },
         { "verticale 8 px        ", 0, 8 },
         { "diagonale 3+2 px      ", 3, 2 },
+        { "dietro al primo piano ", 0, 0 },     /* sempre per ultima */
     };
     #define BENCH_FRAMES 150
     FILE *out;
@@ -824,6 +954,16 @@ static void run_bench(Entity *player, int world_w, int world_h) {
         dx = ph[p].dx; dy = ph[p].dy;
         bench_cx = world_w / 4;
         bench_cy = world_h / 4;
+        if (p == (int)(sizeof(ph) / sizeof(ph[0])) - 1) {
+            int fx, fy;
+            if (!bench_find_fg(player, &fx, &fy)) break;
+            bench_cx = fx + player->w / 2 - 160;
+            bench_cy = fy + player->h / 2 - VIEWPORT_H / 2;
+            if (bench_cx < 0) bench_cx = 0;
+            if (bench_cy < 0) bench_cy = 0;
+            if (bench_cx > world_w - 320) bench_cx = world_w - 320;
+            if (bench_cy > world_h - VIEWPORT_H) bench_cy = world_h - VIEWPORT_H;
+        }
         for (s = 0; s < PROF_SLOTS; s++) sum[s] = 0;
         render_frame(player, 256, world_w, world_h, 0);     /* due fotogrammi a vuoto: */
         render_frame(player, 256, world_w, world_h, 0);     /* le pagine si allineano  */
@@ -840,7 +980,7 @@ static void run_bench(Entity *player, int world_w, int world_h) {
                logica (qui uno ogni 3 fotogrammi), l'animazione ogni 8 passi */
             if (f % 3 == 0) {
                 tilemap->anim_frame = (f / 24) & ANIM_FRAME_MASK;
-                vx_tiles_changed();
+                vx_tiles_check();
             }
             render_frame(player, 256, world_w, world_h, 0);
             for (s = 0; s < PROF_SLOTS; s++) sum[s] += prof_get_ticks(s);
@@ -891,7 +1031,8 @@ void demo_with_background(void) {
     int last_player_y = 0;
 
     unsigned long fps_last_tick = 0;
-    unsigned logic_tick = 0;        /* tick del BIOS in cui è partito il passo di logica */
+    unsigned long step_start = 0;   /* inizio del passo di logica in corso */
+    int f2_prev = 0;
     int fps_frame_count = 0;
     int palette_loaded = 0;
     int player_ammo = 30;
@@ -1251,6 +1392,7 @@ void demo_with_background(void) {
     }
 
     timer_init();
+    measure_vga_period();
     snapshot_positions();
     if (bench_mode && player != NULL) {
         run_bench(player, world_w, world_h);
@@ -1262,8 +1404,8 @@ void demo_with_background(void) {
     using_buffer = 1;
     fps_last_tick = get_timer_ticks();
 
-    /* Main game loop: un giro = un passo di logica (un tick del BIOS,
-       18,2 Hz) seguito da tutti i fotogrammi che stanno nel tick */
+    /* Main game loop: un giro = un passo di logica (circa 18
+       al secondo, vedi step_ticks) seguito da tutti i fotogrammi che cadono nel passo */
     for (frame = 0; ; frame++) {
         static int riding_elev = -1;
 
@@ -1281,8 +1423,30 @@ void demo_with_background(void) {
             continue;
         }
 
-        logic_tick = (unsigned)(timer_now() >> 16);
+        /* Il passo comincia dove finisce il precedente. Se si è rimasti
+           indietro (pausa, PC lento, mezzanotte) si riparte da adesso. */
+        {
+            unsigned long t = frame_time();
+            long d = (long)(t - step_start);
+            long len = step_ticks();
+            if (d >= len && d < 2 * len)
+                step_start += len;
+            else
+                step_start = t;
+        }
         snapshot_positions();
+
+        /* F2: fotogrammi liberi / bloccati */
+        if (is_key_pressed(KEY_F2)) {
+            if (!f2_prev) {
+                frame_lock = !frame_lock;
+                step_start = frame_time();      /* cambia l'orologio */
+                show_hud_message(frame_lock ? "35 FPS fissi" : "FPS liberi");
+            }
+            f2_prev = 1;
+        } else {
+            f2_prev = 0;
+        }
 
         /* ESC: pause menu */
         if (is_key_pressed(KEY_ESC)) {
@@ -1967,17 +2131,17 @@ void demo_with_background(void) {
         /* La mappa può essere cambiata (porte, tile rotti, animazioni):
            il confronto con ciò che è a schermo costa poco e non
            dimentica nulla, quindi si fa a ogni passo di logica. */
-        vx_tiles_changed();
+        vx_tiles_check();
         draw_status_bar(player_hp, PLAYER_MAX_HP, player_ammo,
                         player_keys, fps_display);
 
         do {
-            unsigned long now = timer_now();
-            int alpha = ((unsigned)(now >> 16) != logic_tick)
-                        ? 256 : (int)((unsigned)now >> 8) & 0xFF;
+            long d = (long)(frame_time() - step_start);
+            long len = step_ticks();
+            int alpha = (d >= len) ? 256 : (d <= 0) ? 0 : (int)((d << 8) / len);
             render_frame(player, alpha, world_w, world_h, 1);
             fps_frame_count++;
-        } while ((unsigned)(timer_now() >> 16) == logic_tick);
+        } while ((long)(frame_time() - step_start) < step_ticks());
 
         /* Update FPS counter (every ~1 second = 18 BIOS ticks) */
         {

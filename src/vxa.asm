@@ -9,7 +9,7 @@
 
 segment VXA_TEXT public class=CODE align=2
 
-global _vxa_copy, _vxa_blit, _vxa_cell, _vxa_cell_key, _vxa_cell_zero
+global _vxa_copy, _vxa_blit, _vxa_blit_rev, _vxa_cell, _vxa_cell_key, _vxa_cell_zero
 
 %macro ENTER_ 0
         push    bp
@@ -103,6 +103,34 @@ _vxa_blit:
         dec     word [bp+18]
         jnz     .orow
 .done:  LEAVE_
+
+; void vxa_blit_rev(u8 far *dst, const u8 far *src, unsigned sstride,
+;                   unsigned count, unsigned rows, int key)
+; Come vxa_blit ma legge la sorgente all'indietro: src è il pixel che
+; finisce più a sinistra. Sempre con colore trasparente.
+_vxa_blit_rev:
+        ENTER_
+        les     di, [bp+6]
+        lds     si, [bp+10]
+        mov     bx, [bp+16]
+        shl     bx, 2
+        add     bx, [bp+14]             ; dalla fine di una riga all'inizio della successiva
+        mov     dx, 84
+        sub     dx, [bp+16]
+        mov     ah, [bp+20]
+.row:   mov     cx, [bp+16]
+.px:    mov     al, [si]
+        sub     si, 4
+        cmp     al, ah
+        je      .skip
+        mov     [es:di], al
+.skip:  inc     di
+        loop    .px
+        add     si, bx
+        add     di, dx
+        dec     word [bp+18]
+        jnz     .row
+        LEAVE_
 
 ; void vxa_cell(u8 far *dst, const u8 far *src)
 ; Un piano di un tile 16x16 opaco: 4 byte per 16 righe.

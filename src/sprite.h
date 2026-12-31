@@ -21,8 +21,12 @@ typedef struct {
 /* Loaded sprite sheet */
 typedef struct {
     SpriteHeader header;
-    unsigned char *frames[SPR_MAX_FRAMES]; /* Pixel data per frame */
-    int frame_size;                        /* width * height bytes */
+    /* Di ogni frame si tiene solo il rettangolo che contiene pixel visibili:
+       meno memoria e molto meno lavoro a ogni disegno. NULL = frame vuoto. */
+    unsigned char *frames[SPR_MAX_FRAMES]; /* cw * ch byte, passo cw */
+    int cx[SPR_MAX_FRAMES], cy[SPR_MAX_FRAMES]; /* posizione nel frame intero */
+    int cw[SPR_MAX_FRAMES], ch[SPR_MAX_FRAMES]; /* dimensioni ritagliate */
+    int frame_size;                        /* width * height del frame nel file */
 } SpriteSheet;
 
 /* Load .spr file (SPRT format) */

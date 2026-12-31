@@ -61,6 +61,12 @@ static void ref_blit(const unsigned char *s, int stride, int w, int h,
 
 static void ref_fg(int wx, int wy, int w, int h) {
     int x, y, bg, fg, attr;
+    /* solo la parte visibile, poi allargata a celle intere */
+    int x0 = wx < cx ? cx : wx, y0 = wy < cy ? cy : wy;
+    int x1 = wx + w > cx + W ? cx + W : wx + w, y1 = wy + h > cy + H ? cy + H : wy + h;
+    if (x0 >= x1 || y0 >= y1) return;
+    wx = x0 & ~15; wy = y0 & ~15;
+    w = ((x1 + 15) & ~15) - wx; h = ((y1 + 15) & ~15) - wy;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
             int px = wx + x, py = wy + y, sx = px - cx, sy = py - cy;
@@ -96,6 +102,7 @@ static void dump(const char *fn, unsigned char img[H][W]) {
 
 #define NSPR 6
 static struct { int x, y, vx, vy, w, h; unsigned char pix[32 * 32]; } spr[NSPR];
+static unsigned char mirror[32 * 32];
 static unsigned char overlay[320 * 200];
 static unsigned char bar[320 * 16];
 
@@ -121,6 +128,9 @@ int main(void) {
     for (x = 0; x < 320 * 16; x++) bar[x] = rand();
 
     vx_statusbar(bar);
+    for (y = 0; y < 16; y++)            /* aggiornamento parziale */
+        for (x = 280; x < 320; x++) bar[y * 320 + x] = rand();
+    vx_statusbar_part(bar, 280, 40);
     for (y = 0; y < 16; y++)
         for (x = 0; x < 320; x++)
             if (vga_mem[x & 3][y * 84 + (x >> 2)] != bar[y * 320 + x]) {
@@ -169,8 +179,15 @@ int main(void) {
                 vx_tile(id, x, y);
                 ref_blit(tilemap_tile_ptr(id), 256, 16, 16, x, y, 0);
             } else {
-                vx_sprite(spr[i].pix, 32, spr[i].w, spr[i].h, x, y, 255);
-                ref_blit(spr[i].pix, 32, spr[i].w, spr[i].h, x, y, 255);
+                /* metà delle volte specchiato: il riferimento si
+                   calcola girando prima l'immagine */
+                int flip = ((frame >> 3) + i) & 1, mx, my;
+                for (my = 0; my < spr[i].h; my++)
+                    for (mx = 0; mx < spr[i].w; mx++)
+                        mirror[my * 32 + mx] =
+                            spr[i].pix[my * 32 + (flip ? spr[i].w - 1 - mx : mx)];
+                vx_sprite(spr[i].pix, 32, spr[i].w, spr[i].h, x, y, 255, flip);
+                ref_blit(mirror, 32, spr[i].w, spr[i].h, x, y, 255);
             }
         }
         for (i = 0; i < 3; i++) {       /* proiettile */
@@ -206,6 +223,24 @@ int main(void) {
             return 1;
         }
         if (frame == 1500) dump("build/vx_frame.ppm", scr);
+    }
+    /* ricontrollo rimandato: dopo pochi fotogrammi lo schermo è a posto */
+    for (i = 0; i < 200; i++) {
+        int k, idx = (cy / 16 + 2 + rand() % 8) * map->header.width + cx / 16 + 1 + rand() % 18;
+        map->layers[0].tile_ids[idx] = 1 + rand() % 200;
+        vx_tiles_check();
+        for (k = 0; k < 6; k++) {
+            if (k < 2 && cx + W + 16 < world_w) cx += 16;
+            else if (k < 2) cx = 0;
+            vx_begin(cx, cy);
+            vx_end(1);
+        }
+        ref_bg();
+        compose();
+        if (memcmp(scr, ref, sizeof ref) != 0) {
+            printf("ricontrollo rimandato: schermo sbagliato (giro %d)\n", i);
+            return 1;
+        }
     }
     printf("%ld fotogrammi confrontati, tutti identici al riferimento\n", checked);
     printf("finestre riportate indietro: %ld, pagine ricopiate per intero: %ld\n",
