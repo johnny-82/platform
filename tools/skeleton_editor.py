@@ -365,7 +365,9 @@ class SkeletonEditorApp:
 
         # Bone canvas
         anim_flip = self._current_animation().flip_h if self._current_animation() else False
-        self.bone_editor.render(self.screen, self.project, pal, anim_flip)
+        cur = self._current_animation()
+        self.bone_editor.render(self.screen, self.project, pal, anim_flip,
+                                cur.part_bindings if cur else None)
 
         # Part editor
         self.part_editor.render(self.screen, self.project.parts,
@@ -1035,8 +1037,10 @@ class SkeletonEditorApp:
             return
 
         # Part editor
+        before = [(p, p.name) for p in self.project.parts]
         if self.part_editor.handle_click(mx, my, self.project.parts,
                                           self.project.skeleton.bones):
+            self._sync_bindings(before)
             self.mouse_dragging = True
             self.drag_target = 'part'
             self.dirty = True
@@ -1049,6 +1053,33 @@ class SkeletonEditorApp:
             self.drag_target = 'timeline'
             self.dirty = True
             return
+
+    def _sync_bindings(self, before):
+        """Aggiorna i binding delle animazioni dopo una modifica alle parti.
+        before: [(parte, nome)] prima della modifica.
+        Parte rinominata: i binding la seguono. Parte nuova: va solo
+        nell'animazione corrente; le altre che usavano "tutte le parti"
+        restano con quelle che avevano."""
+        for part, old_name in before:
+            if part.name != old_name:
+                for anim in self.project.animations:
+                    for b in anim.part_bindings or []:
+                        if b.part_name == old_name:
+                            b.part_name = part.name
+
+        known = {id(p) for p, _ in before}
+        added = [p for p in self.project.parts if id(p) not in known]
+        if not added:
+            return
+        current = self._current_animation()
+        for anim in self.project.animations:
+            if anim is current:
+                if anim.part_bindings is not None:
+                    anim.part_bindings += [PartBinding(p.name, p.bone_name, False)
+                                           for p in added]
+            elif anim.part_bindings is None:
+                anim.part_bindings = [PartBinding(p.name, p.bone_name, False)
+                                      for p, _ in before]
 
     def _handle_right_click(self, mx, my):
         mods = pygame.key.get_mods()
@@ -1183,19 +1214,13 @@ class SkeletonEditorApp:
 
         # Part name editing intercepts keys
         if self.part_editor._editing_name:
-            old_name = None
-            if 0 <= self.part_editor.current_part_idx < len(self.project.parts):
-                old_name = self.project.parts[self.part_editor.current_part_idx].name
+            if event.key == pygame.K_RETURN:
+                before = [(p, p.name) for p in self.project.parts]
+                self.part_editor._commit_name(self.project.parts)
+                self._sync_bindings(before)
+                self.dirty = True
+                return
             if self.part_editor.handle_key(event):
-                # Check if name changed (rename committed)
-                if old_name and 0 <= self.part_editor.current_part_idx < len(self.project.parts):
-                    new_name = self.project.parts[self.part_editor.current_part_idx].name
-                    if new_name != old_name:
-                        for anim in self.project.animations:
-                            if anim.part_bindings:
-                                for b in anim.part_bindings:
-                                    if b.part_name == old_name:
-                                        b.part_name = new_name
                 return
         elif self.part_editor.handle_key(event):
             return

@@ -62,8 +62,10 @@ class BoneEditor:
             wx = self._sprite_w - wx
         return wx, wy
 
-    def render(self, surface: pygame.Surface, project, palette_colors: list, flip_h: bool = False):
-        """Render the skeleton canvas with bones, parts, and grid."""
+    def render(self, surface: pygame.Surface, project, palette_colors: list, flip_h: bool = False,
+               bindings=None):
+        """Render the skeleton canvas with bones, parts, and grid.
+        bindings: parti usate dall'animazione corrente (None = tutte)."""
         self._flip_h = flip_h
         self._sprite_w = project.sprite_w
         # Background
@@ -101,7 +103,7 @@ class BoneEditor:
         pygame.draw.line(surface, self.COLOR_ORIGIN, (ocx, ocy - 8), (ocx, ocy + 8), 1)
 
         # Parts (semi-transparent preview)
-        self._render_parts_preview(surface, project, palette_colors)
+        self._render_parts_preview(surface, project, palette_colors, bindings)
 
         # Bones
         eff_ox = ox + project.current_off_x
@@ -132,11 +134,12 @@ class BoneEditor:
         title = self.font_label.render(f"Scheletro (zoom {self.zoom}x)", True, (200, 200, 200))
         surface.blit(title, (self.panel_x + 5, self.panel_y + 3))
 
-    def _render_parts_preview(self, surface: pygame.Surface, project, palette_colors: list):
+    def _render_parts_preview(self, surface: pygame.Surface, project, palette_colors: list,
+                              bindings=None):
         """Render composited parts as semi-transparent preview using current bone state."""
         if not palette_colors or not project.parts:
             return
-        frame = project.render_current_pose(palette_colors)
+        frame = project.render_current_pose(palette_colors, bindings)
         ox, oy = project.origin_x, project.origin_y
         h, w = frame.shape
         for py in range(h):

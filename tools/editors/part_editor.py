@@ -384,7 +384,7 @@ class PartEditor:
         # Action buttons
         if len(self._action_btn_rects) >= 3:
             if self._action_btn_rects[0].collidepoint(mx, my):
-                name = f"part_{len(parts)}"
+                name = self._unique_name(f"part_{len(parts)}", parts)
                 parts.append(SkeletonPart(name, "root", 8, 8))
                 self.select_part(len(parts) - 1, parts)
                 return True
@@ -396,7 +396,7 @@ class PartEditor:
                 return True
             if self._action_btn_rects[2].collidepoint(mx, my) and 0 <= self.current_part_idx < len(parts):
                 src = parts[self.current_part_idx]
-                dup = SkeletonPart(src.name + "_copy", src.bone_name,
+                dup = SkeletonPart(self._unique_name(src.name + "_copy", parts), src.bone_name,
                                    src.pixels.shape[1], src.pixels.shape[0])
                 dup.pixels = src.pixels.copy()
                 dup.anchor_x = src.anchor_x
@@ -578,12 +578,24 @@ class PartEditor:
             return True
         return False
 
+    @staticmethod
+    def _unique_name(name: str, parts: list) -> str:
+        """I binding trovano le parti per nome: due nomi uguali si confondono."""
+        taken = {p.name for p in parts}
+        if name not in taken:
+            return name
+        n = 2
+        while f"{name}_{n}" in taken:
+            n += 1
+        return f"{name}_{n}"
+
     def _commit_name(self, parts: list):
         """Commit the name edit to the current part."""
         if self._editing_name and 0 <= self.current_part_idx < len(parts):
             name = self._name_text.strip()
-            if name:
-                parts[self.current_part_idx].name = name
+            part = parts[self.current_part_idx]
+            if name and name != part.name:
+                part.name = self._unique_name(name, parts)
         self._editing_name = False
         self._name_text = ""
 
