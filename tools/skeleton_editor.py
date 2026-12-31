@@ -4,6 +4,8 @@ import pygame
 import sys
 import math
 import os
+import shutil
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -198,6 +200,18 @@ class SkeletonEditorApp:
     HEIGHT = 1080
     BG_COLOR = (40, 40, 40)
     TITLE = "Skeleton Animation Editor"
+
+    # Contenuto di player.spr: (animazione, numero di frame), nell'ordine
+    # che il gioco si aspetta. Deve corrispondere ai PFRAME_* di src/entity.h.
+    # L'animazione può chiamarsi "walk" o "walk_r": solo verso destra, la
+    # sinistra la specchia il gioco.
+    PLAYER_LAYOUT = [
+        ("stand", 1),
+        ("walk", 12),
+        ("crouch", 1),
+        ("interact", 1),
+        ("climb", 4),
+    ]
 
     # Layout constants
     TOOLBAR_H = 30
@@ -426,6 +440,7 @@ class SkeletonEditorApp:
             ("Carica", (60, 100, 60)),
             ("Salva", (60, 100, 60)),
             ("Esporta .spr", (120, 100, 60)),
+            ("Esporta player.spr", (150, 90, 40)),
             ("Umanoide", (80, 80, 120)),
             ("Palette", (100, 80, 120)),
             ("Scala+", (80, 100, 80)),
@@ -1228,6 +1243,8 @@ class SkeletonEditorApp:
             self._save()
         elif label == "Esporta .spr":
             self._export_spr()
+        elif label == "Esporta player.spr":
+            self._export_player()
         elif label == "Umanoide":
             self.project = SkeletonProject.create_humanoid()
             self.current_anim_idx = 0
@@ -1316,6 +1333,16 @@ class SkeletonEditorApp:
         if not anim:
             print("Nessuna animazione da esportare")
             return
+        frames = self._animation_frames(self.current_anim_idx)
+        out_path = str(self.assets_path / f"{anim.name}.spr")
+        if SpriteFormat.save(out_path, frames, anim.fps):
+            print(f"Esportato: {out_path} ({len(frames)} frames)")
+        else:
+            print(f"Errore esportazione: {out_path}")
+
+    def _animation_frames(self, anim_idx):
+        """Disegna tutti i frame da esportare di un'animazione."""
+        anim = self.project.animations[anim_idx]
         frames = []
         # Save current bone state
         saved_angles = {bn: b.angle for bn, b in self.project.skeleton.bones.items()}
@@ -1326,17 +1353,69 @@ class SkeletonEditorApp:
                 export_count = eff_total - 1
         for ef in range(export_count):
             base_f = anim.map_effective_frame(ef)
-            frame_data = self.project.render_frame(self.current_anim_idx, base_f)
+            frame_data = self.project.render_frame(anim_idx, base_f)
             frames.append(frame_data)
         # Restore
         for bn, a in saved_angles.items():
             if bn in self.project.skeleton.bones:
                 self.project.skeleton.bones[bn].angle = a
-        out_path = str(self.assets_path / f"{anim.name}.spr")
-        if SpriteFormat.save(out_path, frames, anim.fps):
-            print(f"Esportato: {out_path} ({len(frames)} frames)")
-        else:
-            print(f"Errore esportazione: {out_path}")
+        self.project.skeleton.resolve(self.project.origin_x + self.project.current_off_x,
+                                       self.project.origin_y + self.project.current_off_y)
+        return frames
+
+    def _notify(self, text):
+        """Esito di un'operazione: nel terminale e nel titolo della finestra."""
+        # con l'ora, altrimenti un messaggio vecchio sembra appena comparso
+        text = f"[{time.strftime('%H:%M:%S')}] {text}"
+        print(text)
+        pygame.display.set_caption(f"{self.TITLE} - {text}")
+
+    def _export_player(self):
+        """Riunisce le animazioni in player.spr, nell'ordine usato dal gioco."""
+        by_name = {a.name: i for i, a in enumerate(self.project.animations)}
+        found = {}
+        for name, _ in self.PLAYER_LAYOUT:
+            idx = by_name.get(name + "_r", by_name.get(name))
+            if idx is not None and self.project.animations[idx].keyframes:
+                found[name] = idx
+        required = [n for n in ("stand", "walk") if n not in found]
+        if required:
+            self._notify("player.spr NON esportato, manca: " +
+                         ", ".join(n + "_r" for n in required))
+            return
+
+        stand = self._animation_frames(found["stand"])[0]
+        frames, missing, notes = [], [], []
+        for name, count in self.PLAYER_LAYOUT:
+            if name not in found:
+                # il personaggio resta visibile, da fermo
+                missing.append(name + "_r")
+                frames += [stand] * count
+                continue
+            src = self._animation_frames(found[name])
+            if len(src) != count and name != "stand":
+                notes.append(f"{name}: {len(src)} frame adattati a {count}")
+            frames += [src[i * len(src) // count] for i in range(count)]
+
+        # In coda il gioco sostituisce da solo i frame che non trova
+        for name, count in reversed(self.PLAYER_LAYOUT):
+            if name in found:
+                break
+            del frames[-count:]
+
+        out_path = self.assets_path / "player.spr"
+        if out_path.exists():
+            shutil.copy2(out_path, self.assets_path / "player.spr.bak")
+        fps = self.project.animations[found["walk"]].fps
+        if not SpriteFormat.save(str(out_path), frames, fps):
+            self._notify("Errore: player.spr non salvato")
+            return
+        text = f"player.spr esportato ({len(frames)} frame, {fps} fps)"
+        if notes:
+            text += "; " + "; ".join(notes)
+        if missing:
+            text += "; da disegnare: " + ", ".join(missing)
+        self._notify(text)
 
     # -- Animation/bone buttons --
 

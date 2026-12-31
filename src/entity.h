@@ -95,13 +95,15 @@ typedef struct {
 } PassageSave;
 
 /* Player animation frames */
-/* Solo frame rivolti a destra: verso sinistra li specchia il disegno */
+/* Solo frame rivolti a destra: verso sinistra li specchia il disegno.
+   Stesso ordine di PLAYER_LAYOUT in tools/skeleton_editor.py, che crea
+   player.spr con il pulsante "Esporta player.spr". */
 #define PFRAME_STAND     0
 #define PFRAME_WALK      1
-#define PFRAME_WALK_N    4
-#define PFRAME_CROUCH    5
-#define PFRAME_INTERACT  6
-#define PFRAME_CLIMB     7
+#define PFRAME_WALK_N    12
+#define PFRAME_CROUCH    13
+#define PFRAME_INTERACT  14
+#define PFRAME_CLIMB     15
 #define PFRAME_CLIMB_N   4
 
 /* Door animation */

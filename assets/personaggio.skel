@@ -15,7 +15,7 @@
         "name": "root",
         "parent": null,
         "length": 0,
-        "angle": 0.0,
+        "angle": 0.10471975511965977,
         "order": 0
       },
       {
@@ -29,105 +29,105 @@
         "name": "torso",
         "parent": "hip",
         "length": 10.367999999999999,
-        "angle": 0.08284799656278086,
+        "angle": 0.08837403918362136,
         "order": 3
       },
       {
         "name": "neck",
         "parent": "torso",
         "length": 5.955999999999997,
-        "angle": 0.025976453170444613,
+        "angle": 0.016716798213250783,
         "order": 5
       },
       {
         "name": "head",
         "parent": "neck",
         "length": 6.912,
-        "angle": -0.10311154933313649,
+        "angle": -0.197941839071899,
         "order": 6
       },
       {
         "name": "shoulder_r",
         "parent": "torso",
         "length": 0.5279999999999995,
-        "angle": 2.351266174915707,
+        "angle": 1.9989480944015932,
         "order": 2
       },
       {
         "name": "arm_r",
         "parent": "shoulder_r",
         "length": 8.639999999999999,
-        "angle": 0.5923148130892075,
+        "angle": 1.1358720997234961,
         "order": 7
       },
       {
         "name": "forearm_r",
         "parent": "arm_r",
         "length": 6.912,
-        "angle": -0.40173015529053435,
+        "angle": -0.3406418572981247,
         "order": 2
       },
       {
         "name": "shoulder_l",
         "parent": "torso",
         "length": 0.5279999999999995,
-        "angle": 3.936820775514803,
+        "angle": 4.454299034604724,
         "order": 4
       },
       {
         "name": "arm_l",
         "parent": "shoulder_l",
         "length": 8.639999999999999,
-        "angle": -0.44706586027873585,
+        "angle": -1.2577287998753846,
         "order": 4
       },
       {
         "name": "forearm_l",
         "parent": "arm_l",
         "length": 6.912,
-        "angle": -0.6947322924279178,
+        "angle": -0.2408318365633899,
         "order": 4
       },
       {
         "name": "thigh_r",
         "parent": "root",
         "length": 10.367999999999999,
-        "angle": 1.724192515907684,
+        "angle": 1.655652048972393,
         "order": 2
       },
       {
         "name": "shin_r",
         "parent": "thigh_r",
         "length": 10.367999999999999,
-        "angle": 0.41787479790976934,
+        "angle": 0.04975762576148268,
         "order": 2
       },
       {
         "name": "foot_r",
         "parent": "shin_r",
         "length": 2.694732459241509,
-        "angle": -1.9170496063199653,
+        "angle": -1.6692071821437806,
         "order": 3
       },
       {
         "name": "thigh_l",
         "parent": "root",
         "length": 10.367999999999999,
-        "angle": 1.2657104668107242,
+        "angle": 1.287159401197143,
         "order": 4
       },
       {
         "name": "shin_l",
         "parent": "thigh_l",
         "length": 10.367999999999999,
-        "angle": 0.24822048153781884,
+        "angle": 0.563783123124481,
         "order": 4
       },
       {
         "name": "foot_l",
         "parent": "shin_l",
         "length": 2.741458822850333,
-        "angle": -1.5024123302906536,
+        "angle": -1.9442676277108313,
         "order": 3
       }
     ]
@@ -183,11 +183,11 @@
       ],
       "anchor": [
         8,
-        6
+        5
       ],
       "z_order": 2,
       "visible": true,
-      "pixels_b64": "////////////////////////////Ly8vLy8vLy8v/////////y8vLy8vLy8vLy8v//////8vLy8vLy8vLy8vLy8v////Ly8vLy8vLy8vLy8vLy8v//8vLy8vLy8vLy8vLy8vLy8v/y8vLy8vLy8vLy8vLy8vLy//Ly8vLy8vLy8vLy8vLy8vL/8vLy8vLy8vLy8vLy8vLy8v/y8vLy8vLy8vLy8vLy8vLy//Ly8vLy8vLy8vLy8vLy8vL///Ly8vLy8vLy8vLy8vLy8v//8vLy8vLy8vLy8vLy8vLy////8vLy8vLy8vLy8vLy8v/////y8vLy8vLy8vLy8vL////////y8vLy8vLy8vLy///////////y8vLy8vLy8v/////////////////////////////////////////////////////////////////////////w==",
+      "pixels_b64": "////////////////////////////Ly8vLy8vLy8v/////////y8vLy8vLy8vLy8v//////8vLy8vLy8vLy8vLy8v////Ly8vLy8vLy8vLy8vLy////8vLy8vLy8vLy8vLy8vLy///y8vLy8vLy8vLy8vLy8vL///Ly8vLy8vLy8vLy8vLy8v//8vLy8vLy8vLy8vLy8vLy///y8vLy8vLy8vLy8vLy8vL///Ly8vLy8vLy8vLy8vLy8v////Ly8vLy8vLy8vLy8vLy////8vLy8vLy8vLy8vLy8vL/////8vLy8vLy8vLy8vLy///////y8vLy8vLy8vLy8vL////////y8vLy8vLy8vLy///////////y8vLy8vLy8v/////////////////////////////////////////////////////////////////////////w==",
       "anchor2": [
         8,
         11
@@ -343,11 +343,11 @@
       ],
       "anchor": [
         8,
-        7
+        5
       ],
       "z_order": 0,
       "visible": true,
-      "pixels_b64": "////////////////////////////LCwsLCwsLCws/////////ywsLCwsLCwsLCws//////8sLCwsLCwsLCwsLCws////LCwsLCwsLCwsLCwsLCws//8sLCwsLCwsLCwsLCwsLCws/ywsLCwsLCwsLCwsLCwsLCz/LCwsLCwsLCwsLCwsLCwsLP8sLCwsLCwsLCwsLCwsLCws/ywsLCwsLCwsLCwsLCwsLCz/LCwsLCwsLCwsLCwsLCwsLP8sLCwsLCwsLCwsLCwsLCz///8sLCwsLCwsLCwsLCwsLP///ywsLCwsLCwsLCwsLCws/////ywsLCwsLCwsLCwsLP///////ywsLCwsLCwsLP//////////////LCwsLP///////////////////yz//////////////////////////////////////////////////////w==",
+      "pixels_b64": "////////////////////////////LCwsLCwsLCws/////////ywsLCwsLCwsLCws//////8sLCwsLCwsLCwsLCws////LCwsLCwsLCwsLCwsLCz///8sLCwsLCwsLCwsLCwsLCz//ywsLCwsLCwsLCwsLCwsLP//LCwsLCwsLCwsLCwsLCws//8sLCwsLCwsLCwsLCwsLCz//ywsLCwsLCwsLCwsLCwsLP//LCwsLCwsLCwsLCwsLCws//8sLCwsLCwsLCwsLCwsLCz///8sLCwsLCwsLCwsLCwsLP///ywsLCwsLCwsLCwsLCz//////ywsLCwsLCwsLCwsLP///////ywsLCwsLCwsLP//////////////LCwsLP///////////////////yz//////////////////////////////////////////////////////w==",
       "anchor2": [
         8,
         11
@@ -694,7 +694,7 @@
     {
       "name": "walk_r",
       "total_frames": 13,
-      "fps": 9,
+      "fps": 18,
       "loop": true,
       "skip_last_kf": true,
       "flip_h": false,
@@ -705,7 +705,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08837403918362136,
             "neck": 0.0446966736255332,
-            "head": -0.13678761875911216,
+            "head": -0.20739702972019525,
             "shoulder_r": 2.796018532909816,
             "arm_r": 0.22944765007994894,
             "forearm_r": -0.3406418572981247,
@@ -732,7 +732,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08284799656278086,
             "neck": 0.02802595735401514,
-            "head": -0.09944179598669467,
+            "head": -0.13014795822944047,
             "shoulder_r": 2.2910316250777725,
             "arm_r": 0.6494395826387429,
             "forearm_r": -0.4258242190175632,
@@ -759,7 +759,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08284799656278086,
             "neck": 0.023926948986874086,
-            "head": -0.1067813026795783,
+            "head": -0.15231190234416658,
             "shoulder_r": 2.411500724753642,
             "arm_r": 0.5351900435396721,
             "forearm_r": -0.3776360915635055,
@@ -786,7 +786,7 @@
             "hip": -1.5323694025905044,
             "torso": 0.08837403918362136,
             "neck": 0.05001535491914999,
-            "head": -0.14291857849372613,
+            "head": -0.23048941676831114,
             "shoulder_r": 2.7482634669266695,
             "arm_r": 0.3824146125874721,
             "forearm_r": -0.3523323076564695,
@@ -813,7 +813,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08284799656278086,
             "neck": 0.03188778126187786,
-            "head": -0.1059636506009829,
+            "head": -0.13949020916714372,
             "shoulder_r": 3.5196791721554064,
             "arm_r": 0.13342406515031824,
             "forearm_r": -0.8218296006986918,
@@ -840,7 +840,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08284799656278086,
             "neck": 0.034869595283361754,
-            "head": -0.12487422705778162,
+            "head": -0.1319735345862112,
             "shoulder_r": 3.8202390645771027,
             "arm_r": -0.08324461872095906,
             "forearm_r": -0.6607680540902852,
@@ -892,10 +892,10 @@
     },
     {
       "name": "run_r",
-      "total_frames": 7,
+      "total_frames": 6,
       "fps": 9,
       "loop": true,
-      "skip_last_kf": false,
+      "skip_last_kf": true,
       "flip_h": false,
       "keyframes": [
         {
@@ -903,8 +903,8 @@
           "angles": {
             "hip": -1.5337086852215827,
             "torso": 0.08837403918362136,
-            "neck": 0.13512584856065857,
-            "head": -0.13678761875911216,
+            "neck": 0.016716798213250783,
+            "head": -0.197941839071899,
             "shoulder_r": 1.9989480944015932,
             "arm_r": 1.1358720997234961,
             "forearm_r": -0.3406418572981247,
@@ -914,10 +914,10 @@
             "thigh_r": 1.655652048972393,
             "shin_r": 0.04975762576148268,
             "foot_r": -1.6692071821437806,
-            "thigh_l": 1.300305958469809,
+            "thigh_l": 1.287159401197143,
             "shin_l": 0.563783123124481,
             "foot_l": -1.9442676277108313,
-            "root": 0.06981317007977318
+            "root": 0.10471975511965977
           },
           "easing": "linear",
           "offset": [
@@ -931,7 +931,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08284799656278086,
             "neck": 0.09263978845622445,
-            "head": -0.02136541061255226,
+            "head": -0.25253607573436465,
             "shoulder_r": 1.8149912352334794,
             "arm_r": 0.7070608709334292,
             "forearm_r": -0.4258242190175632,
@@ -944,7 +944,7 @@
             "thigh_l": 0.9676809739857496,
             "shin_l": 0.3927479238638848,
             "foot_l": -1.485023617061951,
-            "root": 0.06981317007977318
+            "root": 0.10471975511965977
           },
           "easing": "linear",
           "offset": [
@@ -958,7 +958,7 @@
             "hip": -1.5337086852215827,
             "torso": 0.08284799656278086,
             "neck": 0.06880892331235966,
-            "head": -0.1067813026795783,
+            "head": -0.17657035638205665,
             "shoulder_r": 1.8149912352334794,
             "arm_r": 1.025182221075008,
             "forearm_r": -0.3776360915635055,
@@ -971,7 +971,7 @@
             "thigh_l": 1.09609137043004,
             "shin_l": 0.12345904456259116,
             "foot_l": -1.3198126068788851,
-            "root": 0.06981317007977318
+            "root": 0.10471975511965977
           },
           "easing": "linear",
           "offset": [
@@ -998,7 +998,7 @@
             "thigh_l": 1.6506263125071337,
             "shin_l": 0.0492211610479838,
             "foot_l": -1.654923519417616,
-            "root": 0.06981317007977318
+            "root": 0.10471975511965977
           },
           "easing": "linear",
           "offset": [
@@ -1025,7 +1025,7 @@
             "thigh_l": 1.7021100425316626,
             "shin_l": 0.16325722947345112,
             "foot_l": -1.9420087801235049,
-            "root": 0.06981317007977318
+            "root": 0.10471975511965977
           },
           "easing": "linear",
           "offset": [
@@ -1052,40 +1052,13 @@
             "thigh_l": 1.703970599630261,
             "shin_l": 0.4964482867844575,
             "foot_l": -1.9960980582204182,
-            "root": 0.06981317007977318
+            "root": 0.10471975511965977
           },
           "easing": "linear",
           "offset": [
             0.0,
             0.8
           ]
-        },
-        {
-          "frame": 6,
-          "angles": {
-            "hip": -1.5337086852215827,
-            "torso": 0.08837403918362136,
-            "neck": 0.004226502124044407,
-            "head": -0.031960598423142805,
-            "shoulder_r": 1.9989480944015932,
-            "arm_r": 1.1358720997234961,
-            "forearm_r": -0.3406418572981247,
-            "shoulder_l": 4.454299034604724,
-            "arm_l": -1.2577287998753846,
-            "forearm_l": -0.2408318365633899,
-            "thigh_r": 1.655652048972393,
-            "shin_r": 0.04975762576148268,
-            "foot_r": -1.7139346117871928,
-            "thigh_l": 1.300305958469809,
-            "shin_l": 0.563783123124481,
-            "foot_l": -1.9442676277108313
-          },
-          "easing": "linear",
-          "offset": [
-            0.0,
-            -0.2
-          ],
-          "ghost_of": 0
         }
       ]
     }

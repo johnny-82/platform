@@ -17,3 +17,6 @@ assets/test_stripes.raw
 
 # Cartella di compilazione
 build/
+
+# Copie di sicurezza degli editor
+*.bak
