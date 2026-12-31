@@ -330,6 +330,7 @@ class SkeletonEditorApp:
     def _update(self, dt: float):
         anim = self._current_animation()
         self.timeline.update(dt, anim)
+        self.project.skeleton.use_lengths(anim)
         # Apply current pose to skeleton (skip when user is dragging a bone)
         if anim:
             off_x, off_y = anim.get_offset_at(self.timeline.current_frame)
@@ -681,7 +682,9 @@ class SkeletonEditorApp:
             pygame.draw.rect(self.screen, bg, rect)
             indent = "  " * min(depth, 4)
             deg = math.degrees(bone.angle)
-            lbl = f"{indent}{bone.name} ({deg:.0f}\u00b0 L:{bone.length:.1f})"
+            cur_anim = self._current_animation()
+            own = "*" if cur_anim and bone.name in cur_anim.bone_lengths else ""
+            lbl = f"{indent}{bone.name} ({deg:.0f}\u00b0 L:{bone.length:.1f}{own})"
             t = self.font_small.render(lbl, True, (220, 220, 220))
             surface_rect = t.get_rect()
             # Clip text to fit
@@ -867,6 +870,20 @@ class SkeletonEditorApp:
                     pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
                     t = self.font_small.render(sym, True, (255, 255, 255))
                     self.screen.blit(t, t.get_rect(center=rect.center))
+
+                # Row 6: la lunghezza vale per tutte le animazioni o solo per questa
+                anim = self._current_animation()
+                if anim:
+                    edit_y += 22
+                    own = sel_name in anim.bone_lengths
+                    rect = pygame.Rect(tx + 5, edit_y, tw - 10, 18)
+                    self._bone_edit_rects['own_len'] = rect
+                    pygame.draw.rect(self.screen, (120, 90, 60) if own else (60, 60, 80), rect)
+                    pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                    text = f"Lunghezza: solo in {anim.name}" if own else "Lunghezza: tutte le animazioni"
+                    t = self.font_small.render(text, True, (255, 255, 255))
+                    self.screen.blit(t, t.get_rect(center=rect.center),
+                                     area=pygame.Rect(0, 0, rect.w - 6, rect.h))
 
         else:
             hint = self.font_small.render("Seleziona un osso per editarlo", True, (80, 80, 80))
@@ -1312,7 +1329,10 @@ class SkeletonEditorApp:
         """Scale all bone lengths by factor."""
         for bone_name, bone in self.project.skeleton.bones.items():
             if bone_name != "root":
-                bone.length = max(1, bone.length * factor)
+                bone.base_length = max(1, bone.base_length * factor)
+        for anim in self.project.animations:
+            for name in anim.bone_lengths:
+                anim.bone_lengths[name] = max(1, anim.bone_lengths[name] * factor)
         self.project.skeleton.resolve(self.project.origin_x + self.project.current_off_x,
                                        self.project.origin_y + self.project.current_off_y)
         self.dirty = True
@@ -1590,6 +1610,8 @@ class SkeletonEditorApp:
         elif label == "-Bone":
             if self.bone_editor.selected_bone and self.bone_editor.selected_bone != "root":
                 self.project.skeleton.remove_bone(self.bone_editor.selected_bone)
+                for anim in self.project.animations:
+                    anim.bone_lengths.pop(self.bone_editor.selected_bone, None)
                 self.bone_editor.selected_bone = None
                 self.dirty = True
 
@@ -1598,6 +1620,7 @@ class SkeletonEditorApp:
         if not sel or sel not in self.project.skeleton.bones:
             return
         bone = self.project.skeleton.bones[sel]
+        self.project.skeleton.use_lengths(self._current_animation())
 
         if key == 'name':
             self._editing_bone_name = True
@@ -1626,6 +1649,13 @@ class SkeletonEditorApp:
                 kf.offset_y += 1
             self.project.current_off_x = kf.offset_x
             self.project.current_off_y = kf.offset_y
+        elif key == 'own_len':
+            anim = self._current_animation()
+            if anim:
+                if sel in anim.bone_lengths:
+                    del anim.bone_lengths[sel]      # torna a quella comune
+                else:
+                    anim.bone_lengths[sel] = bone.length
         elif key == 'len-':
             bone.length = max(0.1, bone.length - 0.1)
         elif key == 'len+':
@@ -1680,6 +1710,8 @@ class SkeletonEditorApp:
                 part.bone_name = new_name
         # Update keyframe bone_angles references and part_bindings
         for anim in self.project.animations:
+            if sel in anim.bone_lengths:
+                anim.bone_lengths[new_name] = anim.bone_lengths.pop(sel)
             for kf in anim.keyframes:
                 if sel in kf.bone_angles:
                     kf.bone_angles[new_name] = kf.bone_angles.pop(sel)

@@ -6,12 +6,28 @@ from typing import Optional, Dict, List, Tuple
 
 
 class Bone:
-    """A single bone in the skeleton tree."""
+    """A single bone in the skeleton tree.
+
+    base_length vale per tutte le animazioni; quella in uso può avere una
+    lunghezza propria (Animation.bone_lengths), che la sostituisce."""
+
+    _own: Dict[str, float] = {}     # lunghezze proprie dell'animazione in uso
+
+    @property
+    def length(self) -> float:
+        return self._own.get(self.name, self.base_length)
+
+    @length.setter
+    def length(self, value: float):
+        if self.name in self._own:
+            self._own[self.name] = value
+        else:
+            self.base_length = value
 
     def __init__(self, name: str, length: float = 10.0, angle: float = 0.0,
                  order: int = 0, parent: Optional['Bone'] = None):
         self.name = name
-        self.length = length
+        self.base_length = length
         self.angle = angle          # relative to parent (radians)
         self.order = order          # draw z-order
         self.parent = parent
@@ -58,6 +74,12 @@ class Skeleton:
                 parent.children.append(child)
         del self.bones[name]
         return True
+
+    def use_lengths(self, anim: Optional['Animation']):
+        """Usa le lunghezze delle ossa proprie di un'animazione."""
+        own = anim.bone_lengths if anim is not None else {}
+        for bone in self.bones.values():
+            bone._own = own
 
     def resolve(self, origin_x: float = 0.0, origin_y: float = 0.0):
         """Compute world positions for all bones from root."""
@@ -169,6 +191,7 @@ class Animation:
         self.loop = True
         self.keyframes: List[Keyframe] = []
         self.part_bindings: Optional[List[PartBinding]] = None  # None = use all parts (legacy)
+        self.bone_lengths: Dict[str, float] = {}  # ossa con lunghezza propria
         self.skip_last_kf = False  # skip last frame in loop if it has a keyframe
         self.flip_h = False  # mirror: flip rendered output horizontally
         # FOR-loop region: repeat a sub-range of frames
@@ -370,8 +393,10 @@ class SkeletonProject:
             off_x, off_y = anim.get_offset_at(frame)
             bindings = anim.part_bindings
             anim_flip_h = anim.flip_h
+            self.skeleton.use_lengths(anim)
         else:
             pose = {}
+            self.skeleton.use_lengths(None)
 
         # Apply pose to skeleton
         for bone_name, angle in pose.items():

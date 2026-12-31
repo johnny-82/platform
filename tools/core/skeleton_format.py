@@ -53,7 +53,7 @@ class SkeletonFormat:
             bones.append({
                 'name': bone.name,
                 'parent': bone.parent.name if bone.parent else None,
-                'length': bone.length,
+                'length': bone.base_length,
                 'angle': bone.angle,
                 'order': bone.order,
             })
@@ -131,6 +131,7 @@ class SkeletonFormat:
             'loop': anim.loop,
             'skip_last_kf': anim.skip_last_kf,
             'flip_h': anim.flip_h,
+            **({'bone_lengths': dict(anim.bone_lengths)} if anim.bone_lengths else {}),
             **(({'loop_start': anim.loop_start, 'loop_end': anim.loop_end,
                  'loop_count': anim.loop_count} if anim.has_loop_region() else {})),
             'keyframes': [
@@ -166,6 +167,7 @@ class SkeletonFormat:
         anim.loop = data.get('loop', True)
         anim.skip_last_kf = data.get('skip_last_kf', False)
         anim.flip_h = data.get('flip_h', False)
+        anim.bone_lengths = {k: float(v) for k, v in data.get('bone_lengths', {}).items()}
         anim.loop_start = data.get('loop_start', None)
         anim.loop_end = data.get('loop_end', None)
         anim.loop_count = data.get('loop_count', 1)
