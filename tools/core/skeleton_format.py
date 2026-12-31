@@ -138,6 +138,7 @@ class SkeletonFormat:
                 {
                     'frame': kf.frame_index,
                     'angles': kf.bone_angles,
+                    **({'scales': dict(kf.bone_scales)} if kf.bone_scales else {}),
                     'easing': kf.easing,
                     'offset': [kf.offset_x, kf.offset_y],
                     **(({'ghost_of': kf.ghost_of} if kf.ghost_of is not None else {})),
@@ -174,6 +175,7 @@ class SkeletonFormat:
         for kfd in data.get('keyframes', []):
             kf = Keyframe(kfd.get('frame', 0))
             kf.bone_angles = {k: float(v) for k, v in kfd.get('angles', {}).items()}
+            kf.bone_scales = {k: float(v) for k, v in kfd.get('scales', {}).items()}
             kf.easing = kfd.get('easing', 'linear')
             off = kfd.get('offset', [0, 0])
             kf.offset_x, kf.offset_y = float(off[0]), float(off[1])

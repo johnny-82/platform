@@ -28,6 +28,7 @@ class Bone:
                  order: int = 0, parent: Optional['Bone'] = None):
         self.name = name
         self.base_length = length
+        self.scale = 1.0            # scorcio del fotogramma: accorcia osso e parti
         self.angle = angle          # relative to parent (radians)
         self.order = order          # draw z-order
         self.parent = parent
@@ -39,8 +40,9 @@ class Bone:
 
     def endpoint(self) -> Tuple[float, float]:
         """Tip position of this bone (where children attach)."""
-        return (self.world_x + math.cos(self.world_angle) * self.length,
-                self.world_y + math.sin(self.world_angle) * self.length)
+        reach = self.length * self.scale
+        return (self.world_x + math.cos(self.world_angle) * reach,
+                self.world_y + math.sin(self.world_angle) * reach)
 
 
 class Skeleton:
@@ -80,6 +82,15 @@ class Skeleton:
         own = anim.bone_lengths if anim is not None else {}
         for bone in self.bones.values():
             bone._own = own
+
+    def use_scales(self, scales: Dict[str, float]):
+        """Applica lo scorcio (1 = nessuno) alle ossa."""
+        for bone in self.bones.values():
+            bone.scale = scales.get(bone.name, 1.0)
+
+    def get_scales(self) -> Dict[str, float]:
+        """Scorcio attuale delle ossa, solo dove c'è."""
+        return {n: b.scale for n, b in self.bones.items() if b.scale != 1.0}
 
     def resolve(self, origin_x: float = 0.0, origin_y: float = 0.0):
         """Compute world positions for all bones from root."""
@@ -166,14 +177,21 @@ class Keyframe:
     def __init__(self, frame_index: int = 0):
         self.frame_index = frame_index
         self.bone_angles: Dict[str, float] = {}  # bone_name -> angle
+        self.bone_scales: Dict[str, float] = {}  # scorcio, solo se diverso da 1
         self.offset_x: float = 0.0  # per-keyframe origin offset
         self.offset_y: float = 0.0
         self.easing = 'linear'
         self.ghost_of: Optional[int] = None  # frame_index of source KF, or None
         self.ghost_swap: bool = False  # ghost con le ossa *_l e *_r scambiate
 
+    def swap_scales(self):
+        other = {'_l': '_r', '_r': '_l'}
+        self.bone_scales = {(n[:-2] + other[n[-2:]] if n[-2:] in other else n): v
+                            for n, v in self.bone_scales.items()}
+
     def swap_left_right(self):
-        """Scambia le rotazioni delle ossa *_l con quelle *_r."""
+        """Scambia rotazioni e scorcio delle ossa *_l con quelle *_r."""
+        self.swap_scales()
         angles = self.bone_angles
         for left in [bn for bn in angles if bn.endswith('_l')]:
             right = left[:-2] + '_r'
@@ -229,7 +247,8 @@ class Animation:
         return eff_frame - loop_len * (self.loop_count - 1)
 
     def add_keyframe(self, frame_index: int, bone_angles: Dict[str, float],
-                     offset_x: float = 0.0, offset_y: float = 0.0) -> Keyframe:
+                     offset_x: float = 0.0, offset_y: float = 0.0,
+                     bone_scales: Optional[Dict[str, float]] = None) -> Keyframe:
         # Preserve offset from existing keyframe at same index if not specified
         for old_kf in self.keyframes:
             if old_kf.frame_index == frame_index:
@@ -240,6 +259,7 @@ class Animation:
         self.keyframes = [kf for kf in self.keyframes if kf.frame_index != frame_index]
         kf = Keyframe(frame_index)
         kf.bone_angles = dict(bone_angles)
+        kf.bone_scales = dict(bone_scales or {})
         kf.offset_x = offset_x
         kf.offset_y = offset_y
         self.keyframes.append(kf)
@@ -298,6 +318,7 @@ class Animation:
                         return src
                     swapped = Keyframe(src.frame_index)
                     swapped.bone_angles = dict(src.bone_angles)
+                    swapped.bone_scales = dict(src.bone_scales)
                     swapped.offset_x = src.offset_x
                     swapped.offset_y = src.offset_y
                     swapped.swap_left_right()
@@ -323,6 +344,16 @@ class Animation:
             diff = math.atan2(math.sin(b - a), math.cos(b - a))
             result[bone_name] = a + diff * t
         return result
+
+    def get_scales_at(self, frame: float) -> Dict[str, float]:
+        """Interpolate bone foreshortening at given frame."""
+        kf_before, kf_after, t = self._find_surrounding(frame)
+        if kf_before is None:
+            return {}
+        a = self._resolve_kf(kf_before).bone_scales
+        b = self._resolve_kf(kf_after).bone_scales
+        return {n: a.get(n, 1.0) + (b.get(n, 1.0) - a.get(n, 1.0)) * t
+                for n in set(a) | set(b)}
 
     def get_offset_at(self, frame: float) -> Tuple[float, float]:
         """Interpolate origin offset at given frame."""
@@ -394,9 +425,11 @@ class SkeletonProject:
             bindings = anim.part_bindings
             anim_flip_h = anim.flip_h
             self.skeleton.use_lengths(anim)
+            self.skeleton.use_scales(anim.get_scales_at(frame))
         else:
             pose = {}
             self.skeleton.use_lengths(None)
+            self.skeleton.use_scales({})
 
         # Apply pose to skeleton
         for bone_name, angle in pose.items():
@@ -472,6 +505,13 @@ class SkeletonProject:
         rot_corners = [(math.cos(angle) * cx - math.sin(angle) * cy,
                         math.sin(angle) * cx + math.cos(angle) * cy)
                        for cx, cy in corners]
+        # Scorcio: la parte si schiaccia lungo la direzione dell'osso
+        ux, uy = math.cos(bone.world_angle), math.sin(bone.world_angle)
+        grow = bone.scale - 1.0
+        stretch = 1.0 / bone.scale - 1.0
+        rot_corners = [(cx + ux * (cx * ux + cy * uy) * grow,
+                        cy + uy * (cx * ux + cy * uy) * grow)
+                       for cx, cy in rot_corners]
         min_rx = min(c[0] for c in rot_corners)
         max_rx = max(c[0] for c in rot_corners)
         min_ry = min(c[1] for c in rot_corners)
@@ -484,6 +524,9 @@ class SkeletonProject:
                         continue
                     dx = out_x - bx
                     dy = out_y - by
+                    along = (dx * ux + dy * uy) * stretch
+                    dx += ux * along
+                    dy += uy * along
                     sx = cos_a * dx - sin_a * dy + ax
                     sy = sin_a * dx + cos_a * dy + ay
                     ix = int(round(sx))
@@ -516,6 +559,9 @@ class SkeletonProject:
                             sub_y = out_y - 0.5 + (sj + 0.5) / scale
                             dx = sub_x - bx
                             dy = sub_y - by
+                            along = (dx * ux + dy * uy) * stretch
+                            dx += ux * along
+                            dy += uy * along
                             wx = cos_a * dx - sin_a * dy + ax
                             wy = sin_a * dx + cos_a * dy + ay
                             ipx = int(wx * scale)
@@ -547,6 +593,9 @@ class SkeletonProject:
                             # Fallback: just pick center sample
                             cx = out_x - bx
                             cy = out_y - by
+                            along = (cx * ux + cy * uy) * stretch
+                            cx += ux * along
+                            cy += uy * along
                             sx = cos_a * cx - sin_a * cy + ax
                             sy = sin_a * cx + cos_a * cy + ay
                             ix = int(round(sx * scale))

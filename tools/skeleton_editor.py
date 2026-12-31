@@ -344,6 +344,8 @@ class SkeletonEditorApp:
                 # Reset root angle to 0 if not in pose (old keyframes without root)
                 if "root" not in pose:
                     self.project.skeleton.root.angle = 0.0
+                self.project.skeleton.use_scales(
+                    anim.get_scales_at(self.timeline.current_frame))
                 self.project.skeleton.resolve(self.project.origin_x + off_x, self.project.origin_y + off_y)
         else:
             self.project.current_off_x = 0.0
@@ -885,6 +887,28 @@ class SkeletonEditorApp:
                     self.screen.blit(t, t.get_rect(center=rect.center),
                                      area=pygame.Rect(0, 0, rect.w - 6, rect.h))
 
+                    # Row 7: scorcio, solo nel keyframe corrente
+                    edit_y += 22
+                    kf = self._get_current_keyframe()
+                    can_edit = kf is not None and kf.ghost_of is None
+                    lbl = self.font_small.render(
+                        f"Scorcio: {bone.scale * 100:.0f}%", True,
+                        (200, 200, 200) if can_edit else (100, 100, 100))
+                    self.screen.blit(lbl, (tx + 5, edit_y + 2))
+                    if can_edit:
+                        for key, sym, x, w in [("sc-", "-", 120, 22), ("sc+", "+", 144, 22),
+                                               ("sc--", "--", 175, 26), ("sc++", "++", 203, 26)]:
+                            rect = pygame.Rect(tx + x, edit_y, w, 18)
+                            self._bone_edit_rects[key] = rect
+                            pygame.draw.rect(self.screen, (60, 60, 80), rect)
+                            pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
+                            t = self.font_small.render(sym, True, (255, 255, 255))
+                            self.screen.blit(t, t.get_rect(center=rect.center))
+                    else:
+                        hint = self.font_small.render(
+                            "(ghost)" if kf else "(serve un keyframe)", True, (120, 100, 80))
+                        self.screen.blit(hint, (tx + 120, edit_y + 2))
+
         else:
             hint = self.font_small.render("Seleziona un osso per editarlo", True, (80, 80, 80))
             self.screen.blit(hint, (tx + 5, edit_y + 5))
@@ -1139,6 +1163,7 @@ class SkeletonEditorApp:
                 # Update existing keyframe with current bone angles
                 for bn, bone in self.project.skeleton.bones.items():
                     kf.bone_angles[bn] = bone.angle
+                kf.bone_scales = self.project.skeleton.get_scales()
                 self.dirty = True
                 return
 
@@ -1270,7 +1295,8 @@ class SkeletonEditorApp:
                 angles = {}
                 for bn, bone in self.project.skeleton.bones.items():
                     angles[bn] = bone.angle
-                anim.add_keyframe(self.timeline.current_frame, angles)
+                anim.add_keyframe(self.timeline.current_frame, angles,
+                                  bone_scales=self.project.skeleton.get_scales())
                 self.dirty = True
 
     # -- Toolbar actions --
@@ -1392,6 +1418,7 @@ class SkeletonEditorApp:
         frames = []
         # Save current bone state
         saved_angles = {bn: b.angle for bn, b in self.project.skeleton.bones.items()}
+        saved_scales = self.project.skeleton.get_scales()
         eff_total = anim.get_effective_total_frames()
         export_count = eff_total
         if anim.skip_last_kf and anim.loop and anim.keyframes:
@@ -1405,6 +1432,7 @@ class SkeletonEditorApp:
         for bn, a in saved_angles.items():
             if bn in self.project.skeleton.bones:
                 self.project.skeleton.bones[bn].angle = a
+        self.project.skeleton.use_scales(saved_scales)
         self.project.skeleton.resolve(self.project.origin_x + self.project.current_off_x,
                                        self.project.origin_y + self.project.current_off_y)
         return frames
@@ -1612,6 +1640,8 @@ class SkeletonEditorApp:
                 self.project.skeleton.remove_bone(self.bone_editor.selected_bone)
                 for anim in self.project.animations:
                     anim.bone_lengths.pop(self.bone_editor.selected_bone, None)
+                    for kf in anim.keyframes:
+                        kf.bone_scales.pop(self.bone_editor.selected_bone, None)
                 self.bone_editor.selected_bone = None
                 self.dirty = True
 
@@ -1656,6 +1686,11 @@ class SkeletonEditorApp:
                     del anim.bone_lengths[sel]      # torna a quella comune
                 else:
                     anim.bone_lengths[sel] = bone.length
+        elif key in ('sc-', 'sc+', 'sc--', 'sc++'):
+            step = 0.1 if len(key) == 4 else 0.01
+            if '-' in key:
+                step = -step
+            bone.scale = round(max(0.1, min(2.0, bone.scale + step)), 2)
         elif key == 'len-':
             bone.length = max(0.1, bone.length - 0.1)
         elif key == 'len+':
@@ -1715,6 +1750,8 @@ class SkeletonEditorApp:
             for kf in anim.keyframes:
                 if sel in kf.bone_angles:
                     kf.bone_angles[new_name] = kf.bone_angles.pop(sel)
+                if sel in kf.bone_scales:
+                    kf.bone_scales[new_name] = kf.bone_scales.pop(sel)
             if anim.part_bindings:
                 for b in anim.part_bindings:
                     if b.bone_name == sel:

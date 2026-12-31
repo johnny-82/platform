@@ -30,6 +30,7 @@ class BoneEditor:
         self.selected_bone = None  # bone name
         self.dragging_bone = False
         self.drag_length = False  # Ctrl+drag = adjust length
+        self.drag_scale = False   # Shift+drag = scorcio
 
         # View offset in world units (allows panning / cursor-centered zoom)
         self.view_offset_x = 0.0
@@ -183,6 +184,7 @@ class BoneEditor:
             self.selected_bone = best_bone.name
             self.dragging_bone = True
             self.drag_length = bool(mods & pygame.KMOD_CTRL)
+            self.drag_scale = bool(mods & pygame.KMOD_SHIFT)
             return True
 
         # Check bone lines
@@ -221,7 +223,12 @@ class BoneEditor:
             # Adjust length
             dx = wx - bone.world_x
             dy = wy - bone.world_y
-            bone.length = max(1, math.hypot(dx, dy))
+            bone.length = max(1, math.hypot(dx, dy) / bone.scale)
+        elif self.drag_scale and bone.length > 0:
+            # Scorcio: la direzione resta quella, cambia quanto l'osso appare lungo
+            reach = ((wx - bone.world_x) * math.cos(bone.world_angle) +
+                     (wy - bone.world_y) * math.sin(bone.world_angle))
+            bone.scale = round(max(0.1, min(2.0, reach / bone.length)), 2)
         else:
             # Adjust angle
             dx = wx - bone.world_x

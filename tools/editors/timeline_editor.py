@@ -41,6 +41,7 @@ class TimelineEditor:
         self._dragging_scrubber = False
         self._scroll_offset = 0
         self._clipboard_angles = None  # copied keyframe bone angles
+        self._clipboard_scales = {}
         self._clipboard_offset = (0.0, 0.0)  # copied keyframe offset
         self._ghost_picking = False  # True when waiting for user to click source KF
         self._dragging_loop_start = False
@@ -324,7 +325,8 @@ class TimelineEditor:
             for bone_name, bone in skeleton.bones.items():
                 if bone_name != "root":
                     angles[bone_name] = bone.angle
-            animation.add_keyframe(self.current_frame, angles)
+            animation.add_keyframe(self.current_frame, angles,
+                                   bone_scales=skeleton.get_scales())
         elif label == "- KF":
             animation.remove_keyframe(self.current_frame)
         elif label == "<<":
@@ -346,13 +348,15 @@ class TimelineEditor:
             for kf in animation.keyframes:
                 if kf.frame_index == self.current_frame:
                     self._clipboard_angles = dict(kf.bone_angles)
+                    self._clipboard_scales = dict(kf.bone_scales)
                     self._clipboard_offset = (kf.offset_x, kf.offset_y)
                     break
         elif label == "Incolla":
             # Paste copied keyframe at current frame
             if self._clipboard_angles is not None:
                 animation.add_keyframe(self.current_frame, dict(self._clipboard_angles),
-                                       self._clipboard_offset[0], self._clipboard_offset[1])
+                                       self._clipboard_offset[0], self._clipboard_offset[1],
+                                       self._clipboard_scales)
                 # Apply pasted angles to skeleton
                 for bone_name, angle in self._clipboard_angles.items():
                     if bone_name in skeleton.bones:
@@ -461,6 +465,7 @@ class TimelineEditor:
                 else:
                     new_angles[bn] = -src_angle
             kf.bone_angles = new_angles
+            kf.swap_scales()
             kf.offset_x = -kf.offset_x
         else:
             new_angles = {}
