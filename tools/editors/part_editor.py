@@ -44,6 +44,7 @@ class PartEditor:
         self.mirror_y = False   # disegno simmetrico su/giù
         self.zoom = 12
         self.canvas: Optional[DrawingCanvas] = None
+        self._canvas_part = None    # parte a cui appartiene il disegno nel canvas
         self.current_part_idx = -1
         self.part_scroll = 0
 
@@ -88,12 +89,17 @@ class PartEditor:
             self.zoom = max(4, min(20, max_zoom))
             self.canvas = DrawingCanvas(pw, ph, zoom=self.zoom)
             self.canvas.load_data(part.pixels)
+            self._canvas_part = part
         else:
             self.canvas = None
+            self._canvas_part = None
 
     def _sync_part_from_canvas(self, parts: list):
         if self.canvas and 0 <= self.current_part_idx < len(parts):
-            parts[self.current_part_idx].pixels = self.canvas.copy_data()
+            # Dopo "Carica" lo stesso indice è di un'altra parte: scriverci
+            # il vecchio disegno la rovinerebbe
+            if parts[self.current_part_idx] is self._canvas_part:
+                self._canvas_part.pixels = self.canvas.copy_data()
 
     def select_part(self, idx: int, parts: list):
         self._sync_part_from_canvas(parts)
@@ -103,6 +109,11 @@ class PartEditor:
 
     def render(self, surface: pygame.Surface, parts: list, bones_dict: dict,
                palette_colors: list):
+        # Progetto appena caricato o sostituito: il canvas va riallineato
+        current = (parts[self.current_part_idx]
+                   if 0 <= self.current_part_idx < len(parts) else None)
+        if current is not self._canvas_part:
+            self._sync_canvas(parts)
         self._ensure_shade_luts(palette_colors)
         panel = pygame.Rect(self.panel_x, self.panel_y, self.panel_w, self.panel_h)
         pygame.draw.rect(surface, self.COLOR_BG, panel)

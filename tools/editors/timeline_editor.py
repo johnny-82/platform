@@ -93,6 +93,7 @@ class TimelineEditor:
             ("OY-", (70, 70, 90)),
             ("OY+", (70, 70, 90)),
             ("Swap L-R", (120, 90, 60)),
+            ("Arti R>L", (120, 90, 60)),
             ("FlipH", (90, 80, 60)),
             ("FlipV", (90, 80, 60)),
             ("Ghost", (60, 140, 140) if self._ghost_picking else (60, 100, 120)),
@@ -377,6 +378,9 @@ class TimelineEditor:
             animation.skip_last_kf = not animation.skip_last_kf
         elif label == "Swap L-R":
             self._swap_left_right(animation, skeleton)
+        elif label == "Arti R>L":
+            half = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+            self._copy_limbs_right_to_left(animation, skeleton, half)
         elif label == "FlipH":
             self._flip_keyframe(animation, skeleton, horizontal=True)
         elif label == "FlipV":
@@ -428,6 +432,31 @@ class TimelineEditor:
         for bn, angle in animation._resolve_kf(kf).bone_angles.items():
             if bn in skeleton.bones:
                 skeleton.bones[bn].angle = angle
+
+    def _copy_limbs_right_to_left(self, animation, skeleton, half_cycle: bool):
+        """Copia gli arti destri (*_r) sui sinistri (*_l) in tutti i keyframe,
+        specchiati: per le viste di spalle o di fronte.
+        Ordine invertito (l'ultimo sul primo) oppure, con half_cycle, lo
+        stesso ordine spostato di mezzo ciclo. I ghost seguono la sorgente."""
+        kfs = [k for k in animation.keyframes if k.ghost_of is None]
+        n = len(kfs)
+        # Copia prima di scrivere: ogni keyframe è sia sorgente che destinazione
+        src = [(dict(k.bone_angles), dict(k.bone_scales)) for k in kfs]
+        pairs = [(bn, bn[:-2] + '_l') for bn in skeleton.bones
+                 if bn.endswith('_r') and bn[:-2] + '_l' in skeleton.bones]
+        for i, kf in enumerate(kfs):
+            angles, scales = src[(i + n // 2) % n if half_cycle else n - 1 - i]
+            for right, left in pairs:
+                if right in angles:
+                    parent = skeleton.bones[left].parent
+                    base = math.pi if parent.name == "root" else 0.0
+                    kf.bone_angles[left] = base - angles[right]
+                kf.bone_scales.pop(left, None)
+                if right in scales:
+                    kf.bone_scales[left] = scales[right]
+        for right, left in pairs:
+            if right in animation.bone_lengths:
+                animation.bone_lengths[left] = animation.bone_lengths[right]
 
     def _flip_keyframe(self, animation, skeleton, horizontal: bool):
         """Flip bone angles in current keyframe.

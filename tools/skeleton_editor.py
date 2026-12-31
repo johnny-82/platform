@@ -319,13 +319,30 @@ class SkeletonEditorApp:
     # -- Main loop --
 
     def run(self):
-        while self.running:
-            dt = self.clock.tick(60) / 1000.0
-            self._handle_events()
-            self._update(dt)
-            self._render()
-            pygame.display.flip()
+        try:
+            while self.running:
+                dt = self.clock.tick(60) / 1000.0
+                self._handle_events()
+                self._update(dt)
+                self._render()
+                pygame.display.flip()
+        except Exception:
+            self._emergency_save()
+            raise
         pygame.quit()
+
+    def _emergency_save(self):
+        """Dopo un errore imprevisto salva il lavoro in un file a parte,
+        senza toccare il progetto."""
+        if not self.dirty:
+            return
+        base = Path(self.skel_filepath) if self.skel_filepath else self.assets_path / "senza_nome.skel"
+        path = base.with_name(base.stem + "_recupero.skel")
+        try:
+            if SkeletonFormat.save(str(path), self.project):
+                print(f"ERRORE: il lavoro non salvato è in {path}")
+        except Exception as e:
+            print(f"ERRORE: salvataggio di emergenza fallito: {e}")
 
     def _update(self, dt: float):
         anim = self._current_animation()
