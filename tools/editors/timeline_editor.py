@@ -91,6 +91,7 @@ class TimelineEditor:
             ("OX+", (70, 70, 90)),
             ("OY-", (70, 70, 90)),
             ("OY+", (70, 70, 90)),
+            ("Swap L-R", (120, 90, 60)),
             ("FlipH", (90, 80, 60)),
             ("FlipV", (90, 80, 60)),
             ("Ghost", (60, 140, 140) if self._ghost_picking else (60, 100, 120)),
@@ -177,6 +178,7 @@ class TimelineEditor:
 
         # Ghost connection U-arrows (drawn below the track)
         COLOR_GHOST = (80, 200, 200)
+        COLOR_GHOST_SWAP = (240, 150, 60)   # ghost con Swap L-R
         ghost_pairs = []
         for kf in animation.keyframes:
             if kf.ghost_of is None:
@@ -186,19 +188,19 @@ class TimelineEditor:
             if (gx < self._track_x and sx_src < self._track_x) or \
                (gx > self._track_x + self._track_w and sx_src > self._track_x + self._track_w):
                 continue
-            ghost_pairs.append((gx, sx_src))
+            ghost_pairs.append((gx, sx_src, COLOR_GHOST_SWAP if kf.ghost_swap else COLOR_GHOST))
         # Sort by span width so narrower arrows get closer rows
         ghost_pairs.sort(key=lambda p: abs(p[1] - p[0]))
         arrow_base_y = track_y + 42  # just below the track
         arrow_row_h = 6  # vertical spacing between arrow rows
-        for row_idx, (gx, sx_src) in enumerate(ghost_pairs):
+        for row_idx, (gx, sx_src, ghost_color) in enumerate(ghost_pairs):
             mid_y = arrow_base_y + 4 + row_idx * arrow_row_h
             # U-shape: down from ghost KF, horizontal, up to source KF
-            pygame.draw.line(surface, COLOR_GHOST, (gx, track_y + 38), (gx, mid_y), 1)
-            pygame.draw.line(surface, COLOR_GHOST, (gx, mid_y), (sx_src, mid_y), 1)
-            pygame.draw.line(surface, COLOR_GHOST, (sx_src, mid_y), (sx_src, track_y + 38), 1)
+            pygame.draw.line(surface, ghost_color, (gx, track_y + 38), (gx, mid_y), 1)
+            pygame.draw.line(surface, ghost_color, (gx, mid_y), (sx_src, mid_y), 1)
+            pygame.draw.line(surface, ghost_color, (sx_src, mid_y), (sx_src, track_y + 38), 1)
             # Arrow head at source end (top of the ascending line)
-            pygame.draw.polygon(surface, COLOR_GHOST,
+            pygame.draw.polygon(surface, ghost_color,
                 [(sx_src - 3, track_y + 42), (sx_src + 3, track_y + 42), (sx_src, track_y + 38)])
 
         # Keyframe diamonds
@@ -207,7 +209,7 @@ class TimelineEditor:
             if fx < self._track_x or fx > self._track_x + self._track_w:
                 continue
             if kf.ghost_of is not None:
-                color = COLOR_GHOST
+                color = COLOR_GHOST_SWAP if kf.ghost_swap else COLOR_GHOST
             elif kf.frame_index == self.current_frame:
                 color = self.COLOR_KF_SELECTED
             else:
@@ -244,7 +246,7 @@ class TimelineEditor:
                 ghost_info = f"  Ghost di KF @{kf_at_current.ghost_of + 1}"
                 resolved = animation._resolve_kf(kf_at_current)
                 if resolved is not kf_at_current:
-                    off_str = ghost_info
+                    off_str = ghost_info + ("  + Swap L-R" if kf_at_current.ghost_swap else "")
                 else:
                     off_str = f"  Ghost di KF @{kf_at_current.ghost_of + 1} (sorgente non trovata!)"
             elif kf_at_current.offset_x != 0 or kf_at_current.offset_y != 0:
@@ -280,6 +282,7 @@ class TimelineEditor:
                             for cur_kf in animation.keyframes:
                                 if cur_kf.frame_index == self.current_frame:
                                     cur_kf.ghost_of = kf.frame_index
+                                    cur_kf.ghost_swap = False
                                     break
                         self._ghost_picking = False
                         return True
@@ -368,6 +371,8 @@ class TimelineEditor:
             self._adjust_kf_offset(animation, label)
         elif label == "SkipLast":
             animation.skip_last_kf = not animation.skip_last_kf
+        elif label == "Swap L-R":
+            self._swap_left_right(animation, skeleton)
         elif label == "FlipH":
             self._flip_keyframe(animation, skeleton, horizontal=True)
         elif label == "FlipV":
@@ -401,6 +406,24 @@ class TimelineEditor:
         else:
             # Enter picking mode: next KF diamond click sets ghost source
             self._ghost_picking = True
+
+    def _swap_left_right(self, animation, skeleton):
+        """Scambia le rotazioni delle ossa *_l con quelle *_r nel keyframe
+        corrente. A differenza di FlipH il personaggio non cambia verso:
+        serve a ricavare il secondo passo di camminata e corsa dal primo."""
+        kf = next((k for k in animation.keyframes
+                   if k.frame_index == self.current_frame), None)
+        if kf is None:
+            return
+        if kf.ghost_of is not None:
+            # Su un ghost fa da filtro: la posa resta legata alla sorgente
+            kf.ghost_swap = not kf.ghost_swap
+        else:
+            kf.swap_left_right()
+        # Mostra subito la nuova posa
+        for bn, angle in animation._resolve_kf(kf).bone_angles.items():
+            if bn in skeleton.bones:
+                skeleton.bones[bn].angle = angle
 
     def _flip_keyframe(self, animation, skeleton, horizontal: bool):
         """Flip bone angles in current keyframe.

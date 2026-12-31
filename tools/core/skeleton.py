@@ -148,6 +148,15 @@ class Keyframe:
         self.offset_y: float = 0.0
         self.easing = 'linear'
         self.ghost_of: Optional[int] = None  # frame_index of source KF, or None
+        self.ghost_swap: bool = False  # ghost con le ossa *_l e *_r scambiate
+
+    def swap_left_right(self):
+        """Scambia le rotazioni delle ossa *_l con quelle *_r."""
+        angles = self.bone_angles
+        for left in [bn for bn in angles if bn.endswith('_l')]:
+            right = left[:-2] + '_r'
+            if right in angles:
+                angles[left], angles[right] = angles[right], angles[left]
 
 
 class Animation:
@@ -257,11 +266,19 @@ class Animation:
         return kf_before, kf_after, t
 
     def _resolve_kf(self, kf: 'Keyframe') -> 'Keyframe':
-        """Resolve ghost reference: return the source KF if ghost, else self."""
+        """Resolve ghost reference: return the source KF if ghost, else self.
+        Con ghost_swap restituisce una copia della sorgente a lati scambiati."""
         if kf.ghost_of is not None:
             for src in self.keyframes:
                 if src.frame_index == kf.ghost_of and src.ghost_of is None:
-                    return src
+                    if not kf.ghost_swap:
+                        return src
+                    swapped = Keyframe(src.frame_index)
+                    swapped.bone_angles = dict(src.bone_angles)
+                    swapped.offset_x = src.offset_x
+                    swapped.offset_y = src.offset_y
+                    swapped.swap_left_right()
+                    return swapped
         return kf
 
     def get_pose_at(self, frame: float) -> Dict[str, float]:

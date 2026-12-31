@@ -140,6 +140,7 @@ class SkeletonFormat:
                     'easing': kf.easing,
                     'offset': [kf.offset_x, kf.offset_y],
                     **(({'ghost_of': kf.ghost_of} if kf.ghost_of is not None else {})),
+                    **({'ghost_swap': True} if kf.ghost_of is not None and kf.ghost_swap else {}),
                 }
                 for kf in anim.keyframes
             ],
@@ -175,6 +176,7 @@ class SkeletonFormat:
             off = kfd.get('offset', [0, 0])
             kf.offset_x, kf.offset_y = float(off[0]), float(off[1])
             kf.ghost_of = kfd.get('ghost_of', None)
+            kf.ghost_swap = kfd.get('ghost_swap', False)
             anim.keyframes.append(kf)
         anim.keyframes.sort(key=lambda k: k.frame_index)
         if 'part_bindings' in data:
