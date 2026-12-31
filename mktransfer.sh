@@ -57,6 +57,12 @@ if [ -f assets/player.spr ]; then
   echo "  ✓ PLAYER.SPR (sprite sheet)"
 fi
 
+# Copy enemy sprite (.spr format)
+if [ -f assets/nemico01.spr ]; then
+  mcopy -i platform.img assets/nemico01.spr "::ASSETS/NEMICO01.SPR"
+  echo "  ✓ NEMICO01.SPR (enemy sprite)"
+fi
+
 # Copy bitmap font (.fnt format)
 if [ -f assets/font.fnt ]; then
   mcopy -i platform.img assets/font.fnt "::ASSETS/FONT.FNT"

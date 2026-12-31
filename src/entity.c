@@ -81,6 +81,63 @@ void update_entity_animation(Entity *e) {
     }
 }
 
+#define ENEMY_WALLS (TILE_SOLID | TILE_BREAKABLE)
+#define ENEMY_FLOOR (TILE_SOLID | TILE_PLATFORM | TILE_BREAKABLE)
+
+/* Appoggia l'entità sul pavimento */
+void place_on_floor(Entity *e, Tilemap *map) {
+    int ts, world_h, start_y;
+
+    if (e == NULL || map == NULL) return;
+    ts = map->tile_size;
+    world_h = map->header.height * ts;
+
+    /* Piedi sul bordo superiore di una riga di tile */
+    e->y = (e->y + e->h) / ts * ts - e->h;
+    start_y = e->y;
+
+    /* Dentro un muro: sale, al massimo della propria altezza */
+    while (check_tilemap_collision(map, 0, e->x, e->y, e->w, e->h, ENEMY_WALLS)) {
+        if (e->y - ts < 0 || start_y - e->y >= e->h) {
+            e->y = start_y;
+            return;
+        }
+        e->y -= ts;
+    }
+    /* Sospesa: scende fino al primo pavimento */
+    while (e->y + e->h < world_h &&
+           !check_tilemap_collision(map, 0, e->x, e->y + e->h, e->w, 1, ENEMY_FLOOR))
+        e->y += ts;
+}
+
+/* Pattuglia: cammina e si gira davanti a muri e bordi */
+void update_enemy(Entity *e, Tilemap *map) {
+    int speed, nx, front;
+
+    if (e == NULL || map == NULL) return;
+
+    if (e->timer > 0) {
+        e->timer--;
+        e->vx = 0;
+        return;
+    }
+
+    speed = (e->subtype > 0) ? e->subtype : 1;
+    e->vx = e->facing ? -speed : speed;
+    nx = e->x + e->vx;
+    front = e->facing ? nx : nx + e->w - 1;
+
+    if (nx < 0 || nx + e->w > map->header.width * map->tile_size ||
+        check_tilemap_collision(map, 0, nx, e->y, e->w, e->h, ENEMY_WALLS) ||
+        !check_tilemap_collision(map, 0, front, e->y + e->h, 1, 1, ENEMY_FLOOR)) {
+        e->facing = !e->facing;
+        e->timer = e->param3;
+        e->vx = 0;
+        return;
+    }
+    e->x = nx;
+}
+
 /* Update player animation based on state */
 void update_player_animation(Entity *p) {
     if (p == NULL || p->type == ENT_NONE || !p->active) return;

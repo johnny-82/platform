@@ -145,6 +145,16 @@ Entity* spawn_entity(int type, int x, int y, SpriteSheet *spr);
 /* Advance animation frame if entity is moving */
 void update_entity_animation(Entity *e);
 
+/* Nemico: subtype = velocità (px/tick, 0 = 1), param1 = vita (0 = 1),
+   param3 = pausa in tick quando si gira. */
+
+/* Appoggia l'entità sul pavimento: la alza se è dentro un muro,
+   la abbassa se è sospesa. */
+void place_on_floor(Entity *e, Tilemap *map);
+
+/* Pattuglia: cammina e si gira davanti a muri e bordi */
+void update_enemy(Entity *e, Tilemap *map);
+
 /* Update player animation based on state (facing, crouching, interacting) */
 void update_player_animation(Entity *p);
 

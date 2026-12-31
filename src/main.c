@@ -31,6 +31,7 @@
 #define STATUSBAR_Y   VIEWPORT_H                     /* Y start of status bar */
 #define CAMERA_BIAS   32    /* Camera offset: show more above player */
 #define PLAYER_MAX_HP 5     /* Max player health */
+#define INVULN_TICKS  27    /* Invulnerabilità dopo un colpo: ~1,5 s */
 
 /* Tilemap */
 Tilemap *tilemap = NULL;
@@ -649,6 +650,7 @@ static int prev_bx[MAX_BULLETS], prev_by[MAX_BULLETS];
 static int bench_mode = 0;      /* "game -t": misure automatiche */
 static int bench_on = 0;        /* camera guidata dalla prova */
 static int bench_cx, bench_cy;
+static int player_invuln = 0;   /* tick rimasti; il giocatore lampeggia */
 
 static int lerp(int a, int b, int alpha) {
     int d = b - a;
@@ -706,6 +708,7 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
         if (e->type == ENT_NONE || !e->active) continue;
         if (e->type == ENT_DOOR || e->type == ENT_SWITCH) continue;     /* sono tile */
         if (e->type == ENT_ITEM && (e->flags & ITEM_HIDDEN)) continue;
+        if (e == player && (player_invuln & 2)) continue;               /* lampeggio */
 
         if (e->sprite != NULL) {
             ew = e->w; eh = e->h;
@@ -878,6 +881,7 @@ void demo_with_background(void) {
     unsigned int frame = 0;
     Entity *player = NULL;
     SpriteSheet *player_spr = NULL;
+    SpriteSheet *enemy_spr = NULL;
     unsigned char palette[768];
     unsigned char player_keys[256];
     int elev_prev_x[MAX_ENTITIES];
@@ -893,6 +897,8 @@ void demo_with_background(void) {
     int player_ammo = 30;
     int player_hp = PLAYER_MAX_HP;
     int player_lives = 3;
+    int start_x, start_y;           /* punto di ripartenza */
+    int game_over = 0;
     int shoot_cooldown = 0;
     FILE *fp = NULL;
     int i = 0;
@@ -970,6 +976,12 @@ void demo_with_background(void) {
         player_spr = load_sprite("assets/player.spr");
     }
 
+    /* Sprite dei nemici (rivolti a destra) */
+    enemy_spr = load_sprite("ASSETS/NEMICO01.SPR");
+    if (enemy_spr == NULL) {
+        enemy_spr = load_sprite("assets/nemico01.spr");
+    }
+
     /* Initialize entity and bullet systems */
     init_entities();
     init_bullets();
@@ -986,6 +998,16 @@ void demo_with_background(void) {
                     player->param1 = obj->param1;
                     player->param2 = obj->param2;
                     player->flags = obj->flags;
+                }
+            }
+            /* Nemici: senza sprite sarebbero invisibili, quindi si saltano */
+            if (obj->type == ENT_ENEMY && enemy_spr != NULL) {
+                Entity *en = spawn_entity(ENT_ENEMY, obj->x, obj->y, enemy_spr);
+                if (en != NULL) {
+                    en->subtype = obj->subtype;  /* velocità in px/tick */
+                    en->health = (obj->param1 > 0) ? obj->param1 : 1;
+                    en->param3 = obj->param3;    /* pausa quando si gira */
+                    en->flags = obj->flags;
                 }
             }
             /* Spawn doors (no sprite — visuals are tilemap tiles) */
@@ -1206,8 +1228,17 @@ void demo_with_background(void) {
         player = spawn_entity(ENT_PLAYER, 160 - 16, 100 - 16, player_spr);
     }
 
+    start_x = start_y = 0;
     if (player != NULL) {
         player->on_ground = 0;
+        start_x = player->x;
+        start_y = player->y;
+    }
+
+    /* Solo ora la mappa è definitiva (ascensori e casse estratti) */
+    for (i = 0; i < MAX_ENTITIES; i++) {
+        if (entities[i].type == ENT_ENEMY)
+            place_on_floor(&entities[i], tilemap);
     }
 
     /* Calculate world bounds from tilemap */
@@ -1242,7 +1273,7 @@ void demo_with_background(void) {
         if (popup_is_active()) {
             if (popup_update()) {
                 /* Popup closed — handle pause menu "Esci" (option 1) */
-                if (popup_get_result() == 1) break;
+                if (popup_get_result() == 1 || game_over) break;
                 snapshot_positions();   /* il riquadro sparisce da solo al prossimo fotogramma */
                 continue;
             }
@@ -1444,6 +1475,12 @@ void demo_with_background(void) {
                 player_ammo--;
                 shoot_cooldown = SHOOT_COOLDOWN;
             }
+        }
+
+        /* Nemici: prima dei proiettili, che così colpiscono la posizione attuale */
+        for (i = 0; i < MAX_ENTITIES; i++) {
+            if (entities[i].type == ENT_ENEMY && entities[i].active)
+                update_enemy(&entities[i], tilemap);
         }
 
         /* Update bullet positions and collisions */
@@ -1865,6 +1902,49 @@ void demo_with_background(void) {
                 e->timer--;
         }
 
+        /* === Danno al giocatore: tile TILE_DAMAGE e contatto coi nemici === */
+        if (player_invuln > 0) {
+            player_invuln--;
+        } else {
+            /* Colonna stretta, come nella fisica. Un pixel in più in basso
+               fa funzionare anche le punte solide su cui si cammina. */
+            int hx = player->x + player->w / 2 - 8;
+            int hurt = check_tilemap_collision(tilemap, 0, hx, player->y,
+                                               16, player->h + 1, TILE_DAMAGE);
+            for (i = 0; i < MAX_ENTITIES && !hurt; i++) {
+                Entity *e = &entities[i];
+                if (e->type != ENT_ENEMY || !e->active) continue;
+                if (hx < e->x + e->w && hx + 16 > e->x &&
+                    player->y < e->y + e->h && player->y + player->h > e->y)
+                    hurt = 1;
+            }
+            if (hurt) {
+                player_hp--;
+                player_invuln = INVULN_TICKS;
+                if (player_hp <= 0) {
+                    player_hp = 0;
+                    player_lives--;
+                    if (player_lives <= 0) {
+                        game_over = 1;
+                        popup_message("GAME OVER", NULL, NULL);
+                    } else {
+                        char msg[HUD_MSG_LEN];
+                        player_hp = PLAYER_MAX_HP;
+                        player->x = start_x;
+                        player->y = start_y;
+                        player->vx = 0;
+                        player->vy = 0;
+                        player->on_ladder = 0;
+                        player->on_ground = 0;
+                        player->timer = 0;
+                        riding_elev = -1;
+                        sprintf(msg, "Vite rimaste: %d", player_lives);
+                        show_hud_message(msg);
+                    }
+                }
+            }
+        }
+
         /* Door/elevator tiles changed: force background rebuild this frame */
         if (tilemap != NULL && tilemap->modified) {
             tilemap->modified = 0;
@@ -1918,6 +1998,7 @@ void demo_with_background(void) {
     free_font(game_font);
     /* Free sprites from entities before releasing */
     if (player_spr != NULL) free_sprite(player_spr);
+    if (enemy_spr != NULL) free_sprite(enemy_spr);
 }
 
 int main(int argc, char **argv) {

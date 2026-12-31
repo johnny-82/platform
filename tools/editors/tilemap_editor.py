@@ -1587,6 +1587,12 @@ class TilemapEditor:
                     ("Fermo:", '_elev_frozen', 'dropdown',
                      [(0, "No"), (1, "Si")]),
                 ]
+            elif obj['type'] == self.ENT_ENEMY:
+                typed_fields = [
+                    ("Velocita':", 'subtype', 'numeric', None),
+                    ("Vita:", 'param1', 'numeric', None),
+                    ("Pausa:", 'param3', 'numeric', None),
+                ]
             elif obj['type'] == self.ENT_PUSHABLE:
                 typed_fields = [
                     ("Gruppo tile:", 'param1', 'numeric', None),
@@ -3102,6 +3108,8 @@ class TilemapEditor:
             otype = self.objects[self.selected_object]['type']
             if otype == self.ENT_ITEM:
                 return ['subtype', 'param1', 'param2', 'param3']
+            if otype == self.ENT_ENEMY:
+                return ['subtype', 'param1', 'param3']
             if otype == self.ENT_ELEVATOR:
                 return ['subtype', 'param1', 'param2', 'param3', '_elev_dir', '_elev_frozen']
             if otype == self.ENT_PUSHABLE:
