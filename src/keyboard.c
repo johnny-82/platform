@@ -6,6 +6,10 @@
 /* Key state array: tracks which keys are currently pressed */
 static unsigned char key_state[128];
 
+/* 1 = l'ultimo byte ricevuto era il prefisso 0xE0 (può arrivare in un
+   interrupt diverso da quello del tasto) */
+static unsigned char ext_prefix = 0;
+
 /* Pointer to the original INT 9 handler */
 static void (interrupt far *old_keyboard_handler)(void);
 
@@ -37,13 +41,26 @@ void interrupt far new_keyboard_handler(void) {
         scancode = inp(0x60);
 
         /* Filter PS/2 control bytes that are not scancodes */
-        /* 0xE0 = extended key prefix, 0xFA = ACK, 0xFE = resend, 0xAA = BAT (only at startup) */
-        if (scancode == 0xE0 || scancode == 0xFA || scancode == 0xFE || scancode == 0xAA) {
+        /* 0xE0 = extended key prefix, 0xFA = ACK, 0xFE = resend */
+        /* 0xAA non si scarta: e' anche il rilascio dello Shift sinistro */
+        if (scancode == 0xE0) {
+            ext_prefix = 1;
+            continue;
+        }
+        if (scancode == 0xFA || scancode == 0xFE) {
             continue;  /* Skip these, they're not actual key events */
         }
 
         /* Extract actual scancode (remove release bit) */
         actual_scancode = scancode & 0x7F;
+
+        /* Con Shift premuto la tastiera circonda le frecce di falsi Shift
+           (E0 AA, E0 2A, E0 B6, E0 36): lo Shift vero non ha il prefisso */
+        if (ext_prefix) {
+            ext_prefix = 0;
+            if (actual_scancode == KEY_LSHIFT || actual_scancode == KEY_RSHIFT)
+                continue;
+        }
 
         /* Log scancode for debugging (non-blocking) */
         if (debug_log_index < DEBUG_LOG_SIZE) {

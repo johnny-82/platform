@@ -107,6 +107,9 @@ typedef struct {
 #define PFRAME_CLIMB_N   4
 #define CLIMB_ANIM_DELAY 4   /* passi per frame sulla scala: gli fps di player.spr
                                 valgono per la camminata */
+#define PFRAME_RUN       19  /* se player.spr non li ha, si usa la camminata */
+#define PFRAME_RUN_N     12
+#define RUN_ANIM_DELAY   1   /* passi per frame nella corsa */
 
 /* Door animation */
 #define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */
@@ -125,6 +128,7 @@ typedef struct {
     int anim_delay;        /* Frames between animation steps */
     int on_ground;         /* 1 = on ground, 0 = in air */
     int on_ladder;         /* 1 = climbing ladder */
+    int running;           /* 1 = corre (solo giocatore) */
     int facing;            /* 0 = right, 1 = left */
     int active;            /* 1 = active, 0 = deactivated */
     int state;             /* Generic state (IDLE, PATROL, DEAD...) */

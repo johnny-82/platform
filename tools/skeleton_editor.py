@@ -211,6 +211,7 @@ class SkeletonEditorApp:
         ("crouch", 1),
         ("interact", 1),
         ("climb", 4),
+        ("run", 12),
     ]
 
     # Layout constants

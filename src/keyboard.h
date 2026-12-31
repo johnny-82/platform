@@ -9,6 +9,8 @@
 #define KEY_ENTER 0x1C
 #define KEY_F2    0x3C  /* Fotogrammi liberi / bloccati a 35 al secondo */
 #define KEY_SPACE 0x39
+#define KEY_LSHIFT 0x2A /* Shift: corsa */
+#define KEY_RSHIFT 0x36
 #define KEY_UP    0x48
 #define KEY_DOWN  0x50
 #define KEY_LEFT  0x4B

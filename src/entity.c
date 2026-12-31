@@ -32,6 +32,7 @@ Entity* spawn_entity(int type, int x, int y, SpriteSheet *spr) {
             e->active = 1;
             e->on_ground = 0;
             e->on_ladder = 0;
+            e->running = 0;
             e->facing = 0;
             e->current_frame = 0;
             e->anim_counter = 0;
@@ -172,16 +173,24 @@ void update_player_animation(Entity *p) {
         return;
     }
 
-    /* Walking */
+    /* Walking / running */
     if (p->vx != 0) {
+        int first = PFRAME_WALK, count = PFRAME_WALK_N, delay = p->anim_delay;
+
+        if (p->running && p->sprite != NULL &&
+            p->sprite->header.frame_count >= PFRAME_RUN + PFRAME_RUN_N) {
+            first = PFRAME_RUN;
+            count = PFRAME_RUN_N;
+            delay = RUN_ANIM_DELAY;
+        }
         p->anim_counter++;
-        if (p->anim_counter >= p->anim_delay) {
+        if (p->anim_counter >= delay) {
             p->anim_counter = 0;
-            /* Cycle within walk range */
-            if (p->current_frame < PFRAME_WALK || p->current_frame >= PFRAME_WALK + PFRAME_WALK_N)
-                p->current_frame = PFRAME_WALK;
+            /* Cycle within the walk or run range */
+            if (p->current_frame < first || p->current_frame >= first + count)
+                p->current_frame = first;
             else
-                p->current_frame = PFRAME_WALK + ((p->current_frame - PFRAME_WALK + 1) % PFRAME_WALK_N);
+                p->current_frame = first + ((p->current_frame - first + 1) % count);
         }
         return;
     }

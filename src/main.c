@@ -19,6 +19,7 @@
 /* Physics constants */
 #define GRAVITY 2            /* Downward acceleration (px/frame^2) */
 #define TERMINAL_VELOCITY 10 /* Max fall speed (px/frame) */
+#define RUN_SPEED 4          /* Con Shift: il doppio della camminata, 2 px esatti a fotogramma */
 #define JUMP_STRENGTH -11    /* Initial jump velocity (odd = no zero-stall at peak) */
 #define LADDER_SPEED 2       /* Climbing speed (px/frame) */
 
@@ -291,6 +292,7 @@ void update_player_physics(Entity *p, int player_speed) {
 
     /* === LADDER STATE === */
     if (p->on_ladder) {
+        p->running = 0;
         p->vx = 0;
         p->vy = 0;
 
@@ -399,6 +401,11 @@ void update_player_physics(Entity *p, int player_speed) {
             p->vy = TERMINAL_VELOCITY;
         }
     }
+
+    /* Corsa con Shift: si decide a terra, in aria resta lo slancio del salto */
+    if (p->on_ground)
+        p->running = is_key_pressed(KEY_LSHIFT) || is_key_pressed(KEY_RSHIFT);
+    if (p->running) player_speed = RUN_SPEED;
 
     /* Horizontal movement from input */
     if (is_key_pressed(KEY_LEFT) && p->x > 0) {
@@ -722,6 +729,7 @@ static int frame_lock = 1;              /* F2 */
 static unsigned vga_period = 17024;     /* un quadro a 70,09 Hz */
 static unsigned long last_flip = 0;
 static unsigned long draw_time = 0;     /* durata dell'ultimo disegno */
+static unsigned long draw_prev = 0;     /* e di quello prima */
 static unsigned long vclock = 0;        /* tempo contato in quadri interi */
 static int vframes = 2;                 /* quadri previsti per il fotogramma */
 
@@ -757,7 +765,9 @@ static unsigned long frame_time(void) {
     unsigned long need;
 
     if (!frame_lock) return timer_now();
-    need = timer_now() + draw_time - last_flip;
+    /* Previsione: il più breve degli ultimi due disegni. Un picco isolato
+       (una colonna di tile che entra) non dice nulla sul prossimo. */
+    need = timer_now() + (draw_time < draw_prev ? draw_time : draw_prev) - last_flip;
     /* disegno troppo lungo: apparirà uno o due quadri dopo. Oltre i 4
        (meno di 18 fps) è il gioco a rallentare. */
     for (vframes = 2; vframes < 4 && need > (unsigned long)vframes * vga_period; )
@@ -888,6 +898,7 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
     prof_end(PROF_OVERLAY);
 
     prof_begin(PROF_FLIP);
+    draw_prev = draw_time;
     draw_time = timer_now() - t_start;
     if (vsync && frame_lock) {
         /* Salta il primo quadro: si aspetta fino a metà del secondo, poi
@@ -1433,6 +1444,12 @@ void demo_with_background(void) {
                 step_start += len;
             else
                 step_start = t;
+            /* Un fotogramma da 3 quadri sfasa i passi rispetto ai
+               fotogrammi, e lo sfasamento resterebbe. Appena si torna a 2
+               quadri si riallinea, cedendo un quadro di tempo di gioco. */
+            if (frame_lock && vframes == 2 && len == 4L * vga_period &&
+                (((long)(t - step_start) + (vga_period >> 1)) / vga_period) & 1)
+                step_start += vga_period;
         }
         snapshot_positions();
 
@@ -2139,6 +2156,9 @@ void demo_with_background(void) {
             long d = (long)(frame_time() - step_start);
             long len = step_ticks();
             int alpha = (d >= len) ? 256 : (d <= 0) ? 0 : (int)((d << 8) / len);
+            /* A passi di 1/32: a 35 fps il mezzo passo deve valere 128 esatto,
+               con 127 si perderebbe un pixel e il moto diventerebbe irregolare */
+            alpha = (alpha + 4) & ~7;
             render_frame(player, alpha, world_w, world_h, 1);
             fps_frame_count++;
         } while ((long)(frame_time() - step_start) < step_ticks());

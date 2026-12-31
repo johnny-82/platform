@@ -334,6 +334,7 @@ static void m_cell(int tx, int ty, int bg, int fg) {
    che ora mostrano tile diversi (segnalandole alle due pagine). */
 static int check_wait = 0;      /* il ricontrollo può aspettare un fotogramma scarico */
 static int check_late = 0;      /* fotogrammi già rimandati */
+static int step_frame = 0;      /* 1 = primo fotogramma dopo un passo di logica */
 
 static void m_update(int tx0, int ty0) {
     int mw = (int)vmap->header.width, mh = (int)vmap->header.height;
@@ -348,10 +349,12 @@ static void m_update(int tx0, int ty0) {
     dirty = tiles_dirty;
     /* Il ricontrollo di tutte le celle è pesante: se può aspettare non
        si fa nel fotogramma del passo di logica (il primo) né in uno in
-       cui entrano nuovi tile. */
+       cui entrano nuovi tile, nello sfondo o nella pagina nascosta. */
     if (!all && dirty && check_wait &&
         (check_late == 0 ||
-         ((tx0 != m_tx0 || ty0 != m_ty0) && check_late < 3))) {
+         ((tx0 != m_tx0 || ty0 != m_ty0 ||
+           tx0 != pages[hidden].tx0 || ty0 != pages[hidden].ty0) &&
+          check_late < 3))) {
         check_late++;
         dirty = 0;
     }
@@ -550,6 +553,7 @@ void vx_tiles_changed(void) {
 }
 
 void vx_tiles_check(void) {
+    step_frame = 1;
     if (tiles_dirty)
         return;                 /* già in attesa: non si rimanda all'infinito */
     tiles_dirty = 1;
@@ -557,18 +561,39 @@ void vx_tiles_check(void) {
     check_late = 0;
 }
 
+/* Prima colonna di tile della finestra. Con la camera allineata al tile
+   la finestra, larga un tile più dello schermo, va bene in due
+   posizioni: la colonna in più sta a destra o a sinistra, non visibile.
+   Se ne approfitta per non far entrare una colonna nel fotogramma che
+   segue la logica, già carico: si aspetta il prossimo, oppure la si
+   carica in anticipo in quello prima. */
+static int window_tx(int cx) {
+    int tx = cx >> 4;
+
+    if ((cx & 15) == 0 && tx > 0 && m_valid &&
+        (m_tx0 == tx || m_tx0 == tx - 1)) {
+        if (step_frame || cx == cam_x)
+            return m_tx0;
+        if (cx < cam_x)
+            return tx - 1;
+    }
+    return tx;
+}
+
 void vx_begin(int cx, int cy) {
     Page *p = &pages[hidden];
     Rect *r;
     int i, x0, y0, x1, y1;
+    int tx0 = window_tx(cx);
 
+    step_frame = 0;
     cam_x = cx;
     cam_y = cy;
-    w_x0 = cx & ~15;
+    w_x0 = tx0 << 4;
     w_y0 = cy & ~15;
     v_guard(p->base, (unsigned long)p->base + ARENA_SIZE);
 
-    m_update(cx >> 4, cy >> 4);
+    m_update(tx0, cy >> 4);
     pg_window(p);
 
     /* cancella sprite e scritte lasciati su questa pagina */
