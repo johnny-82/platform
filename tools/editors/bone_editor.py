@@ -158,9 +158,10 @@ class BoneEditor:
             return False
 
         sk = project.skeleton
-        ox = project.origin_x + project.current_off_x
-        oy = project.origin_y + project.current_off_y
-        sk.resolve(ox, oy)
+        # La vista è centrata sull'origine del progetto, come in render():
+        # l'offset del keyframe sposta le ossa, non la vista
+        ox, oy = project.origin_x, project.origin_y
+        sk.resolve(ox + project.current_off_x, oy + project.current_off_y)
 
         # Find closest bone endpoint
         best_bone = None
@@ -210,8 +211,7 @@ class BoneEditor:
         if self.selected_bone not in sk.bones:
             return False
         bone = sk.bones[self.selected_bone]
-        ox = project.origin_x + project.current_off_x
-        oy = project.origin_y + project.current_off_y
+        ox, oy = project.origin_x, project.origin_y     # vista, come in render()
         wx, wy = self._screen_to_world(mx, my, ox, oy)
 
         if self.drag_length:
@@ -223,13 +223,11 @@ class BoneEditor:
             # Adjust angle
             dx = wx - bone.world_x
             dy = wy - bone.world_y
-            if self._flip_h:
-                dx = -dx  # invert X for flipped view
             new_world_angle = math.atan2(dy, dx)
             parent_world_angle = bone.parent.world_angle if bone.parent else 0
             bone.angle = new_world_angle - parent_world_angle
 
-        sk.resolve(ox, oy)
+        sk.resolve(ox + project.current_off_x, oy + project.current_off_y)
         return True
 
     def handle_drag_end(self):
