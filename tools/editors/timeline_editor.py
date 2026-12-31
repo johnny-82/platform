@@ -8,6 +8,10 @@ from typing import Optional, Dict
 class TimelineEditor:
     """Keyframe timeline with scrubber and playback controls."""
 
+    # Il gioco fa circa 18 passi al secondo e ogni frame dura un numero
+    # intero di passi: 4, 3, 2 o 1. Altri valori verrebbero arrotondati.
+    GAME_FPS = [4, 6, 9, 18]
+
     COLOR_BG = (30, 30, 35)
     COLOR_TEXT = (200, 200, 200)
     COLOR_TRACK = (50, 50, 55)
@@ -329,9 +333,11 @@ class TimelineEditor:
         elif label == "Frames+":
             self._insert_remove_frame(animation, +1)
         elif label == "FPS-":
-            animation.fps = max(1, animation.fps - 1)
+            lower = [f for f in self.GAME_FPS if f < animation.fps]
+            animation.fps = lower[-1] if lower else self.GAME_FPS[0]
         elif label == "FPS+":
-            animation.fps = min(30, animation.fps + 1)
+            higher = [f for f in self.GAME_FPS if f > animation.fps]
+            animation.fps = higher[0] if higher else self.GAME_FPS[-1]
         elif label == "Copia":
             # Copy keyframe at current frame
             for kf in animation.keyframes:

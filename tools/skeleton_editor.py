@@ -1423,7 +1423,7 @@ class SkeletonEditorApp:
         if label == "+":
             name = f"anim_{len(self.project.animations)}"
             from core.skeleton import Animation
-            anim = Animation(name, total_frames=8, fps=8)
+            anim = Animation(name, total_frames=8, fps=9)
             self.project.animations.append(anim)
             self.current_anim_idx = len(self.project.animations) - 1
             self.dirty = True

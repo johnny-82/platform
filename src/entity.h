@@ -105,6 +105,8 @@ typedef struct {
 #define PFRAME_INTERACT  14
 #define PFRAME_CLIMB     15
 #define PFRAME_CLIMB_N   4
+#define CLIMB_ANIM_DELAY 4   /* passi per frame sulla scala: gli fps di player.spr
+                                valgono per la camminata */
 
 /* Door animation */
 #define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */

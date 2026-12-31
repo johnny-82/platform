@@ -150,20 +150,18 @@ void update_player_animation(Entity *p) {
 
     /* Climbing ladder */
     if (p->on_ladder) {
-        if (p->vy != 0) {
+        if (p->current_frame < PFRAME_CLIMB || p->current_frame >= PFRAME_CLIMB + PFRAME_CLIMB_N) {
+            /* Appena salito */
+            p->current_frame = PFRAME_CLIMB;
+            p->anim_counter = 0;
+        } else if (p->vy != 0) {
             p->anim_counter++;
-            if (p->anim_counter >= p->anim_delay) {
+            if (p->anim_counter >= CLIMB_ANIM_DELAY) {
                 p->anim_counter = 0;
-                if (p->current_frame < PFRAME_CLIMB || p->current_frame >= PFRAME_CLIMB + PFRAME_CLIMB_N)
-                    p->current_frame = PFRAME_CLIMB;
-                else
-                    p->current_frame = PFRAME_CLIMB + ((p->current_frame - PFRAME_CLIMB + 1) % PFRAME_CLIMB_N);
+                p->current_frame = PFRAME_CLIMB + ((p->current_frame - PFRAME_CLIMB + 1) % PFRAME_CLIMB_N);
             }
-        } else {
-            /* On ladder but not moving: hold current climb frame */
-            if (p->current_frame < PFRAME_CLIMB || p->current_frame >= PFRAME_CLIMB + PFRAME_CLIMB_N)
-                p->current_frame = PFRAME_CLIMB;
         }
+        /* Fermo sulla scala: resta il frame corrente */
         return;
     }
 
