@@ -40,6 +40,8 @@ class PartEditor:
         self.current_tool = self.TOOL_PENCIL
         self.current_color = 1
         self.brush_size = 1
+        self.mirror_x = False   # disegno simmetrico sinistra/destra
+        self.mirror_y = False   # disegno simmetrico su/giù
         self.zoom = 12
         self.canvas: Optional[DrawingCanvas] = None
         self.current_part_idx = -1
@@ -288,6 +290,22 @@ class PartEditor:
                 surface.blit(t, t.get_rect(center=rect.center))
                 bs_x += 22
 
+            # Simmetria: ogni tratto viene ripetuto dall'altra parte
+            self._mirror_btn_rects = {}
+            bs_x += 8
+            sym_lbl = self.font_small.render("Simm:", True, (150, 150, 150))
+            surface.blit(sym_lbl, (bs_x, row3_y + 2))
+            bs_x += sym_lbl.get_width() + 4
+            for key, label, active in [('x', 'Sx/Dx', self.mirror_x),
+                                       ('y', 'Su/Giù', self.mirror_y)]:
+                rect = pygame.Rect(bs_x, row3_y, 48, 18)
+                self._mirror_btn_rects[key] = rect
+                pygame.draw.rect(surface, (40, 130, 150) if active else (60, 60, 80), rect)
+                pygame.draw.rect(surface, (100, 100, 100), rect, 1)
+                t = self.font_small.render(label, True, (255, 255, 255))
+                surface.blit(t, t.get_rect(center=rect.center))
+                bs_x += 50
+
             # Shift buttons (arrow pad) - second row right side
             self._shift_btn_rects = {}
             pad_x = self.panel_x + 5 + tools_per_row * btn_w + 6
@@ -329,6 +347,15 @@ class PartEditor:
                         pygame.draw.line(surface, (60, 60, 60),
                                          (self._canvas_x, ly),
                                          (self._canvas_x + pw * self.zoom, ly), 1)
+                    # Assi di simmetria
+                    if self.mirror_x:
+                        lx = self._canvas_x + pw * self.zoom // 2
+                        pygame.draw.line(surface, (0, 220, 255), (lx, self._canvas_y),
+                                         (lx, self._canvas_y + ph * self.zoom), 2)
+                    if self.mirror_y:
+                        ly = self._canvas_y + ph * self.zoom // 2
+                        pygame.draw.line(surface, (0, 220, 255), (self._canvas_x, ly),
+                                         (self._canvas_x + pw * self.zoom, ly), 2)
                     # Preserve mask overlay (green dot on preserved pixels)
                     if hasattr(part, 'preserve_mask'):
                         for py in range(ph):
@@ -487,6 +514,15 @@ class PartEditor:
         for sz, rect in getattr(self, '_brush_btn_rects', {}).items():
             if rect.collidepoint(mx, my):
                 self.brush_size = sz
+                return True
+
+        # Symmetry buttons
+        for key, rect in getattr(self, '_mirror_btn_rects', {}).items():
+            if rect.collidepoint(mx, my):
+                if key == 'x':
+                    self.mirror_x = not self.mirror_x
+                else:
+                    self.mirror_y = not self.mirror_y
                 return True
 
         # Shift buttons
@@ -690,17 +726,29 @@ class PartEditor:
                     if 0 <= bx < cw and 0 <= by < ch:
                         yield bx, by
 
+    def _with_mirrors(self, positions) -> list:
+        """Aggiunge le posizioni simmetriche. Ognuna compare una volta sola:
+        Light e Dark non devono schiarire due volte i pixel sull'asse."""
+        w, h = self.canvas.width, self.canvas.height
+        result = list(positions)
+        if self.mirror_x:
+            result += [(w - 1 - x, y) for x, y in result]
+        if self.mirror_y:
+            result += [(x, h - 1 - y) for x, y in result]
+        return list(dict.fromkeys(result))
+
     def _do_draw(self, px: int, py: int, parts: list):
         if not self.canvas:
             return
         if self.current_tool == self.TOOL_PENCIL:
-            for bx, by in self._brush_positions(px, py):
+            for bx, by in self._with_mirrors(self._brush_positions(px, py)):
                 self.canvas.set_pixel(bx, by, self.current_color)
         elif self.current_tool == self.TOOL_ERASER:
-            for bx, by in self._brush_positions(px, py):
+            for bx, by in self._with_mirrors(self._brush_positions(px, py)):
                 self.canvas.set_pixel(bx, by, self.TRANSPARENT)
         elif self.current_tool == self.TOOL_FILL:
-            self.canvas.fill(px, py, self.current_color)
+            for bx, by in self._with_mirrors([(px, py)]):
+                self.canvas.fill(bx, by, self.current_color)
         elif self.current_tool == self.TOOL_EYEDROP:
             c = self.canvas.get_pixel(px, py)
             if c >= 0:
@@ -709,7 +757,7 @@ class PartEditor:
         elif self.current_tool in (self.TOOL_LIGHT, self.TOOL_DARK):
             lut = self._shade_lut_light if self.current_tool == self.TOOL_LIGHT else self._shade_lut_dark
             if lut is not None:
-                for bx, by in self._brush_positions(px, py):
+                for bx, by in self._with_mirrors(self._brush_positions(px, py)):
                     c = self.canvas.get_pixel(bx, by)
                     if c >= 0 and c != self.TRANSPARENT:
                         self.canvas.set_pixel(bx, by, lut[c])
@@ -720,7 +768,8 @@ class PartEditor:
                     if getattr(self, '_preserve_first_click', False):
                         self._preserve_paint_value = not part.preserve_mask[py, px]
                         self._preserve_first_click = False
-                    part.preserve_mask[py, px] = self._preserve_paint_value
+                    for bx, by in self._with_mirrors([(px, py)]):
+                        part.preserve_mask[by, bx] = self._preserve_paint_value
             return  # don't sync canvas for preserve tool
         self._sync_part_from_canvas(parts)
 
