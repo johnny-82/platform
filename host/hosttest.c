@@ -12,7 +12,8 @@
 
 extern unsigned char vga_mem[4][65536L];
 extern unsigned vga_start, vga_pan;
-extern long vx_stat_moves, vx_stat_refresh;
+extern long vx_stat_moves, vx_stat_refresh, vx_stat_full, vx_stat_ahead;
+extern int vx_stat_maxrows, vx_stat_rows;
 
 #define W 320
 #define H 184
@@ -144,6 +145,13 @@ int main(void) {
         if (rand() % 40 == 0) vx = rand() % 17 - 8;
         if (rand() % 60 == 0) vy = rand() % 17 - 8;
         if (frame % 3000 > 2000) vy = (frame % 6000 > 3000) ? 5 : -5;
+        /* ogni tanto come nel gioco: cadute e salite regolari, pause */
+        if (frame % 5000 >= 4000) {
+            int t = frame % 200;
+            vx = (frame / 1000) % 3 - 1;
+            vy = t < 70 ? 5 : t < 110 ? 0 : t < 180 ? -5 : 0;
+            if (vy == 0) vx = 0;
+        }
         cx += vx; cy += vy;
         if (rand() % 500 == 0) { cx = rand() % world_w; cy = rand() % world_h; }
         if (cx < 0) cx = 0;
@@ -229,6 +237,8 @@ int main(void) {
             dump("build/vx_ref.ppm", ref);
             return 1;
         }
+        if (getenv("CADUTA") && frame % 5000 >= 4000 && frame < 10000)
+            printf("%d cy %d righe %d intere %ld\n", frame, cy, vx_stat_rows, vx_stat_full);
         if (frame == 1500) dump("build/vx_frame.ppm", scr);
     }
     /* ricontrollo rimandato: dopo pochi fotogrammi lo schermo è a posto */
@@ -251,6 +261,8 @@ int main(void) {
     }
     printf("%ld fotogrammi confrontati, tutti identici al riferimento\n", checked);
     printf("finestre riportate indietro: %ld, pagine ricopiate per intero: %ld\n",
-           vx_stat_moves, vx_stat_refresh);
+           vx_stat_full, vx_stat_refresh);
+    printf("finestre preparate in anticipo: %ld, al massimo %d righe per volta\n",
+           vx_stat_ahead, vx_stat_maxrows);
     return 0;
 }

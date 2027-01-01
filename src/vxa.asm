@@ -9,7 +9,7 @@
 
 segment VXA_TEXT public class=CODE align=2
 
-global _vxa_copy, _vxa_blit, _vxa_blit_rev, _vxa_plane, _vxa_cell, _vxa_cell_key, _vxa_cell_zero
+global _vxa_copy, _vxa_blit, _vxa_blit_rev, _vxa_plane, _vxa_cell4, _vxa_cell, _vxa_cell_key, _vxa_cell_zero
 
 %macro ENTER_ 0
         push    bp
@@ -184,6 +184,26 @@ _vxa_plane:
         add     di, dx
         dec     word [bp+18]
         jnz     .row
+        LEAVE_
+
+; void vxa_cell4(u8 far * far *planes, unsigned off, const u8 far *src)
+; Un tile già diviso in piani (4 x 64 byte) nei quattro piani dello
+; sfondo in RAM, a "off" byte dall'inizio di ognuno. Passo 84.
+_vxa_cell4:
+        ENTER_
+        lds     si, [bp+12]
+        mov     cx, 4
+.plane: les     di, [bp+6]
+        les     di, [es:di]
+        add     di, [bp+10]
+        add     word [bp+6], 4
+%rep 16
+        movsw
+        movsw
+        add     di, 80
+%endrep
+        dec     cx
+        jnz     .plane
         LEAVE_
 
 ; void vxa_cell(u8 far *dst, const u8 far *src)

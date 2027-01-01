@@ -871,12 +871,74 @@ static unsigned long frame_time(void) {
     return vclock + (unsigned long)vframes * vga_period;
 }
 
+/* ── Misure durante il gioco ("game -m") ─────────────────────────────
+   Per ogni situazione: quanti fotogrammi hanno richiesto più di due
+   quadri, e dove va il tempo (media e massimo). Scrive TEST.TXT all'uscita. */
+#define LOG_KINDS 5
+#define LOG_COLS  8     /* logica, disegno, poi le voci del profiler */
+static int log_mode = 0;
+static unsigned long log_end = 0;       /* fine del fotogramma precedente, 0 = nessuno */
+static struct {
+    unsigned n, slow, very_slow;
+    unsigned long sum[LOG_COLS];
+    unsigned long max[LOG_COLS];
+} log_st[LOG_KINDS];
+
+static void log_frame(Entity *p, unsigned long logic, unsigned long draw,
+                      unsigned long total) {
+    static const int slots[LOG_COLS - 2] = {
+        PROF_BG, PROF_TILES, PROF_MOVE, PROF_ENTITIES, PROF_FG, PROF_OVERLAY };
+    unsigned long v[LOG_COLS];
+    int k, i;
+
+    if (p->on_ladder) k = 4;
+    else if (!p->on_ground && p->vy > 0) k = p->vx ? 3 : 2;
+    else if (!p->on_ground) k = 4;
+    else k = p->vx ? 1 : 0;
+    v[0] = logic;
+    v[1] = draw;
+    for (i = 2; i < LOG_COLS; i++) v[i] = prof_get_ticks(slots[i - 2]);
+    log_st[k].n++;
+    if (total > 2UL * vga_period + (vga_period >> 1)) log_st[k].slow++;
+    if (total > 3UL * vga_period + (vga_period >> 1)) log_st[k].very_slow++;
+    for (i = 0; i < LOG_COLS; i++) {
+        log_st[k].sum[i] += v[i];
+        if (v[i] > log_st[k].max[i]) log_st[k].max[i] = v[i];
+    }
+}
+
+static void log_write(void) {
+    static const char *names[LOG_KINDS] = {
+        "fermo            ", "cammina / corre  ", "caduta verticale ",
+        "caduta diagonale ", "salto e scala    " };
+    FILE *out = fopen("TEST.TXT", "w");
+    int k, i;
+
+    if (out == NULL) return;
+    fprintf(out, "Misure durante il gioco: media/massimo in ms, un quadro = %u us\n",
+            (unsigned)(vga_period * 838UL / 1000UL));
+    fprintf(out, "situazione         fotogr.  3 quadri  4+   logica     disegno    sfondo     (tile)     (sposta)   entita'    primo p.   scritte\n");
+    for (k = 0; k < LOG_KINDS; k++) {
+        if (log_st[k].n == 0) continue;
+        fprintf(out, "%s %7u %8u %5u", names[k], log_st[k].n,
+                log_st[k].slow - log_st[k].very_slow, log_st[k].very_slow);
+        for (i = 0; i < LOG_COLS; i++) {
+            unsigned long a = log_st[k].sum[i] / log_st[k].n * 838UL / 1000UL;
+            unsigned long m = log_st[k].max[i] * 838UL / 1000UL;
+            fprintf(out, "  %2lu.%lu/%2lu.%lu", a / 1000, a % 1000 / 100,
+                    m / 1000, m % 1000 / 100);
+        }
+        fprintf(out, "\n");
+    }
+    fclose(out);
+}
+
 static void render_frame(Entity *player, int alpha, int world_w, int world_h,
                          int vsync) {
     static int rx[MAX_ENTITIES], ry[MAX_ENTITIES], rw[MAX_ENTITIES], rh[MAX_ENTITIES];
     int nvis = 0;
     int i, pi, px, py, cam_x, cam_y;
-    unsigned long t_start = timer_now();
+    unsigned long t_start = timer_now(), t_flip;
 
     pi = (int)(player - entities);
     px = lerp(prev_ex[pi], player->x, alpha);
@@ -1007,10 +1069,16 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
         while (timer_now() - last_flip < wait) ;
     }
     vx_end(vsync);
+    t_flip = last_flip;
     last_flip = timer_now();
     vclock += (unsigned long)vframes * vga_period;
     prof_end(PROF_FLIP);
     prof_frame();
+    if (log_mode) {
+        if (log_end != 0 && !popup_is_active())
+            log_frame(player, t_start - log_end, draw_time, last_flip - t_flip);
+        log_end = popup_is_active() ? 0 : timer_now();
+    }
 }
 
 /* Cerca il punto in cui il giocatore è coperto da più tile di primo piano */
@@ -1058,7 +1126,7 @@ static void run_bench(Entity *player, int world_w, int world_h) {
     if (out == NULL) return;
     fprintf(out, "Platform in Mode X: %d fotogrammi per prova, senza attesa del ritorno verticale\n",
             BENCH_FRAMES);
-    fprintf(out, "prova                    ms/fot.   fps   sfondo entita' primo p. scritte  flip\n");
+    fprintf(out, "prova                    ms/fot.   fps   sfondo entita' primo p. scritte  flip  (tile) (sposta)\n");
 
     fprintf(out, "autoverifica assembly/C: %d differenze su 400 prove\n", vx_selftest());
 
@@ -2306,6 +2374,7 @@ void demo_with_background(void) {
         }
     }
 
+    if (log_mode) log_write();
     timer_done();
     vx_shutdown();
 
@@ -2322,6 +2391,8 @@ void demo_with_background(void) {
 int main(int argc, char **argv) {
     if (argc > 1 && argv[1][0] == '-' && (argv[1][1] == 't' || argv[1][1] == 'T'))
         bench_mode = 1;
+    if (argc > 1 && argv[1][0] == '-' && (argv[1][1] == 'm' || argv[1][1] == 'M'))
+        log_mode = 1;
     set_mode_13h();
     init_buffer();
     demo_with_background();

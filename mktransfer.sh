@@ -73,6 +73,10 @@ fi
 printf '@echo off\r\necho Misure in corso: la camera gira da sola per circa mezzo minuto.\r\nGAME -t\r\ntype TEST.TXT\r\n' > build/PROVA.BAT
 mcopy -i platform.img build/PROVA.BAT "::PROVA.BAT"
 echo "  ✓ PROVA.BAT (misure: scrive TEST.TXT)"
+# MISURA.BAT: si gioca normalmente (GAME -m), all'uscita scrive TEST.TXT
+printf '@echo off\r\nGAME -m\r\ntype TEST.TXT\r\n' > build/MISURA.BAT
+mcopy -i platform.img build/MISURA.BAT "::MISURA.BAT"
+echo "  ✓ MISURA.BAT (misure mentre si gioca: scrive TEST.TXT)"
 
 echo
 echo "✓ All files copied successfully"

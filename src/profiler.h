@@ -10,7 +10,9 @@
 #define PROF_FG       2
 #define PROF_OVERLAY  3   /* messaggi e popup */
 #define PROF_FLIP     4
-#define PROF_SLOTS    5
+#define PROF_TILES    5   /* dentro PROF_BG: tile nuovi composti in RAM */
+#define PROF_MOVE     6   /* dentro PROF_BG: finestra riportata indietro */
+#define PROF_SLOTS    7
 
 #if PROFILE
 
