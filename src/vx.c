@@ -175,14 +175,24 @@ static void v_setup(void) {
 
 static void v_flip(unsigned start, int pan, int vsync) {
     unsigned n;
+    int late;
 
     /* l'indirizzo di partenza viene letto all'inizio del ritorno
        verticale, lo spostamento fine vale subito: il primo si scrive
        mentre il quadro è in corso, il secondo appena comincia il ritorno */
     if (vsync)
         for (n = 0; (inp(0x3DA) & 0x08) && n < 60000u; n++) ;
+    /* Se il ritorno comincia proprio durante la scrittura, la scheda può
+       aver letto l'indirizzo vecchio: la pagina che stiamo per riusare
+       resterebbe a schermo e si vedrebbero gli sprite cancellati e
+       ridisegnati. In quel caso si aspetta il ritorno successivo. */
+    _disable();
     outpw(0x3D4, (start & 0xFF00) | 0x0C);
     outpw(0x3D4, (start << 8) | 0x0D);
+    late = inp(0x3DA) & 0x08;
+    _enable();
+    if (vsync && late)
+        for (n = 0; (inp(0x3DA) & 0x08) && n < 60000u; n++) ;
     if (vsync)
         for (n = 0; !(inp(0x3DA) & 0x08) && n < 60000u; n++) ;
     inp(0x3DA);

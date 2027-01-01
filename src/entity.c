@@ -172,6 +172,13 @@ void update_player_animation(Entity *p) {
         p->anim_counter = 0;
         return;
     }
+    /* Ci si rialza al secondo passo senza il tasto: un rilascio di un solo
+       passo (ripetizione automatica) farebbe lampeggiare la posa in piedi */
+    if (p->current_frame == PFRAME_CROUCH && p->on_ground && p->vx == 0 &&
+        p->anim_counter == 0) {
+        p->anim_counter = 1;
+        return;
+    }
 
     /* Walking / running */
     if (p->vx != 0) {

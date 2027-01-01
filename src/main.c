@@ -239,6 +239,9 @@ unsigned long get_timer_ticks(void) {
     return ticks;
 }
 
+/* Ascensore su cui si trova il giocatore, -1 = nessuno */
+static int riding_elev = -1;
+
 /* Check if a point overlaps a LADDER tile on layer 0 */
 int point_on_ladder(int world_x, int world_y) {
     unsigned char attr;
@@ -465,6 +468,10 @@ void update_player_physics(Entity *p, int player_speed) {
     {
     int foot_x = did_step_up ? p->x : p->x + p->w / 2 - 4;
     int foot_w = did_step_up ? p->w : 8;
+    /* Piattaforme: si guarda il pixel sotto i piedi, altrimenti chi è fermo
+       risulta a terra solo un passo sì e uno no. Non in ascensore: passando
+       accanto a una piattaforma se ne scenderebbe. */
+    int foot_y = p->y + p->h - (riding_elev >= 0 ? 1 : 0);
 
     if (p->vy >= 0) {
         /* Falling or stationary: check SOLID landing.
@@ -477,8 +484,8 @@ void update_player_physics(Entity *p, int player_speed) {
             p->on_ground = 1;
         }
         /* Check PLATFORM landing (standard) */
-        else if (check_tilemap_collision(tilemap, 0, foot_x, p->y + p->h - 1, foot_w, 1, TILE_PLATFORM)) {
-            int bottom_ty = (p->y + p->h - 1) / tile_size;
+        else if (check_tilemap_collision(tilemap, 0, foot_x, foot_y, foot_w, 1, TILE_PLATFORM)) {
+            int bottom_ty = foot_y / tile_size;
             int platform_top = bottom_ty * tile_size;
             int prev_bottom = prev_y + p->h;
 
@@ -490,8 +497,8 @@ void update_player_physics(Entity *p, int player_speed) {
         }
         /* Check BREAKABLE landing: only land on TOP tiles of a group
            (no same-group tile directly above) */
-        else if (check_tilemap_collision(tilemap, 0, foot_x, p->y + p->h - 1, foot_w, 1, TILE_BREAKABLE)) {
-            int bottom_ty = (p->y + p->h - 1) / tile_size;
+        else if (check_tilemap_collision(tilemap, 0, foot_x, foot_y, foot_w, 1, TILE_BREAKABLE)) {
+            int bottom_ty = foot_y / tile_size;
             int left_tx  = foot_x / tile_size;
             int right_tx = (foot_x + foot_w - 1) / tile_size;
             int platform_top = bottom_ty * tile_size;
@@ -674,6 +681,52 @@ static void switch_activate(Entity *sw, int new_state, Tilemap *map) {
         else passage_restore_group(map, target);
         break;
     }
+}
+
+/* Ascensore che regge la cassa in questo passo, -1 = nessuno.
+   ex, ey = posizioni degli ascensori prima del loro movimento;
+   fall = discesa della cassa nel passo (0 = appoggiata). */
+static int crate_elevator(Entity *c, const int *ex, const int *ey, int fall) {
+    int i, bottom = c->y + c->h;
+
+    for (i = 0; i < MAX_ENTITIES; i++) {
+        Entity *el = &entities[i];
+        if (el->type != ENT_ELEVATOR || !el->active) continue;
+        if (c->x + c->w <= ex[i] || c->x >= ex[i] + el->w) continue;
+        /* già appoggiata, oppure i due si incontrano in questo passo */
+        if (bottom == ey[i] || (bottom < ey[i] && bottom + fall >= el->y))
+            return i;
+    }
+    return -1;
+}
+
+/* Sposta la cassa con l'ascensore, insieme a chi ci sta sopra in piedi.
+   Restituisce 0 se non può seguirlo (soffitto, o pavimento sotto). */
+static int crate_ride(Entity *c, Entity *el, int dx, Entity *player,
+                      int *last_player_y) {
+    int ny = el->y - c->h, dy = ny - c->y, nx = c->x + dx;
+
+    if (dy > 0 && check_tilemap_collision(tilemap, 0, c->x, c->y + c->h, c->w, 1,
+                                          TILE_SOLID | TILE_PLATFORM))
+        return 0;
+    if (check_tilemap_collision(tilemap, 0, nx, c->y, c->w, c->h, TILE_SOLID))
+        nx = c->x;
+    dx = nx - c->x;
+    if (dy < 0 && check_tilemap_collision(tilemap, 0, nx, ny, c->w, c->h, TILE_SOLID))
+        return 0;
+    if (player != NULL && player->vy >= 0 && !player->on_ladder &&
+        *last_player_y + player->h == c->y &&
+        player->x + player->w > c->x && player->x < c->x + c->w &&
+        !check_tilemap_collision(tilemap, 0, player->x + dx + player->w / 2 - 4,
+                                 c->y + dy - player->h, 8, player->h, TILE_SOLID)) {
+        player->x += dx;
+        player->y = c->y + dy - player->h;
+        player->vy = 0;
+        *last_player_y = player->y;     /* l'atterraggio sulla cassa fa il resto */
+    }
+    c->x = nx;
+    c->y = ny;
+    return 1;
 }
 
 /* ── Disegno ─────────────────────────────────────────────────────────
@@ -1418,8 +1471,6 @@ void demo_with_background(void) {
     /* Main game loop: un giro = un passo di logica (circa 18
        al secondo, vedi step_ticks) seguito da tutti i fotogrammi che cadono nel passo */
     for (frame = 0; ; frame++) {
-        static int riding_elev = -1;
-
         if (player == NULL) break;
 
         /* Popup blocks the game */
@@ -1567,8 +1618,9 @@ void demo_with_background(void) {
             int margin = player->w / 4;
             if (re->type != ENT_ELEVATOR || !re->active || player->vy < 0) {
                 riding_elev = -1;
-            } else if (player->x + margin < re->x || player->x + player->w - margin >= re->x + re->w) {
-                /* 3/4 of body walked off the side */
+            } else if (player->x + player->w - margin <= re->x || player->x + margin >= re->x + re->w) {
+                /* 3/4 of body walked off the side (stessa regola del
+                   controllo dopo la fisica, o ai bordi si sale e scende) */
                 riding_elev = -1;
             } else {
                 int edx = re->x - elev_prev_x[riding_elev];
@@ -1852,7 +1904,7 @@ void demo_with_background(void) {
                 if (!(player->x + player->w > e->x && player->x < e->x + e->w))
                     continue;
                 if (last_player_y + player->h <= e->y &&
-                    player->y + player->h > e->y) {
+                    player->y + player->h >= e->y) {
                     player->y = e->y - player->h;
                     player->vy = 0;
                     player->on_ground = 1;
@@ -1862,45 +1914,66 @@ void demo_with_background(void) {
             }
         }
 
-        /* === Pushable update (sliding + gravity) === */
+        /* === Pushable update (sliding + gravity + elevators) === */
         for (i = 0; i < MAX_ENTITIES; i++) {
             Entity *e = &entities[i];
-            int ts;
+            int ts, el, fall;
             if (e->type != ENT_PUSHABLE || !e->active) continue;
             ts = tilemap->tile_size;
+
+            /* Gravity (not while sliding) */
+            fall = 0;
+            if (e->state != PUSH_SLIDING && !e->on_ground) {
+                e->vy += GRAVITY;
+                if (e->vy > TERMINAL_VELOCITY) e->vy = TERMINAL_VELOCITY;
+                fall = e->vy;
+            }
+            el = crate_elevator(e, elev_prev_x, elev_prev_y, fall);
+            if (el >= 0) {
+                if (crate_ride(e, &entities[el], entities[el].x - elev_prev_x[el],
+                               player, &last_player_y)) {
+                    e->vy = 0;
+                    e->on_ground = 1;
+                    fall = 0;
+                } else {
+                    el = -1;
+                }
+            }
 
             if (e->state == PUSH_SLIDING) {
                 /* Continue smooth slide toward grid position */
                 e->x += e->vx;
-                e->y += e->vy;
-                e->timer -= (e->vx != 0) ? abs(e->vx) : abs(e->vy);
+                e->timer -= abs(e->vx);
                 if (e->timer <= 0) {
-                    /* Snap to grid */
-                    e->x = ((e->x + ts / 2) / ts) * ts;
-                    e->y = ((e->y + ts / 2) / ts) * ts;
+                    /* Snap to grid (un ascensore può essere fuori griglia) */
+                    if (el < 0) {
+                        e->x = ((e->x + ts / 2) / ts) * ts;
+                        e->y = ((e->y + ts / 2) / ts) * ts;
+                    }
                     e->vx = 0;
                     e->vy = 0;
                     e->state = PUSH_IDLE;
-                    /* Check ground after slide */
-                    if (!check_tilemap_collision(tilemap, 0, e->x, e->y + e->h, e->w, 1,
-                                                TILE_SOLID | TILE_PLATFORM))
-                        e->on_ground = 0;
                 }
-            } else {
-                /* IDLE: apply gravity */
-                if (!e->on_ground) {
-                    e->vy += GRAVITY;
-                    if (e->vy > TERMINAL_VELOCITY) e->vy = TERMINAL_VELOCITY;
-                    e->y += e->vy;
-                    if (e->vy >= 0) {
-                        if (check_tilemap_collision(tilemap, 0, e->x, e->y + e->h - 1,
-                                                    e->w, 1, TILE_SOLID | TILE_PLATFORM)) {
-                            e->y = ((e->y + e->h) / ts) * ts - e->h;
-                            e->vy = 0;
-                            e->on_ground = 1;
-                        }
-                    }
+            } else if (fall > 0) {
+                e->y += fall;
+                if (check_tilemap_collision(tilemap, 0, e->x, e->y + e->h - 1,
+                                            e->w, 1, TILE_SOLID | TILE_PLATFORM)) {
+                    e->y = ((e->y + e->h) / ts) * ts - e->h;
+                    e->vy = 0;
+                    e->on_ground = 1;
                 }
+            }
+            /* Ancora appoggiata? Conta la posizione attuale dell'ascensore */
+            if (e->state == PUSH_IDLE && e->on_ground &&
+                !check_tilemap_collision(tilemap, 0, e->x, e->y + e->h, e->w, 1,
+                                         TILE_SOLID | TILE_PLATFORM)) {
+                for (el = 0; el < MAX_ENTITIES; el++)
+                    if (entities[el].type == ENT_ELEVATOR && entities[el].active &&
+                        e->y + e->h == entities[el].y &&
+                        e->x + e->w > entities[el].x &&
+                        e->x < entities[el].x + entities[el].w)
+                        break;
+                if (el == MAX_ENTITIES) e->on_ground = 0;
             }
         }
 
@@ -1960,7 +2033,7 @@ void demo_with_background(void) {
                 push_top = e->y;
                 prev_bottom = last_player_y + player->h;
                 if (prev_bottom <= push_top &&
-                    player->y + player->h > push_top &&
+                    player->y + player->h >= push_top &&    /* = : fermo sopra */
                     player->x + player->w > e->x &&
                     player->x < e->x + e->w) {
                     player->y = push_top - player->h;
