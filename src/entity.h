@@ -110,6 +110,9 @@ typedef struct {
 #define PFRAME_RUN       19  /* se player.spr non li ha, si usa la camminata */
 #define PFRAME_RUN_N     12
 #define RUN_ANIM_DELAY   1   /* passi per frame nella corsa */
+#define PFRAME_WAIT      31  /* attesa: tutti i frame da qui alla fine del file */
+#define WAIT_ANIM_DELAY  2   /* passi per frame: 9 fps */
+#define WAIT_START       90  /* passi da fermo prima che parta: circa 5 secondi */
 
 /* Door animation */
 #define DOOR_ANIM_FRAMES 2   /* Consecutive tiles in tileset */

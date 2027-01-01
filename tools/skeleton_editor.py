@@ -212,7 +212,9 @@ class SkeletonEditorApp:
         ("interact", 1),
         ("climb", 4),
         ("run", 12),
+        ("wait", None),     # None: quanti ce ne sono, solo per l'ultima
     ]
+    PLAYER_MAX_FRAMES = 64  # SPR_MAX_FRAMES di src/sprite.h
 
     # Layout constants
     TOOLBAR_H = 30
@@ -1481,9 +1483,11 @@ class SkeletonEditorApp:
             if name not in found:
                 # il personaggio resta visibile, da fermo
                 missing.append(name + "_r")
-                frames += [stand] * count
+                frames += [stand] * (count or 0)
                 continue
             src = self._animation_frames(found[name])
+            if count is None:
+                count = min(len(src), self.PLAYER_MAX_FRAMES - len(frames))
             if len(src) != count and name != "stand":
                 notes.append(f"{name}: {len(src)} frame adattati a {count}")
             frames += [src[i * len(src) // count] for i in range(count)]
@@ -1492,7 +1496,8 @@ class SkeletonEditorApp:
         for name, count in reversed(self.PLAYER_LAYOUT):
             if name in found:
                 break
-            del frames[-count:]
+            if count:
+                del frames[-count:]
 
         out_path = self.assets_path / "player.spr"
         if out_path.exists():

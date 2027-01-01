@@ -2,7 +2,7 @@
 #define SPRITE_H
 
 /* Maximum frames per sprite sheet */
-#define SPR_MAX_FRAMES 32
+#define SPR_MAX_FRAMES 64
 
 /* Transparent color index (magenta in VGA palette) */
 #define SPR_TRANSPARENT 255
@@ -22,7 +22,8 @@ typedef struct {
 typedef struct {
     SpriteHeader header;
     /* Di ogni frame si tiene solo il rettangolo che contiene pixel visibili:
-       meno memoria e molto meno lavoro a ogni disegno. NULL = frame vuoto. */
+       meno memoria e molto meno lavoro a ogni disegno. NULL = frame vuoto.
+       I frame uguali condividono la stessa memoria. */
     unsigned char *frames[SPR_MAX_FRAMES]; /* cw * ch byte, passo cw */
     int cx[SPR_MAX_FRAMES], cy[SPR_MAX_FRAMES]; /* posizione nel frame intero */
     int cw[SPR_MAX_FRAMES], ch[SPR_MAX_FRAMES]; /* dimensioni ritagliate */

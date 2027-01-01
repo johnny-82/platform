@@ -7,7 +7,7 @@
 /* Salva nel frame i la sola parte visibile di pix. 0 = memoria finita */
 static int store_trimmed(SpriteSheet *spr, int i, const unsigned char *pix) {
     int w = spr->header.width, h = spr->header.height;
-    int x, y, x0 = w, y0 = h, x1 = -1, y1 = -1;
+    int x, y, j, x0 = w, y0 = h, x1 = -1, y1 = -1;
     const unsigned char *p = pix;
     unsigned char *d;
 
@@ -33,6 +33,16 @@ static int store_trimmed(SpriteSheet *spr, int i, const unsigned char *pix) {
     for (y = y0; y <= y1; y++) {
         memcpy(d, pix + y * w + x0, spr->cw[i]);
         d += spr->cw[i];
+    }
+    /* Uguale a un frame precedente (animazioni che si ripetono)? */
+    for (j = 0; j < i; j++) {
+        if (spr->frames[j] != NULL &&
+            spr->cw[j] == spr->cw[i] && spr->ch[j] == spr->ch[i] &&
+            memcmp(spr->frames[j], spr->frames[i], spr->cw[i] * spr->ch[i]) == 0) {
+            free(spr->frames[i]);
+            spr->frames[i] = spr->frames[j];
+            break;
+        }
     }
     return 1;
 }
@@ -132,14 +142,15 @@ SpriteSheet* load_sprite(const char *filename) {
 
 /* Free sprite sheet and all frame data */
 void free_sprite(SpriteSheet *spr) {
-    int i;
+    int i, j;
 
     if (spr == NULL) return;
 
     for (i = 0; i < SPR_MAX_FRAMES; i++) {
-        if (spr->frames[i] != NULL) {
-            free(spr->frames[i]);
-        }
+        if (spr->frames[i] == NULL) continue;
+        for (j = i + 1; j < SPR_MAX_FRAMES; j++)    /* memoria condivisa */
+            if (spr->frames[j] == spr->frames[i]) spr->frames[j] = NULL;
+        free(spr->frames[i]);
     }
 
     free(spr);

@@ -244,6 +244,17 @@ static void c_blit_rev(unsigned char far *dst, const unsigned char far *src,
     }
 }
 
+/* Righe di n byte già pronte per un piano, passo sstride */
+static void c_plane(unsigned char far *dst, const unsigned char far *src,
+                    unsigned sstride, unsigned n, unsigned rows) {
+    unsigned i;
+    while (rows--) {
+        for (i = 0; i < n; i++) dst[i] = src[i];
+        dst += STRIDE;
+        src += sstride;
+    }
+}
+
 static void c_cell(unsigned char far *d, const unsigned char far *s) {
     int row;
     for (row = 0; row < 16; row++) {
@@ -281,6 +292,7 @@ static void c_cell_zero(unsigned char far *d) {
 #define X_COPY      c_copy
 #define X_BLIT      c_blit
 #define X_BLIT_REV  c_blit_rev
+#define X_PLANE     c_plane
 #define X_CELL      c_cell
 #define X_CELL_KEY  c_cell_key
 #define X_CELL_ZERO c_cell_zero
@@ -291,6 +303,8 @@ extern void __cdecl vxa_blit(unsigned char far *dst, const unsigned char far *sr
                              unsigned sstride, unsigned count, unsigned rows, int key);
 extern void __cdecl vxa_blit_rev(unsigned char far *dst, const unsigned char far *src,
                                  unsigned sstride, unsigned count, unsigned rows, int key);
+extern void __cdecl vxa_plane(unsigned char far *dst, const unsigned char far *src,
+                              unsigned sstride, unsigned n, unsigned rows);
 extern void __cdecl vxa_cell(unsigned char far *dst, const unsigned char far *src);
 extern void __cdecl vxa_cell_key(unsigned char far *dst, const unsigned char far *src,
                                  unsigned mask);
@@ -298,6 +312,7 @@ extern void __cdecl vxa_cell_zero(unsigned char far *dst);
 #define X_COPY      vxa_copy
 #define X_BLIT      vxa_blit
 #define X_BLIT_REV  vxa_blit_rev
+#define X_PLANE     vxa_plane
 #define X_CELL      vxa_cell
 #define X_CELL_KEY  vxa_cell_key
 #define X_CELL_ZERO vxa_cell_zero
@@ -626,6 +641,47 @@ void vx_sprite(const unsigned char far *src, int stride, int w, int h,
          cam_x, cam_y, cam_x + VX_VIEW_W, cam_y + VX_VIEW_H, 1, flip);
 }
 
+void vx_solid_make(unsigned char far *planes, const unsigned char far *src,
+                   int w, int h) {
+    unsigned n = (unsigned)w * (unsigned)h, i;
+    int q;
+
+    for (q = 0; q < 4; q++)
+        for (i = q; i < n; i += 4)
+            *planes++ = src[i];
+}
+
+void vx_solid(const unsigned char far *planes, int w, int h, int wx, int wy) {
+    Page *p = &pages[hidden];
+    int x0 = wx, y0 = wy, x1 = wx + w, y1 = wy + h;
+    int cw, ch, q, i0, col;
+    unsigned base, count, stride = (unsigned)w >> 2;
+
+    if (x0 < cam_x) x0 = cam_x;
+    if (y0 < cam_y) y0 = cam_y;
+    if (x1 > cam_x + VX_VIEW_W) x1 = cam_x + VX_VIEW_W;
+    if (y1 > cam_y + VX_VIEW_H) y1 = cam_y + VX_VIEW_H;
+    cw = x1 - x0;
+    ch = y1 - y0;
+    if (cw <= 0 || ch <= 0)
+        return;
+
+    planes += (unsigned)(y0 - wy) * stride;
+    base = p->win + (unsigned)(y0 - w_y0) * STRIDE - (w_x0 >> 2);
+    for (q = 0; q < 4; q++) {
+        i0 = (q - x0) & 3;
+        if (i0 >= cw)
+            continue;
+        col = x0 - wx + i0;             /* colonna dell'immagine */
+        count = (unsigned)(cw - i0 + 3) >> 2;
+        V_PLANE(q);
+        X_PLANE(vp(base + ((x0 + i0) >> 2), (unsigned)(ch - 1) * STRIDE + count),
+                planes + (unsigned)(col & 3) * stride * (unsigned)h + (col >> 2),
+                stride, count, ch);
+    }
+    add_rect(p, x0, y0, cw, ch);
+}
+
 void vx_tile(int tile_id, int wx, int wy) {
     if (tile_id <= 0 || tilemap_row_mask(tile_id) == 0)
         return;
@@ -769,7 +825,7 @@ int vx_selftest(void) {
         memset(a, 0xEE, ST_SIZE);
         memset(b, 0xEE, ST_SIZE);
         so = RND() % 2000;
-        switch (t % 5) {
+        switch (t % 6) {
         case 0:
             n = (t & 4) ? 4 : 1 + RND() % STRIDE;
             rows = 1 + RND() % 19;
@@ -791,6 +847,13 @@ int vx_selftest(void) {
             key = (int)(RND() & 255);
             c_blit_rev(a + 8, src + so + 80, stride, count, rows, key);
             vxa_blit_rev(b + 8, src + so + 80, stride, count, rows, key);
+            break;
+        case 4:
+            stride = 1 + RND() % 30;
+            n = 1 + RND() % stride;
+            rows = 1 + RND() % 19;
+            c_plane(a + 8, src + so, stride, n, rows);
+            vxa_plane(b + 8, src + so, stride, n, rows);
             break;
         case 3:
             c_cell(a + 8, src + so);

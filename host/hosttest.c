@@ -174,7 +174,14 @@ int main(void) {
             if (spr[i].y < -40 || spr[i].y > 220) spr[i].vy = -spr[i].vy;
             x = cx + spr[i].x; y = cy + spr[i].y;
             if (x < 0 || y < 0) continue;
-            if (i == 5) {               /* tile trasparente fuori griglia */
+            if (i == 4 && (frame & 1)) {    /* immagine piena, già in piani */
+                static unsigned char lin[32 * 32], pl[32 * 32];
+                int iw = 4 * (1 + frame % 8), k;
+                for (k = 0; k < iw * 32; k++) lin[k] = spr[4].pix[k];
+                vx_solid_make(pl, lin, iw, 32);
+                vx_solid(pl, iw, 32, x, y);
+                ref_blit(lin, iw, iw, 32, x, y, -1);
+            } else if (i == 5) {               /* tile trasparente fuori griglia */
                 int id = 1 + frame % 200;
                 vx_tile(id, x, y);
                 ref_blit(tilemap_tile_ptr(id), 256, 16, 16, x, y, 0);

@@ -52,6 +52,13 @@ void vx_begin(int cam_x, int cam_y);
 void vx_sprite(const unsigned char far *src, int stride, int w, int h,
                int wx, int wy, int key, int flip);
 
+/* Immagine senza parti trasparenti, già divisa nei quattro piani (w / 4
+   byte per riga, un piano dopo l'altro; w multiplo di 4): il disegno più
+   veloce, per casse e ascensori. vx_solid_make la prepara da una lineare. */
+void vx_solid(const unsigned char far *planes, int w, int h, int wx, int wy);
+void vx_solid_make(unsigned char far *planes, const unsigned char far *src,
+                   int w, int h);
+
 /* Tile del tileset, colore 0 trasparente (oggetti, ascensori, casse). */
 void vx_tile(int tile_id, int wx, int wy);
 

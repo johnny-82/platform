@@ -741,6 +741,49 @@ static int bench_on = 0;        /* camera guidata dalla prova */
 static int bench_cx, bench_cy;
 static int player_invuln = 0;   /* tick rimasti; il giocatore lampeggia */
 
+/* Casse e ascensori composti in un'immagine sola: un disegno al posto di
+   uno per tile. NULL = memoria finita o gruppo troppo grande, si disegna
+   un tile alla volta. */
+static unsigned char *group_img[MAX_ENTITIES];
+static unsigned char group_solid[MAX_ENTITIES];     /* 1 = senza trasparenze */
+
+static void build_group_images(void) {
+    int i, k, x, y;
+
+    for (i = 0; i < MAX_ENTITIES; i++) {
+        Entity *e = &entities[i];
+        PushableGroup *pg = &push_groups[i];
+        unsigned char *img, *planes;
+        unsigned size, n;
+
+        group_img[i] = NULL;
+        group_solid[i] = 0;
+        if (e->type != ENT_PUSHABLE && e->type != ENT_ELEVATOR) continue;
+        if (pg->count == 0 || (long)e->w * e->h > 8192L) continue;
+        size = (unsigned)e->w * (unsigned)e->h;
+        img = (unsigned char *)malloc(size);
+        if (img == NULL) continue;
+        memset(img, 0, size);
+        for (k = 0; k < pg->count; k++) {
+            const unsigned char far *t = tilemap_tile_ptr(pg->tile_ids[k]);
+            unsigned char *d = img + (unsigned)pg->rel_ty[k] * 16 * e->w + pg->rel_tx[k] * 16;
+            if (pg->tile_ids[k] == 0) continue;
+            for (y = 0; y < 16; y++)
+                for (x = 0; x < 16; x++)
+                    d[y * e->w + x] = t[y * 256 + x];
+        }
+        group_img[i] = img;
+        for (n = 0; n < size && img[n] != 0; n++) ;
+        if (n < size) continue;                     /* ha parti trasparenti */
+        planes = (unsigned char *)malloc(size);
+        if (planes == NULL) continue;
+        vx_solid_make(planes, img, e->w, e->h);
+        free(img);
+        group_img[i] = planes;
+        group_solid[i] = 1;
+    }
+}
+
 static int lerp(int a, int b, int alpha) {
     int d = b - a;
     if (a == NO_PREV || d > 48 || d < -48) return b;    /* comparsa o teletrasporto */
@@ -898,7 +941,11 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
         } else if (e->type == ENT_PUSHABLE || e->type == ENT_ELEVATOR) {
             PushableGroup *pg = &push_groups[i];
             int ti;
-            for (ti = 0; ti < pg->count; ti++)
+            if (group_img[i] != NULL && group_solid[i])
+                vx_solid(group_img[i], ew, eh, ex, ey);
+            else if (group_img[i] != NULL)
+                vx_sprite(group_img[i], ew, ew, eh, ex, ey, 0, 0);
+            else for (ti = 0; ti < pg->count; ti++)
                 vx_tile(pg->tile_ids[ti],
                         ex + pg->rel_tx[ti] * tilemap->tile_size,
                         ey + pg->rel_ty[ti] * tilemap->tile_size);
@@ -998,11 +1045,13 @@ static void run_bench(Entity *player, int world_w, int world_h) {
         { "verticale 2 px        ", 0, 2 },
         { "verticale 8 px        ", 0, 8 },
         { "diagonale 3+2 px      ", 3, 2 },
+        { "spinta di una cassa   ", 1, 0 },     /* sempre penultima */
         { "dietro al primo piano ", 0, 0 },     /* sempre per ultima */
     };
     #define BENCH_FRAMES 150
     FILE *out;
     int p, f, s, dx, dy;
+    Entity *crate = NULL;
     unsigned long t0, dt, us, sum[PROF_SLOTS];
 
     out = fopen("TEST.TXT", "w");
@@ -1028,6 +1077,10 @@ static void run_bench(Entity *player, int world_w, int world_h) {
             if (bench_cx > world_w - 320) bench_cx = world_w - 320;
             if (bench_cy > world_h - VIEWPORT_H) bench_cy = world_h - VIEWPORT_H;
         }
+        crate = NULL;
+        if (p == (int)(sizeof(ph) / sizeof(ph[0])) - 2)
+            for (f = 0; f < MAX_ENTITIES; f++)
+                if (entities[f].type == ENT_PUSHABLE) crate = &entities[f];
         for (s = 0; s < PROF_SLOTS; s++) sum[s] = 0;
         render_frame(player, 256, world_w, world_h, 0);     /* due fotogrammi a vuoto: */
         render_frame(player, 256, world_w, world_h, 0);     /* le pagine si allineano  */
@@ -1039,6 +1092,10 @@ static void run_bench(Entity *player, int world_w, int world_h) {
             /* il giocatore resta al centro dello schermo */
             player->x = bench_cx + 160 - player->w / 2;
             player->y = bench_cy + VIEWPORT_H / 2 - player->h / 2;
+            if (crate != NULL) {
+                crate->x = player->x + player->w;
+                crate->y = player->y + player->h - crate->h;
+            }
             snapshot_positions();
             /* come nel gioco: la mappa si ricontrolla a ogni passo di
                logica (qui uno ogni 3 fotogrammi), l'animazione ogni 8 passi */
@@ -1445,6 +1502,8 @@ void demo_with_background(void) {
         if (entities[i].type == ENT_ENEMY)
             place_on_floor(&entities[i], tilemap);
     }
+
+    build_group_images();
 
     /* Calculate world bounds from tilemap */
     if (tilemap != NULL) {
@@ -2253,6 +2312,8 @@ void demo_with_background(void) {
     /* Cleanup */
     cleanup_keyboard();
     free_font(game_font);
+    for (i = 0; i < MAX_ENTITIES; i++)
+        if (group_img[i] != NULL) free(group_img[i]);
     /* Free sprites from entities before releasing */
     if (player_spr != NULL) free_sprite(player_spr);
     if (enemy_spr != NULL) free_sprite(enemy_spr);

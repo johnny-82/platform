@@ -141,7 +141,12 @@ void update_enemy(Entity *e, Tilemap *map) {
 
 /* Update player animation based on state */
 void update_player_animation(Entity *p) {
+    static int idle_steps = 0;      /* passi trascorsi da fermo */
+    int idle;
+
     if (p == NULL || p->type == ENT_NONE || !p->active) return;
+    idle = idle_steps;
+    idle_steps = 0;                 /* riprende solo se si arriva in fondo */
 
     /* Interact animation: hold frame until timer expires */
     if (p->timer > 0) {
@@ -205,4 +210,21 @@ void update_player_animation(Entity *p) {
     /* Idle */
     p->current_frame = PFRAME_STAND;
     p->anim_counter = 0;
+
+    /* Dopo un po' l'animazione di attesa: una volta, poi si ricomincia a
+       contare. Qualsiasi comando la interrompe. */
+    if (p->on_ground && p->sprite != NULL &&
+        !is_key_pressed(KEY_LEFT) && !is_key_pressed(KEY_RIGHT) &&
+        !is_key_pressed(KEY_UP) && !is_key_pressed(KEY_DOWN) &&
+        !is_key_pressed(KEY_SPACE) && !is_key_pressed(KEY_CTRL) &&
+        !is_key_pressed(KEY_ALT)) {
+        int count = (int)p->sprite->header.frame_count - PFRAME_WAIT;
+        int f = (idle - WAIT_START) / WAIT_ANIM_DELAY;
+
+        if (idle >= WAIT_START && f >= count)
+            return;
+        if (idle >= WAIT_START)
+            p->current_frame = PFRAME_WAIT + f;
+        idle_steps = idle + 1;
+    }
 }

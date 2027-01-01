@@ -9,7 +9,7 @@
 
 segment VXA_TEXT public class=CODE align=2
 
-global _vxa_copy, _vxa_blit, _vxa_blit_rev, _vxa_cell, _vxa_cell_key, _vxa_cell_zero
+global _vxa_copy, _vxa_blit, _vxa_blit_rev, _vxa_plane, _vxa_cell, _vxa_cell_key, _vxa_cell_zero
 
 %macro ENTER_ 0
         push    bp
@@ -30,6 +30,14 @@ global _vxa_copy, _vxa_blit, _vxa_blit_rev, _vxa_cell, _vxa_cell_key, _vxa_cell_
         pop     bx
         pop     bp
         retf
+%endmacro
+
+%macro KPX 2                            ; pixel %1, sorgente a %2
+        mov     al, [si+(%2)]
+        cmp     al, ah
+        je      %%skip
+        mov     [es:di+%1], al
+%%skip:
 %endmacro
 
 ; void vxa_copy(u8 far *dst, const u8 far *src, unsigned n, unsigned rows)
@@ -81,14 +89,25 @@ _vxa_blit:
         js      .orow
         mov     ah, al
 .krow:  mov     cx, [bp+16]
-.kpx:   mov     al, [si]
+        shr     cx, 2
+        jz      .krem
+.kpx4:  KPX     0, 0                    ; quattro pixel per giro
+        KPX     1, 4
+        KPX     2, 8
+        KPX     3, 12
+        add     si, 16
+        add     di, 4
+        dec     cx
+        jnz     .kpx4
+.krem:  mov     cx, [bp+16]
+        and     cx, 3
+        jz      .kend
+.kpx:   KPX     0, 0
         add     si, 4
-        cmp     al, ah
-        je      .kskip
-        mov     [es:di], al
-.kskip: inc     di
-        loop    .kpx
-        add     si, bx
+        inc     di
+        dec     cx
+        jnz     .kpx
+.kend:  add     si, bx
         add     di, dx
         dec     word [bp+18]
         jnz     .krow
@@ -119,13 +138,48 @@ _vxa_blit_rev:
         sub     dx, [bp+16]
         mov     ah, [bp+20]
 .row:   mov     cx, [bp+16]
-.px:    mov     al, [si]
+        shr     cx, 2
+        jz      .rem
+.px4:   KPX     0, 0
+        KPX     1, -4
+        KPX     2, -8
+        KPX     3, -12
+        sub     si, 16
+        add     di, 4
+        dec     cx
+        jnz     .px4
+.rem:   mov     cx, [bp+16]
+        and     cx, 3
+        jz      .end
+.px:    KPX     0, 0
         sub     si, 4
-        cmp     al, ah
-        je      .skip
-        mov     [es:di], al
-.skip:  inc     di
-        loop    .px
+        inc     di
+        dec     cx
+        jnz     .px
+.end:   add     si, bx
+        add     di, dx
+        dec     word [bp+18]
+        jnz     .row
+        LEAVE_
+
+; void vxa_plane(u8 far *dst, const u8 far *src, unsigned sstride,
+;                unsigned n, unsigned rows)
+; Copia righe di n byte già pronte per un piano. Passo della sorgente
+; sstride, della destinazione 84.
+_vxa_plane:
+        ENTER_
+        les     di, [bp+6]
+        lds     si, [bp+10]
+        mov     ax, [bp+16]
+        mov     bx, [bp+14]
+        sub     bx, ax
+        mov     dx, 84
+        sub     dx, ax
+.row:   mov     cx, ax
+        shr     cx, 1
+        rep     movsw
+        adc     cx, cx
+        rep     movsb
         add     si, bx
         add     di, dx
         dec     word [bp+18]
