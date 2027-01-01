@@ -30,7 +30,13 @@
 #define STATUSBAR_H   16    /* Status bar height */
 #define VIEWPORT_H    (SCREEN_HEIGHT - STATUSBAR_H)  /* 184 = game area */
 #define STATUSBAR_Y   VIEWPORT_H                     /* Y start of status bar */
-#define CAMERA_BIAS   32    /* Camera offset: show more above player */
+/* Camera in verticale (vedi camera_step): righe contate dall'alto dello schermo */
+#define CAM_FEET      156   /* qui tornano i piedi quando si è a terra */
+#define CAM_FEET_MAX  164   /* in aria i piedi non scendono più in basso di così */
+#define CAM_FEET_FALL 120   /* in una caduta lunga salgono fin qui: si vede dove si atterra */
+#define CAM_FALL_STEP 4     /* ... di tanti pixel per passo */
+#define CAM_HEAD_MIN  24    /* ... e la testa non sale più in alto di così */
+#define CAM_EASE_MAX  6     /* pixel per passo, al massimo, nel riallinearsi */
 #define PLAYER_MAX_HP 5     /* Max player health */
 #define INVULN_TICKS  27    /* Invulnerabilità dopo un colpo: ~1,5 s */
 
@@ -790,9 +796,60 @@ static int lerp(int a, int b, int alpha) {
     return a + ((d * alpha) >> 8);
 }
 
+/* Camera in verticale, come in BioMenace: in aria resta ferma finché il
+   giocatore non si avvicina a un bordo, a terra si riallinea con calma.
+   Un salto normale così non muove lo schermo, e ogni riga che non scorre
+   è lavoro in meno per la scheda video. */
+static int camera_y, prev_camera_y;
+static int camera_valid = 0;            /* 0 = al prossimo passo va dritta al posto */
+
+/* Da chiamare alla fine di ogni passo di logica */
+static void camera_step(Entity *p, int world_h) {
+    static int last_x, last_y, was_carried, falling;
+    int feet = p->y + p->h;
+    int carried = p->on_ladder || riding_elev >= 0;
+    int d;
+
+    if (!camera_valid || abs(p->x - last_x) > 48 || abs(p->y - last_y) > 48) {
+        camera_y = feet - CAM_FEET;             /* inizio o teletrasporto */
+        camera_valid = 1;
+        falling = 0;
+    } else {
+        /* su scale e ascensori si muove insieme al giocatore */
+        if (carried && was_carried) camera_y += p->y - last_y;
+        if (carried || p->on_ground) {
+            d = feet - CAM_FEET - camera_y;
+            if (d > CAM_EASE_MAX * 4) d = CAM_EASE_MAX;
+            else if (d < -CAM_EASE_MAX * 4) d = -CAM_EASE_MAX;
+            else if (d > 0) d = (d + 3) / 4;
+            else d = -((3 - d) / 4);
+            camera_y += d;
+        }
+        /* caduta più lunga di un salto: la camera passa avanti */
+        if (carried || p->on_ground || p->vy <= 0) {
+            falling = 0;
+        } else if (falling) {
+            d = feet - CAM_FEET_FALL - camera_y;    /* quanto manca */
+            if (d > p->y - last_y + CAM_FALL_STEP) d = p->y - last_y + CAM_FALL_STEP;
+            if (d > 0) camera_y += d;
+        }
+        if (camera_y < feet - CAM_FEET_MAX) {
+            camera_y = feet - CAM_FEET_MAX;
+            if (!p->on_ground && !carried && p->vy > 0) falling = 1;
+        }
+        if (camera_y > p->y - CAM_HEAD_MIN) camera_y = p->y - CAM_HEAD_MIN;
+    }
+    if (camera_y > world_h - VIEWPORT_H) camera_y = world_h - VIEWPORT_H;
+    if (camera_y < 0) camera_y = 0;
+    last_x = p->x;
+    last_y = p->y;
+    was_carried = carried;
+}
+
 /* Da chiamare prima di ogni passo di logica */
 static void snapshot_positions(void) {
     int i;
+    prev_camera_y = camera_y;
     for (i = 0; i < MAX_ENTITIES; i++) {
         if (entities[i].type != ENT_NONE && entities[i].active) {
             prev_ex[i] = entities[i].x;
@@ -937,14 +994,13 @@ static void render_frame(Entity *player, int alpha, int world_w, int world_h,
                          int vsync) {
     static int rx[MAX_ENTITIES], ry[MAX_ENTITIES], rw[MAX_ENTITIES], rh[MAX_ENTITIES];
     int nvis = 0;
-    int i, pi, px, py, cam_x, cam_y;
+    int i, pi, px, cam_x, cam_y;
     unsigned long t_start = timer_now(), t_flip;
 
     pi = (int)(player - entities);
     px = lerp(prev_ex[pi], player->x, alpha);
-    py = lerp(prev_ey[pi], player->y, alpha);
     cam_x = px - 160 + player->w / 2;
-    cam_y = py - VIEWPORT_H / 2 - CAMERA_BIAS + player->h / 2;
+    cam_y = lerp(prev_camera_y, camera_y, alpha);
     if (bench_on) { cam_x = bench_cx; cam_y = bench_cy; }
     if (cam_x > world_w - 320) cam_x = world_w - 320;
     if (cam_y > world_h - VIEWPORT_H) cam_y = world_h - VIEWPORT_H;
@@ -1584,6 +1640,8 @@ void demo_with_background(void) {
 
     timer_init();
     measure_vga_period();
+    camera_valid = 0;
+    if (player != NULL) camera_step(player, world_h);
     snapshot_positions();
     if (bench_mode && player != NULL) {
         run_bench(player, world_w, world_h);
@@ -2343,6 +2401,8 @@ void demo_with_background(void) {
 
 
 
+
+        camera_step(player, world_h);
 
         /* === RENDERING === */
         /* La mappa può essere cambiata (porte, tile rotti, animazioni):
